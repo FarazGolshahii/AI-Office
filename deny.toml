@@ -27,7 +27,7 @@ allow = [
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Zlib",
-    "Bzip2-1.0.6",
+    "bzip2-1.0.6",
     "Unlicense",
 ]
 exceptions = []

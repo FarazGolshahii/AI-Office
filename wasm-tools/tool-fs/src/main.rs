@@ -359,9 +359,9 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<String, String> {
             )
         };
         let expected = (old_start as isize + offset).clamp(0, lines.len() as isize) as usize;
-        let at = if hunk.old_lines.is_empty() {
-            expected
-        } else if matches_at(&lines, expected, &hunk.old_lines, false) {
+        let at = if hunk.old_lines.is_empty()
+            || matches_at(&lines, expected, &hunk.old_lines, false)
+        {
             expected
         } else {
             let find = |loose: bool| -> Vec<usize> {

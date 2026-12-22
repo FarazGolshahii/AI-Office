@@ -24,7 +24,13 @@ export default defineConfig({
   timeout: 90_000,
   expect: {
     timeout: 15_000,
-    toHaveScreenshot: { animations: 'disabled', caret: 'hide', scale: 'css' },
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+      // Tolerate 1–9 px sub-pixel font/AA differences on GitHub-hosted Windows Server runners.
+      ...(process.env.CI ? { maxDiffPixels: 15 } : {}),
+    },
   },
   use: {
     baseURL: 'http://localhost:1420',

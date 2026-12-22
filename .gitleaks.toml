@@ -1,0 +1,14 @@
+# Gitleaks configuration for Virtual AI Software Office.
+# Extends the default ruleset and allowlists only synthetic unit-test fixtures
+# used to verify our own secret redaction filter.
+
+title = "Virtual AI Software Office Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic dummy private-key fixture in redact.rs unit tests"
+condition = "AND"
+paths = ['''^crates/office-sandbox/src/redact\.rs$''']
+commits = ['''17ef469bc98e4414bbd7f5a6317125763214ec8a''']
