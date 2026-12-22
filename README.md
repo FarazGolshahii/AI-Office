@@ -1,226 +1,222 @@
-<div align="center">
+<p align="center">
+  <img src="apps/desktop-client/public/favicon.svg" alt="Virtual AI Software Office" width="48" height="48">
+</p>
 
-# Virtual AI Software Office (`office-core`)
+<h1 align="center">Virtual AI Software Office</h1>
 
-**Watch, steer, and budget a team of AI software engineers building real code on a live 2D office floor.**
+<p align="center">
+  Watch, steer, and budget an autonomous AI software team on a local isometric floor.
+</p>
 
-Local-first desktop app powered by a **Rust daemon**, **Wasmtime (WASI P2) sandbox**, **Tauri v2**, **SolidJS**, and **PixiJS v8**.
+<p align="center">
+  <a href="https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml"><img src="https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-17181C.svg" alt="License: MIT OR Apache-2.0"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.97.1-17181C.svg" alt="Rust 1.97.1"></a>
+</p>
 
-[![CI](https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml)
-[![Security](https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/security.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Rust 1.97.1](https://img.shields.io/badge/rust-1.97.1-orange.svg)](rust-toolchain.toml)
-[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)](apps/desktop-client/src-tauri)
-[![Good First Issues](https://img.shields.io/github/issues/FarazGolshahii/AI-Software-Office/good%20first%20issue?color=7057ff&label=good%20first%20issues)](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Discussions](https://img.shields.io/github/discussions/FarazGolshahii/AI-Software-Office)](https://github.com/FarazGolshahii/AI-Software-Office/discussions)
+<p align="center">
+  <a href="#more-screens">Screens</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#open-desks">Open desks</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-[Features](#why-virtual-ai-software-office) · [Screenshots](#screenshots) · [Roadmap](#roadmap--open-for-contributors) · [Quickstart](#quickstart) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+<p align="center">
+  <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-night-win32.png" alt="Virtual AI Software Office — live midnight isometric floor with Kai streaming code" width="100%">
+</p>
 
-</div>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-inspector-win32.png" alt="Live code stream and acceptance criteria in Desk Inspector" width="100%">
+      <sub><strong>Desk Inspector</strong> · live code stream &amp; criteria</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/tap.spec.ts/tap-win32.png" alt="Tap on the shoulder drawer pausing Kai mid-task" width="100%">
+      <sub><strong>Tap on Shoulder</strong> · pause &amp; steer in &lt; 25 ms</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-workflow-win32.png" alt="Directed routing graph showing handoffs, consults, and rework loops" width="100%">
+      <sub><strong>Routing Graph</strong> · handoffs, gates &amp; rework loops</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/frozen.spec.ts/frozen-cap-win32.png" alt="Hard budget cap reached dialog pausing all agents cleanly" width="100%">
+      <sub><strong>Budget Freeze</strong> · hard dollar cap, zero lost work</sub>
+    </td>
+  </tr>
+</table>
 
----
+<p align="center">
+  <sub>Every screen above is a real Playwright capture against a live <code>office-daemon</code> — not a mockup.</sub>
+</p>
 
-## Screenshots
-
-Every screenshot below is captured directly by our Playwright suite against a real running `office-daemon` playing the deterministic golden scenario (*Task Management SaaS MVP*).
-
-| Day lighting (`Main`) | Night lighting (`Main-Night`) |
-| :---: | :---: |
-| ![Office floor in day lighting](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-win32.png) | ![Office floor in night lighting](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-night-win32.png) |
-
-<details>
-<summary><strong>Explore more screens</strong> — Desk Inspector, Sprint Board, Workflow Graph, Costs & Delivery Report</summary>
-
-| Desk Inspector (live code stream) | Sprint Board (6 columns) |
-| :---: | :---: |
-| ![Desk inspector streaming live code](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-inspector-win32.png) | ![Six-column Sprint board](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-board-win32.png) |
-
-| Team Workflow Graph | Costs & Budget Breakers |
-| :---: | :---: |
-| ![Workflow graph of agent routing](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-workflow-win32.png) | ![Costs page and budget chart](apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-costs-win32.png) |
-
-| Project Delivered Report | Approval Gate |
-| :---: | :---: |
-| ![Delivery report with KPIs](apps/desktop-client/e2e/screens/__screenshots__/done.spec.ts/done-delivered-win32.png) | ![Blueprint approval gate](apps/desktop-client/e2e/screens/__screenshots__/gate.spec.ts/gate-review-win32.png) |
-
+<details id="more-screens">
+<summary align="center"><strong>Explore 8 more live screens</strong> — Day lighting · Hire wizard · Scrum briefing · Alerts · Sprint board · Approval gate · Costs · Delivery</summary>
+<br>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-win32.png" alt="Office floor in day lighting" width="100%">
+      <sub><strong>Day Lighting</strong> · sunlit floor palette</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-hire-1-identity-win32.png" alt="Five-step hire wizard" width="100%">
+      <sub><strong>Hire Wizard</strong> · custom roles, models &amp; tool sandboxes</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-briefing-win32.png" alt="Scrum Master status briefing" width="100%">
+      <sub><strong>Status Briefing</strong> · zero-token Scrum rules</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-alerts-win32.png" alt="Alerts and package install approval drawer" width="100%">
+      <sub><strong>Alerts &amp; Approvals</strong> · loops, installs &amp; security</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-board-win32.png" alt="Six-column sprint board with Scrum advisories" width="100%">
+      <sub><strong>Sprint Board</strong> · 6 columns &amp; bottleneck advisories</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/gate.spec.ts/gate-review-win32.png" alt="Blueprint approval gate sign-off" width="100%">
+      <sub><strong>Approval Gate</strong> · sign off before build unlocks</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-costs-win32.png" alt="Costs dashboard and live token ledger" width="100%">
+      <sub><strong>Costs &amp; Ledger</strong> · live spend vs. cap</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="apps/desktop-client/e2e/screens/__screenshots__/done.spec.ts/done-delivered-win32.png" alt="Delivery report with QA verification evidence" width="100%">
+      <sub><strong>Delivery Report</strong> · QA proof &amp; untouched <code>main</code></sub>
+    </td>
+  </tr>
+</table>
 </details>
 
 ---
 
-## Why Virtual AI Software Office?
-
-Most AI coding tools hide multi-step work inside a single terminal scrollback. **Virtual AI Software Office** treats autonomous software engineering like a real, observable, budget-governed team running locally on your machine:
-
-- **Local-first & private by default:** Your code, SQLite database, and git worktrees stay in `~/.virtual-office/` and your workspace. Provider API keys live in your OS keychain (`keyring`), never in SQLite or logs.
-- **Defense-in-depth sandboxing:** File, AST (`tree-sitter`), and diff tools run inside **Wasmtime WASI Preview 2** components with host path policy, fuel limits, and memory caps. Shell commands pass a **fail-closed shell-subset parser** ([ADR-0029](docs/adr/0029-shell-subset-parser.md)), streaming secret redaction, and OS process jails (Windows Job Objects / POSIX `setsid` + `killpg`).
-- **Git safety built in:** Agents collaborate inside an isolated **integration worktree** (`ai-office/<slug>`) with pre-turn raw-byte snapshots and exact per-file undo. Your `main` branch never moves ([ADR-0010](docs/adr/0010-git-integration-worktree.md)).
-- **Live Tap-on-Shoulder (`< 25 ms`):** Pause any agent mid-stream, chat to redirect its plan, save the directive for this task or permanently as a prompt revision, and resume with zero lost context ([ADR-0012](docs/adr/0012-interrupt-then-resume.md)).
-- **Budget circuit breakers:** Set project and daily spend caps. Soft warning fires at 80%; at 100%, every streaming agent freezes cleanly at a step boundary until you raise the cap.
-- **Dynamic, role-agnostic teams:** Start with a template or hire custom roles (Security Auditor, DevOps, Tech Writer, …) via the 5-step wizard with live cycle detection (`ERR_CYCLIC_DEPENDENCY`), `$PREVIOUS_SENDER` rework routing, and non-blocking peer consultations.
-- **Engineered for strict budgets:** **~19 MB** idle daemon RSS (target ≤ 22 MB), **0.78 ms** SQLite WAL write p99 (target ≤ 1.5 ms), **0.1–0.8 ms** engine interrupt latency, **< 16 ms** main-thread task budget during 8-agent token bursts (`TC-UI-01`), and a **60 FPS** PixiJS v8 floor target for Phase 3.
-
----
-
-## Architecture at a Glance
+## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Client["Desktop Client (Tauri v2 + SolidJS)"]
-    UI["22 Screens & DS Components"]
-    Canvas["PixiJS v8 Floor\n(Phase 3 · Open Now!)"]
-    Worker["SharedWorker Data Layer\nMessagePack · 30 Hz flush"]
-  end
-
-  subgraph Daemon["office-daemon (Rust · ~19 MB RSS)"]
-    WS["Loopback WS /v1\nToken + Origin Auth"]
-    Engine["office-engine\nDAG · Leases · Routing · HITL"]
-    Scrum["office-scrum\n2 s Rules · Zero Tokens"]
-    LLM["office-llm\nOpenAI · Anthropic · Ollama"]
-    DB["office-db\nSQLite WAL (0.78 ms p99)"]
-    Sandbox["office-sandbox\nWasmtime WASI P2 · Git · Jail"]
-  end
-
-  UI <--> Worker
-  Canvas <--> Worker
-  Worker <-->|"ws://127.0.0.1:<port>/v1"| WS
-  WS <--> Engine
-  Engine <--> Scrum
-  Engine <--> LLM
-  Engine <--> DB
-  Engine <--> Sandbox
+  Client["Tauri v2 + SolidJS<br/>SharedWorker · 30 Hz rings"] <-->|"Loopback WS · MessagePack"| Daemon["office-daemon<br/>Rust · Tokio · SQLite WAL"]
+  Daemon --> Engine["DAG Engine & Scrum<br/>State machine · Budget caps"]
+  Daemon --> Sandbox["Wasmtime WASI P2<br/>tool-fs · tool-git · tool-ast"]
+  Daemon --> Git["gix Worktrees<br/>Isolated branches · Undo"]
+  Daemon --> LLM["LLM Router<br/>OpenRouter · Anthropic · Ollama"]
 ```
 
-See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the full crate map, protocol flow, and Phase 3 canvas integration contract.
+| Idle daemon RSS | SQLite WAL (p99) | Engine interrupt | Compressed daemon | Accessibility |
+| :---: | :---: | :---: | :---: | :---: |
+| **19.1 MB** | **0.78 ms** | **< 1 ms** | **4.95 MB** | **0 axe violations** |
 
----
-
-## Roadmap & Open for Contributors
-
-Phases 0–2 are complete and tested on Windows. **We are actively welcoming contributors to build Phase 3 (the 2D Isometric PixiJS v8 Office Canvas) and help verify macOS!**
-
-| Phase | Scope | Status | Milestone / Issues |
-| :--- | :--- | :--- | :--- |
-| **Phase 0** | Bootstrap, CI skeleton, 7 spikes, design tokens, 30 ADRs, golden scenario | **Done** (Windows; macOS spikes open) | [docs/spikes.md](docs/spikes.md) |
-| **Phase 1** | Core daemon, protocol, SQLite WAL, LLM adapters, WASI sandbox, Git safety, DAG engine, Scrum rules, exit harness | **Done** (Windows; 294 Rust tests) | [Progress](docs/implementation_plan.md#progress) |
-| **Phase 2** | Tauri v2 shell, SharedWorker data layer, all 22 screens, DS gallery, Playwright + axe baselines, `TC-UI-01` | **Done** (Windows; 346 web tests, 101 baselines) | [Progress](docs/implementation_plan.md#progress) |
-| **Phase 3** | **2D Isometric Office Canvas (PixiJS v8)** — projection, camera, cached scene, avatars, A* pathfinding (`TC-UI-02`), wings, telemetry | **Open for contributors** | [Milestone 1](https://github.com/FarazGolshahii/AI-Software-Office/milestone/1) · [Good First Issues](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22good+first+issue%22) |
-| **Phase 4** | `sqlite-vec` code index, advanced Scrum pre-checks, Docker/Podman Tier 2 sandbox, `office-mcp` | Planned | [Milestone 2](https://github.com/FarazGolshahii/AI-Software-Office/milestone/2) |
-| **Phase 5** | 16-agent war room, 24 h soak, chaos tests, SLA gates, signed `.msi` / `.dmg` (≤ 18 MB) | Planned | [Milestone 3](https://github.com/FarazGolshahii/AI-Software-Office/milestone/3) |
-
-> **Want to make your first PR today?** Check out the issues labeled [`status:ready`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22status%3Aready%22) and [`good first issue`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22good+first+issue%22). Phase 3 canvas tasks only require **Node 22 + pnpm 10** — no WASI SDK needed!
-
-Full details live in **[ROADMAP.md](ROADMAP.md)** and **[docs/implementation_plan.md](docs/implementation_plan.md)**.
-
----
+<sub>Windows x64 release builds · tracked in <a href="docs/budget-ledger.md"><code>docs/budget-ledger.md</code></a> · 30 ADRs in <a href="docs/adr/README.md"><code>docs/adr/</code></a>.</sub>
 
 ## Quickstart
 
-### Option A: Frontend / Phase 3 Fast-Start (no Rust or WASI SDK required)
-
-Perfect for working on `apps/desktop-client/src/office-canvas/` or UI components:
+Runs end-to-end with zero API keys using deterministic scenario playback ([ADR-0030](docs/adr/0030-scenario-director-office-clock.md)).
 
 ```bash
-# Prerequisites: Node 22 and pnpm 10
 pnpm install
-pnpm typecheck
-pnpm test
-pnpm dev          # opens the client at http://localhost:1420
-```
-
-You can also run the Design System gallery & WCAG accessibility suite without a daemon:
-
-```bash
-pnpm --filter desktop-client test:ui --project ds
-```
-
-### Option B: Full Stack (Rust Daemon + WASI Sandbox + Desktop App)
-
-Prerequisites:
-- **Rust** via rustup (`rust-toolchain.toml` pins `1.97.1` and `wasm32-wasip2`).
-- **Node 22** and **pnpm 10** (Node also runs agents' test commands in engine/harness suites).
-- **WASI SDK 34** with `WASI_SDK_PATH` pointing at it, to build `tool-ast` (tree-sitter's C sources; [Appendix C](docs/implementation_plan.md#appendix-c--day-1-commands-windows)).
-- **Windows:** Visual Studio C++ workload (MSVC). Until then, see [ADR-0022](docs/adr/0022-windows-dev-toolchain.md).
-- **macOS:** Xcode command-line tools.
-
-```powershell
-pnpm install
-cargo xtask build-wasm   # precompile WASI tools into target/tools/
+cargo xtask build-wasm   # compile WASI tools into target/tools/
 cargo build --workspace
-pnpm tauri dev           # desktop window (auto-starts office-daemon)
+pnpm tauri dev           # launch desktop window + office-daemon
 ```
 
-### Run the daemon & golden scenarios
+Jump straight to any screen in the browser (`http://localhost:1420`):
 
-`office-daemon` owns the office state in `~/.virtual-office/` and serves clients over `ws://127.0.0.1:<port>/v1` ([ADR-0011](docs/adr/0011-loopback-websocket.md)).
-
-```powershell
-# Run the daemon directly
-cargo run -p office-daemon                       # serve (default); --dev allows Vite origin, -v for debug logs
-cargo run -p office-daemon -- ctl health         # also: version, endpoint, shutdown
-cargo run -p office-daemon -- doctor             # check home, DB, tools, programs, disk and loopback
-
-# Golden scenario (checks every Appendix D checkpoint on both happy and runaway branches)
-cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/saas_mvp
-
-# Hold the office at a specific drawn state for UI development
-# (kickoff | gate | live | tap | warning | frozen | done)
+```bash
+# kickoff | gate | live | tap | warning | frozen | done
 cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/saas_mvp --branch happy --stop-at live --dev
-
-# Analyst -> Coder -> QA building & testing a real Node.js library (scripted models; --live uses your keys)
-cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/three_agent --mock
+pnpm dev
 ```
 
+<details>
+<summary>Prerequisites, daemon CLI, and test commands</summary>
+
+- **Rust 1.97.1** (`rust-toolchain.toml` pins `wasm32-wasip2`) · **Node 22** · **pnpm 10** · **WASI SDK 34** (`WASI_SDK_PATH`)
+- **Windows:** Visual Studio C++ workload (or [ADR-0022](docs/adr/0022-windows-dev-toolchain.md)) · **macOS:** Xcode CLT
+
+```bash
+cargo run -p office-daemon -- doctor                                                       # check local environment
+cargo run -p office-daemon -- ctl health                                                   # version | endpoint | shutdown
+cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/three_agent --mock
+cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+pnpm typecheck && pnpm test
+cargo xtask gen-ts                                                                         # sync TS protocol bindings
+```
+
+</details>
+
+## Open desks
+
+| Phase | Scope | Status |
+| :--- | :--- | :---: |
+| **0 · Foundations** | Spikes, 30 ADRs, design tokens, golden scenario | Done |
+| **1 · Core daemon** | DAG engine, WASI sandbox, git worktrees, LLM router, Scrum | Done |
+| **2 · Desktop client** | Tauri shell, SharedWorker, 22 screens, 101 visual baselines | Done |
+| **3 · 2D office canvas** | PixiJS v8 isometric floor, A* pathfinding, 60 FPS | **Open** |
+| **4 · Index, containers & MCP** | `sqlite-vec` code index, Docker/Podman tier, `office-mcp` | **Open** |
+| **5 · Hardening & release** | 16-agent stress & soak suites, CI SLA gates, installers | Planned |
+
+Pick a desk to see exact entry points:
+
+<details>
+<summary><strong>PixiJS v8 / WebGL</strong> — live isometric floor &amp; A* pathfinding (Phase 3)</summary>
+<br>
+Port <a href="design/Office-Iso.dc.html"><code>Office-Iso.dc.html</code></a> to PixiJS <code>Graphics</code> + tile-reserved A* at 60 FPS.<br>
+<strong>Entry:</strong> <a href="apps/desktop-client/src/screens/office/FloorStage.tsx"><code>FloorStage.tsx</code></a> · <a href="docs/adr/0007-isometric-floor.md">ADR-0007</a> · <a href="docs/adr/0009-client-side-pathfinding.md">ADR-0009</a> · <a href="docs/adr/0028-pixi-renderer.md">ADR-0028</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+</details>
+
+<details>
+<summary><strong>macOS / Tauri</strong> — Apple Silicon bring-up &amp; sidecar bundle</summary>
+<br>
+Verify tray relay, WKWebView worker fallback, <code>pnpm tauri:bundle</code>, and macOS baselines.<br>
+<strong>Entry:</strong> <a href="apps/desktop-client/src-tauri/"><code>src-tauri/</code></a> · <a href="docs/adr/0011-loopback-websocket.md">ADR-0011</a> · <a href="docs/adr/0020-window-close-tray.md">ADR-0020</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+</details>
+
+<details>
+<summary><strong>Rust / Search</strong> — incremental <code>sqlite-vec</code> code index (Phase 4.1)</summary>
+<br>
+Watch the worktree with <code>notify</code>, chunk with <code>tool-ast</code>, query top-10 in ≤ 18 ms.<br>
+<strong>Entry:</strong> <a href="crates/office-db/"><code>office-db/</code></a> · <a href="wasm-tools/tool-ast/"><code>tool-ast/</code></a> · <a href="docs/adr/0024-vector-memory.md">ADR-0024</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+</details>
+
+<details>
+<summary><strong>Rust / Containers</strong> — Docker &amp; Podman sandbox tier (Phase 4.3)</summary>
+<br>
+Run builds in ephemeral <code>--network none</code> containers via <code>bollard</code> + registry-only install egress.<br>
+<strong>Entry:</strong> <a href="crates/office-sandbox/"><code>office-sandbox/</code></a> · <a href="docs/adr/0025-containers-bollard.md">ADR-0025</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+</details>
+
+<details>
+<summary><strong>Rust / MCP</strong> — external tool bridge per agent role (Phase 4.4)</summary>
+<br>
+Implement stdio and HTTP/SSE MCP clients in <code>office-mcp</code> with redaction and approval gates.<br>
+<strong>Entry:</strong> <a href="crates/office-mcp/"><code>office-mcp/</code></a> · <a href="docs/implementation_plan.md">Plan (P4.4)</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+</details>
+
+<p align="center">
+  <br>
+  <a href="CONTRIBUTING.md">Contributing guide</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues">Open issues</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=bug_report.yml">Report a bug</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Propose a feature</a> ·
+  <a href="CODE_OF_CONDUCT.md">Code of Conduct</a>
+</p>
+
 ---
 
-## Verification & Quality Gates
+<a id="license"></a>
+## Specs · Security · License
 
-Every pull request passes automated validation across:
-- **PR Validation:** Conventional Commit titles, PR hygiene, read-only `design/` guard, LF line endings, auto-labeling.
-- **CI (macOS + Windows):** `cargo fmt`, `cargo clippy -D warnings` (root + `wasm-tools`), full Rust test suite (core, wire, security penetration), Phase 1 exit harnesses, TS protocol parity, icon registry sync, `tsc`, `vitest`, web build, Playwright DS + `axe` a11y, and `TC-UI-01`.
-- **Security:** `gitleaks` secret scanning, `cargo-deny` (RustSec advisories + license compliance), `pnpm audit`, and CodeQL (TypeScript/JS).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md#automated-validation-pipeline) for exact local commands.
-
----
-
-## Documentation
-
-| Document | What's inside |
-| :--- | :--- |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Codebase map, wire protocol, and Phase 3 canvas contract |
-| [ROADMAP.md](ROADMAP.md) | Public roadmap across Phases 0–5 and how to propose ideas |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Fast-start setup, conventions, claiming issues, CI checks |
-| [GOVERNANCE.md](GOVERNANCE.md) | Roles, review policy, ADR workflow, maintainer path |
-| [CHANGELOG.md](CHANGELOG.md) | Release and milestone history |
-| [docs/implementation_plan.md](docs/implementation_plan.md) | Step-by-step spec, design decisions, and live progress |
-| [docs/adr/](docs/adr/README.md) | 30 Architecture Decision Records |
-| [docs/budget-ledger.md](docs/budget-ledger.md) | Quantitative SLA budgets and measured numbers |
-| [docs/security_sandboxing_resilience_specification.md](docs/security_sandboxing_resilience_specification.md) | Threat model, sandbox tiers, and security controls |
-| [docs/comprehensive_qa_stress_testing_benchmark_plan.md](docs/comprehensive_qa_stress_testing_benchmark_plan.md) | 5-tier verification pyramid (`TC-*`, `SEC-*`, `CHAOS-*`) |
-
----
-
-## Contributing & Community
-
-Contributions of all sizes are welcome!
-- Read **[CONTRIBUTING.md](CONTRIBUTING.md)** and our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
-- Browse **[open issues](https://github.com/FarazGolshahii/AI-Software-Office/issues)** — start with [`good first issue`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22help+wanted%22).
-- Ask questions, share ideas, or show off builds in **[GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions)**.
-
-If you find this project interesting, **please give it a star** to help other builders and contributors discover it!
-
-## Security
-
-Please report vulnerabilities **privately** via [GitHub Security Advisories](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new), as described in [SECURITY.md](SECURITY.md) — never in a public issue.
-
-## License
-
-Dual-licensed under either of:
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
-- MIT License ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
-
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
+- **Docs:** [Implementation plan](docs/implementation_plan.md) · [Technical PRD](docs/technical_prd.md) · [Security spec](docs/security_sandboxing_resilience_specification.md) · [ADRs](docs/adr/README.md) · [Budget ledger](docs/budget-ledger.md)
+- **Security:** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new) ([SECURITY.md](SECURITY.md)).
+- **License:** Dual-licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. Contributions are dual-licensed under the same terms.
