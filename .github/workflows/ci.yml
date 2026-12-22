@@ -192,7 +192,7 @@ jobs:
         run: |
           mkdir -p target/tc-ui-01
           set +e
-          pnpm --filter desktop-client test:tc-ui-01 -- --out target/tc-ui-01/report.json
+          pnpm --filter desktop-client test:tc-ui-01 --out "$PWD/target/tc-ui-01/report.json"
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
