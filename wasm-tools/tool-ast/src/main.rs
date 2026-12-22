@@ -191,14 +191,21 @@ fn parse(path: &str, language: Option<&str>) -> Result<Parsed, Value> {
     let (grammar, symbol_query) = grammar(lang).expect("language checked");
     let source = std::fs::read(path).map_err(|e| {
         fail(
-            if e.kind() == std::io::ErrorKind::NotFound { "not_found" } else { "io" },
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "not_found"
+            } else {
+                "io"
+            },
             format!("{path}: {e}"),
         )
     })?;
     if source.len() > MAX_INPUT {
         return Err(fail(
             "too_large",
-            format!("{path} is {} bytes; files over 1 MB are not parsed", source.len()),
+            format!(
+                "{path} is {} bytes; files over 1 MB are not parsed",
+                source.len()
+            ),
         ));
     }
     let mut parser = Parser::new();
@@ -229,7 +236,13 @@ fn clip(text: &str) -> String {
     format!("{}…", &t[..cut])
 }
 
-fn run_query(p: &Parsed, query_source: &str, path: &str, max: usize, out: &mut Vec<Value>) -> Result<(), Value> {
+fn run_query(
+    p: &Parsed,
+    query_source: &str,
+    path: &str,
+    max: usize,
+    out: &mut Vec<Value>,
+) -> Result<(), Value> {
     let query = Query::new(&p.grammar, query_source)
         .map_err(|e| fail("bad_query", format!("query error: {e}")))?;
     let names = query.capture_names();
@@ -289,7 +302,9 @@ fn handle(req: Request) -> Value {
                         let mut symbols = Vec::new();
                         if run_query(&p, p.symbol_query, path, 5_000, &mut symbols).is_ok() {
                             found.extend(symbols.into_iter().filter(|s| {
-                                s["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&needle))
+                                s["name"]
+                                    .as_str()
+                                    .is_some_and(|n| n.to_lowercase().contains(&needle))
                             }));
                         }
                     }

@@ -1,0 +1,57 @@
+name: RFC / Architecture Proposal (ADR)
+description: Propose a significant architecture change, new crate, wire protocol change, or ADR.
+labels: ["adr", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for proposing an architectural improvement! Existing decisions live in [`docs/adr/`](https://github.com/FarazGolshahii/AI-Software-Office/tree/main/docs/adr).
+
+        For quick ideas or open-ended brainstorming, please start a thread in [GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions) first.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context & problem
+      description: What problem or constraint motivates this proposal? Reference relevant specs, ADRs, or issues.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Proposed decision
+      description: Describe the design clearly, including any wire protocol, schema, or API changes.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What other approaches did you evaluate, and why is this one preferred?
+    validations:
+      required: true
+  - type: textarea
+    id: consequences
+    attributes:
+      label: Consequences & budget impact
+      description: Trade-offs, migration needs, and any impact on RAM, FPS, latency, installer size, or security (`docs/budget-ledger.md`).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - Canvas (office-canvas / Phase 3)
+        - Desktop client (apps/desktop-client)
+        - Daemon (office-daemon)
+        - Engine and agents (office-engine)
+        - Sandbox and tools (office-sandbox, wasm-tools)
+        - Model providers (office-llm)
+        - Protocol (office-protocol)
+        - Database (office-db)
+        - Scrum Master (office-scrum)
+        - MCP (office-mcp)
+        - Build, CI and tooling
+    validations:
+      required: true

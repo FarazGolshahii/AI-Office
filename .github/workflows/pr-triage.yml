@@ -1,0 +1,89 @@
+# Safe metadata-only PR triage & first-time contributor welcome.
+# Uses pull_request_target strictly WITHOUT checking out untrusted PR code.
+name: PR Triage & Welcome
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  label-pr:
+    name: Auto-label & Size PR
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Apply area labels (.github/labeler.yml)
+        uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          sync-labels: false
+
+      - name: Apply PR size label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const total = (pr.additions || 0) + (pr.deletions || 0);
+            const sizeLabel =
+              total < 10 ? 'size/XS' :
+              total < 100 ? 'size/S' :
+              total < 500 ? 'size/M' :
+              total < 1000 ? 'size/L' : 'size/XL';
+
+            const existing = (pr.labels || [])
+              .map((l) => l.name)
+              .filter((n) => n.startsWith('size/') && n !== sizeLabel);
+
+            for (const old of existing) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                name: old,
+              }).catch(() => {});
+            }
+
+            const hasTarget = (pr.labels || []).some((l) => l.name === sizeLabel);
+            if (!hasTarget) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: [sizeLabel],
+              });
+            }
+            core.info(`Changed lines: ${total} -> ${sizeLabel}`);
+
+  welcome:
+    name: Welcome First-Time Contributor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/first-interaction@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          issue-message: |
+            Thanks for opening your first issue in **Virtual AI Software Office**!
+
+            A few helpful links while a maintainer takes a look:
+            - **Questions & ideas:** [GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions)
+            - **Architecture & Phase 3 guide:** [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ARCHITECTURE.md)
+            - **Roadmap:** [ROADMAP.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ROADMAP.md)
+
+            *(Security vulnerabilities should always be reported privately via [Security Advisories](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new), never in a public issue.)*
+          pr-message: |
+            Welcome, and thank you for opening your first pull request in **Virtual AI Software Office**!
+
+            While CI runs, here's what happens next:
+            1. **PR Validation** checks your Conventional Commit title, description, LF endings, and read-only `design/` guard.
+            2. **CI** verifies Rust + `wasm-tools` + Web + Playwright/axe on macOS and Windows.
+            3. **Security** scans for secrets, dependency advisories, and licenses.
+            4. Once checks are green, a maintainer will review your PR.
+
+            If you haven't already, check out [CONTRIBUTING.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/CONTRIBUTING.md) and [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ARCHITECTURE.md). Thanks for helping build the office!
