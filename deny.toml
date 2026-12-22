@@ -14,6 +14,18 @@ ignore = [
     { id = "RUSTSEC-2026-0638", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
     { id = "RUSTSEC-2026-0639", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
     { id = "RUSTSEC-2026-0640", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0641", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0642", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0643", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0645", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0646", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0648", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0649", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0650", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0659", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0691", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0692", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0693", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
 ]
 
 [licenses]
