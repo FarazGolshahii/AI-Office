@@ -1,7 +1,7 @@
-# Virtual AI Software Office — Implementation Plan
+# AI Office — Implementation Plan
 
 **Status:** v1.0 draft · 2026-11-30
-**Inputs:** the six specs in `docs/` and the design canvas *Virtual AI Software Office* (34 artboards: 22 app screens and 12 design-system boards, exported to `design/`).
+**Inputs:** the six specs in `docs/` and the design canvas *AI Office* (34 artboards: 22 app screens and 12 design-system boards, exported to `design/`).
 **Stack:** the stack in `technical_prd.md`: a Rust daemon, a Wasmtime sandbox and a Tauri v2 / SolidJS / PixiJS v8 client. Where the docs leave a choice open, this plan marks it **gap-fill** and gives the reason.
 
 How to use this document:
@@ -369,7 +369,7 @@ Pin exact versions when scaffolding (P0.1) and record them in `docs/adr/0001-sta
 This is the tech PRD §3 layout. **NEW** marks additions.
 
 ```text
-virtual-ai-office/                  # this folder (E:\Repo\Virtual AI Software Office)
+virtual-ai-office/                  # this folder (E:\Repo\AI Office)
 ├── Cargo.toml                      # Rust workspace root (edition 2024)
 ├── rust-toolchain.toml             # NEW: pins 1.97 + wasm32-wasip2 + release targets
 ├── pnpm-workspace.yaml             # NEW

@@ -10,7 +10,7 @@ The development machine has Rust's GNU host toolchain (`x86_64-pc-windows-gnu`) 
 
 Three windows-gnu problems surfaced while building the Tauri client:
 
-1. **Spaces in the path.** MinGW `windres` passes the include path unquoted, and the repository path contains spaces (`…\Virtual AI Software Office\target\…`). Resource compilation fails.
+1. **Spaces in the path.** MinGW `windres` passes the include path unquoted, and the repository path contains spaces (`…\AI Office\target\…`). Resource compilation fails.
 2. **Export limit.** The template's `cdylib` crate type exceeds MinGW `ld`'s 65,535-export limit.
 3. **Manifests.** GNU `ld` warns ".rsrc merge failure: multiple non-default manifests".
 

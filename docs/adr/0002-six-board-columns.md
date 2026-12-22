@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-30
-- Refs: `technical_prd.md` §8.2; `business_prd_virtual_ai_software_office.md` FR-3.1; design `Kanban`, `DS-States`; plan D1
+- Refs: `technical_prd.md` §8.2; `business_prd_virtual_ai_office.md` FR-3.1; design `Kanban`, `DS-States`; plan D1
 
 ## Context
 

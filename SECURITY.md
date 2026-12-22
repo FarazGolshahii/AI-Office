@@ -1,6 +1,6 @@
 # Security policy
 
-The Virtual AI Software Office runs AI agents that read, write and execute code on your machine. The sandbox, the command policy and the handling of provider keys are security boundaries, and reports about them are very welcome.
+AI Office runs AI agents that read, write and execute code on your machine. The sandbox, the command policy and the handling of provider keys are security boundaries, and reports about them are very welcome.
 
 The threat model and the controls behind it are in the [security, sandboxing and resilience specification](docs/security_sandboxing_resilience_specification.md).
 
@@ -12,7 +12,7 @@ The project is pre-release (0.1.x). Security fixes land on the `main` branch onl
 
 Do **not** open a public issue, pull request or discussion for a vulnerability.
 
-Report it privately with GitHub's [**Report a vulnerability**](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new) form (Security tab, then Advisories). Please include:
+Report it privately with GitHub's [**Report a vulnerability**](https://github.com/FarazGolshahii/AI-Office/security/advisories/new) form (Security tab, then Advisories). Please include:
 
 - what an attacker can achieve, and in which configuration (operating system, sandbox tier, model provider);
 - steps or a proof of concept that reproduce it;

@@ -1,6 +1,6 @@
 # Design source (read-only)
 
-The visual spec for the app: the *Virtual AI Software Office* design canvas, exported on 2026-11-30 (canvas version `1796019677-7df9`). Do not edit these files. When the design changes, re-export the canvas and replace them.
+The visual spec for the app: the *AI Office* design canvas, exported on 2026-11-30 (canvas version `1796019677-7df9`). Do not edit these files. When the design changes, re-export the canvas and replace them.
 
 - `canvas.json` is the canvas index: every artboard's frame, page and title.
 - Each `*.dc.html` file is one artboard. The canvas runtime (`support.js`) is not included, so the files don't open standalone. Read them as source: markup with inline styles, plus a `<script type="text/x-dc">` block whose `renderVals()` holds the artboard's data and palettes.

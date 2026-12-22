@@ -1,4 +1,4 @@
-# cargo-deny v2 configuration for Virtual AI Software Office (`MIT OR Apache-2.0`).
+# cargo-deny v2 configuration for AI Office (`MIT OR Apache-2.0`).
 # Enforced in `.github/workflows/security.yml`.
 
 [advisories]

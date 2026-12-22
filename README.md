@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="apps/desktop-client/public/favicon.svg" alt="Virtual AI Software Office" width="48" height="48">
+  <img src="apps/desktop-client/public/favicon.svg" alt="AI Office" width="48" height="48">
 </p>
 
-<h1 align="center">Virtual AI Software Office</h1>
+<h1 align="center">AI Office</h1>
 
 <p align="center">
   Watch, steer, and budget an autonomous AI software team on a local isometric floor.
 </p>
 
 <p align="center">
-  <a href="https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml"><img src="https://github.com/FarazGolshahii/AI-Software-Office/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/FarazGolshahii/AI-Office/actions/workflows/ci.yml"><img src="https://github.com/FarazGolshahii/AI-Office/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-17181C.svg" alt="License: MIT OR Apache-2.0"></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.97.1-17181C.svg" alt="Rust 1.97.1"></a>
 </p>
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-night-win32.png" alt="Virtual AI Software Office — live midnight isometric floor with Kai streaming code" width="100%">
+  <img src="apps/desktop-client/e2e/screens/__screenshots__/live.spec.ts/live-office-night-win32.png" alt="AI Office — live midnight isometric floor with Kai streaming code" width="100%">
 </p>
 
 <table>
@@ -172,43 +172,43 @@ Pick a desk to see exact entry points:
 <summary><strong>PixiJS v8 / WebGL</strong> — live isometric floor &amp; A* pathfinding (Phase 3)</summary>
 <br>
 Port <a href="design/Office-Iso.dc.html"><code>Office-Iso.dc.html</code></a> to PixiJS <code>Graphics</code> + tile-reserved A* at 60 FPS.<br>
-<strong>Entry:</strong> <a href="apps/desktop-client/src/screens/office/FloorStage.tsx"><code>FloorStage.tsx</code></a> · <a href="docs/adr/0007-isometric-floor.md">ADR-0007</a> · <a href="docs/adr/0009-client-side-pathfinding.md">ADR-0009</a> · <a href="docs/adr/0028-pixi-renderer.md">ADR-0028</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+<strong>Entry:</strong> <a href="apps/desktop-client/src/screens/office/FloorStage.tsx"><code>FloorStage.tsx</code></a> · <a href="docs/adr/0007-isometric-floor.md">ADR-0007</a> · <a href="docs/adr/0009-client-side-pathfinding.md">ADR-0009</a> · <a href="docs/adr/0028-pixi-renderer.md">ADR-0028</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 
 <details>
 <summary><strong>macOS / Tauri</strong> — Apple Silicon bring-up &amp; sidecar bundle</summary>
 <br>
 Verify tray relay, WKWebView worker fallback, <code>pnpm tauri:bundle</code>, and macOS baselines.<br>
-<strong>Entry:</strong> <a href="apps/desktop-client/src-tauri/"><code>src-tauri/</code></a> · <a href="docs/adr/0011-loopback-websocket.md">ADR-0011</a> · <a href="docs/adr/0020-window-close-tray.md">ADR-0020</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+<strong>Entry:</strong> <a href="apps/desktop-client/src-tauri/"><code>src-tauri/</code></a> · <a href="docs/adr/0011-loopback-websocket.md">ADR-0011</a> · <a href="docs/adr/0020-window-close-tray.md">ADR-0020</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 
 <details>
 <summary><strong>Rust / Search</strong> — incremental <code>sqlite-vec</code> code index (Phase 4.1)</summary>
 <br>
 Watch the worktree with <code>notify</code>, chunk with <code>tool-ast</code>, query top-10 in ≤ 18 ms.<br>
-<strong>Entry:</strong> <a href="crates/office-db/"><code>office-db/</code></a> · <a href="wasm-tools/tool-ast/"><code>tool-ast/</code></a> · <a href="docs/adr/0024-vector-memory.md">ADR-0024</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+<strong>Entry:</strong> <a href="crates/office-db/"><code>office-db/</code></a> · <a href="wasm-tools/tool-ast/"><code>tool-ast/</code></a> · <a href="docs/adr/0024-vector-memory.md">ADR-0024</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 
 <details>
 <summary><strong>Rust / Containers</strong> — Docker &amp; Podman sandbox tier (Phase 4.3)</summary>
 <br>
 Run builds in ephemeral <code>--network none</code> containers via <code>bollard</code> + registry-only install egress.<br>
-<strong>Entry:</strong> <a href="crates/office-sandbox/"><code>office-sandbox/</code></a> · <a href="docs/adr/0025-containers-bollard.md">ADR-0025</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+<strong>Entry:</strong> <a href="crates/office-sandbox/"><code>office-sandbox/</code></a> · <a href="docs/adr/0025-containers-bollard.md">ADR-0025</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 
 <details>
 <summary><strong>Rust / MCP</strong> — external tool bridge per agent role (Phase 4.4)</summary>
 <br>
 Implement stdio and HTTP/SSE MCP clients in <code>office-mcp</code> with redaction and approval gates.<br>
-<strong>Entry:</strong> <a href="crates/office-mcp/"><code>office-mcp/</code></a> · <a href="docs/implementation_plan.md">Plan (P4.4)</a> · <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Claim desk →</a>
+<strong>Entry:</strong> <a href="crates/office-mcp/"><code>office-mcp/</code></a> · <a href="docs/implementation_plan.md">Plan (P4.4)</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 
 <p align="center">
   <br>
   <a href="CONTRIBUTING.md">Contributing guide</a> ·
-  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues">Open issues</a> ·
-  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=bug_report.yml">Report a bug</a> ·
-  <a href="https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml">Propose a feature</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Office/issues">Open issues</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=bug_report.yml">Report a bug</a> ·
+  <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Propose a feature</a> ·
   <a href="CODE_OF_CONDUCT.md">Code of Conduct</a>
 </p>
 
@@ -218,5 +218,5 @@ Implement stdio and HTTP/SSE MCP clients in <code>office-mcp</code> with redacti
 ## Specs · Security · License
 
 - **Docs:** [Implementation plan](docs/implementation_plan.md) · [Technical PRD](docs/technical_prd.md) · [Security spec](docs/security_sandboxing_resilience_specification.md) · [ADRs](docs/adr/README.md) · [Budget ledger](docs/budget-ledger.md)
-- **Security:** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new) ([SECURITY.md](SECURITY.md)).
+- **Security:** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/FarazGolshahii/AI-Office/security/advisories/new) ([SECURITY.md](SECURITY.md)).
 - **License:** Dual-licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. Contributions are dual-licensed under the same terms.

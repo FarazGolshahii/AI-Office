@@ -1,6 +1,6 @@
 # Architecture Overview
 
-This guide gives contributors a clear map of **Virtual AI Software Office (`office-core`)** — how the daemon, sandbox, database, wire protocol, and desktop client fit together, and exactly where to plug in for **Phase 3 (2D Isometric Office Canvas)**.
+This guide gives contributors a clear map of **AI Office (`office-core`)** — how the daemon, sandbox, database, wire protocol, and desktop client fit together, and exactly where to plug in for **Phase 3 (2D Isometric Office Canvas)**.
 
 For authoritative specifications and decisions, see [`docs/technical_prd.md`](docs/technical_prd.md), [`docs/implementation_plan.md`](docs/implementation_plan.md), and the 30 ADRs in [`docs/adr/`](docs/adr/README.md).
 

@@ -69,16 +69,16 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           issue-message: |
-            Thanks for opening your first issue in **Virtual AI Software Office**!
+            Thanks for opening your first issue in **AI Office**!
 
             A few helpful links while a maintainer takes a look:
-            - **Questions & ideas:** [GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions)
-            - **Architecture & Phase 3 guide:** [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ARCHITECTURE.md)
-            - **Roadmap:** [ROADMAP.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ROADMAP.md)
+            - **Questions & ideas:** [GitHub Discussions](https://github.com/FarazGolshahii/AI-Office/discussions)
+            - **Architecture & Phase 3 guide:** [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Office/blob/main/ARCHITECTURE.md)
+            - **Roadmap:** [ROADMAP.md](https://github.com/FarazGolshahii/AI-Office/blob/main/ROADMAP.md)
 
-            *(Security vulnerabilities should always be reported privately via [Security Advisories](https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new), never in a public issue.)*
+            *(Security vulnerabilities should always be reported privately via [Security Advisories](https://github.com/FarazGolshahii/AI-Office/security/advisories/new), never in a public issue.)*
           pr-message: |
-            Welcome, and thank you for opening your first pull request in **Virtual AI Software Office**!
+            Welcome, and thank you for opening your first pull request in **AI Office**!
 
             While CI runs, here's what happens next:
             1. **PR Validation** checks your Conventional Commit title, description, LF endings, and read-only `design/` guard.
@@ -86,4 +86,4 @@ jobs:
             3. **Security** scans for secrets, dependency advisories, and licenses.
             4. Once checks are green, a maintainer will review your PR.
 
-            If you haven't already, check out [CONTRIBUTING.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/CONTRIBUTING.md) and [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ARCHITECTURE.md). Thanks for helping build the office!
+            If you haven't already, check out [CONTRIBUTING.md](https://github.com/FarazGolshahii/AI-Office/blob/main/CONTRIBUTING.md) and [ARCHITECTURE.md](https://github.com/FarazGolshahii/AI-Office/blob/main/ARCHITECTURE.md). Thanks for helping build the office!

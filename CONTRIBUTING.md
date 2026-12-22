@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in the **Virtual AI Software Office**! This guide covers fast-start setup, claiming an issue, every automated check CI runs, and the repository's conventions.
+Thanks for your interest in **AI Office**! This guide covers fast-start setup, claiming an issue, every automated check CI runs, and the repository's conventions.
 
 ## Before you start
 
@@ -44,7 +44,7 @@ On Windows without the Visual Studio C++ workload, the GNU toolchain needs `CARG
 
 ## Claiming an Issue & Submitting a PR
 
-1. Browse open issues labeled [`status:ready`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22status%3Aready%22) or [`good first issue`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
+1. Browse open issues labeled [`status:ready`](https://github.com/FarazGolshahii/AI-Office/issues?q=is%3Aopen+label%3A%22status%3Aready%22) or [`good first issue`](https://github.com/FarazGolshahii/AI-Office/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
 2. Comment on the issue to claim it (see [GOVERNANCE.md](GOVERNANCE.md#working-on-issues)).
 3. Fork the repository and create a branch from `main` (e.g., `feat/p3-1-pixi-bootstrap` or `fix/windows-pipe-hash`).
 4. Keep each PR focused on **one logical change**, with tests and clear notes.

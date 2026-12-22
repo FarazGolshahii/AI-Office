@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/FarazGolshahii/AI-Software-Office/security/advisories/new
+    url: https://github.com/FarazGolshahii/AI-Office/security/advisories/new
     about: Report vulnerabilities privately, never in a public issue (see SECURITY.md).
   - name: Questions, ideas & show-and-tell (Discussions)
-    url: https://github.com/FarazGolshahii/AI-Software-Office/discussions
+    url: https://github.com/FarazGolshahii/AI-Office/discussions
     about: Ask setup questions, brainstorm ideas, or share what you built.
   - name: Phase 3 Roadmap & Contributor Guide
-    url: https://github.com/FarazGolshahii/AI-Software-Office/blob/main/ROADMAP.md
+    url: https://github.com/FarazGolshahii/AI-Office/blob/main/ROADMAP.md
     about: See what is currently open for contribution and how to get started.

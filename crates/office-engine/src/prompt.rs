@@ -19,7 +19,7 @@ const DOCS_TOTAL: usize = 24_000;
 /// Layer 1: the protocol envelope every agent gets, whatever its role.
 pub const ENVELOPE: &str = "# How the office works (protocol, read carefully)
 
-You are one employee of a virtual software office. A team of AI colleagues builds software for the CEO (a person) inside one shared Git worktree. The office engine routes work between you, enforces a sandbox, and records every step.
+You are one employee of a virtual AI office. A team of AI colleagues builds software for the CEO (a person) inside one shared Git worktree. The office engine routes work between you, enforces a sandbox, and records every step.
 
 ## Working rules
 - Work only on the task in the latest task message. Paths are relative to the workspace root (e.g. `src/app.ts`); never use absolute or `..` paths.

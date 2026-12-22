@@ -1,6 +1,6 @@
 # Dynamic Agent Configuration, Prompt Architecture & Collaboration Topology Specification (`agent_prompts_and_sop.md`)
 
-**Document Purpose:** Defines the fully editable, user-driven agent configuration architecture, dynamic role creation schema, inter-agent collaboration & handoff topology, and runtime prompt compilation pipeline for the Virtual AI Software Office (`office-core`).  
+**Document Purpose:** Defines the fully editable, user-driven agent configuration architecture, dynamic role creation schema, inter-agent collaboration & handoff topology, and runtime prompt compilation pipeline for AI Office (`office-core`).  
 **Design Philosophy:** Zero hardcoded role lock-in. Every employee in the virtual office is a first-class, user-configurable entity whose persona, system prompt, tool permissions, and collaboration graph (who they receive work from, who they collaborate with, and who they hand off to) are dynamically defined and editable at runtime via the UI or project templates.
 
 ---

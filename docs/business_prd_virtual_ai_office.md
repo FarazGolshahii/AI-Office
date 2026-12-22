@@ -1,4 +1,4 @@
-# Product Requirements Document (PRD): Virtual AI Software Office
+# Product Requirements Document (PRD): AI Office
 
 **Document Status:** Draft v1.0 (Business & Product Specification)  
 **Target Audience:** Product Owner, UX/UI Designers, Stakeholders  
@@ -9,7 +9,7 @@
 ## 1. Executive Summary & Product Vision
 
 ### 1.1 Product Vision
-The **Virtual AI Software Office** is an interactive, visual, and autonomous software development workspace designed for a solo founder, product builder, or engineering lead. Instead of managing abstract text prompts, terminal logs, or disconnected chat windows, the user acts as the **CEO / Product Owner** inside a living, top-down virtual office populated by specialized AI agents (Analyst, Architect, Designer, Frontend Developer, Backend Developer, QA Tester, and Scrum Master).
+**AI Office** is an interactive, visual, and autonomous software development workspace designed for a solo founder, product builder, or engineering lead. Instead of managing abstract text prompts, terminal logs, or disconnected chat windows, the user acts as the **CEO / Product Owner** inside a living, top-down virtual office populated by specialized AI agents (Analyst, Architect, Designer, Frontend Developer, Backend Developer, QA Tester, and Scrum Master).
 
 The product bridges the gap between **spatial simulation** (visualizing who is working, who is idle, and how work moves across desks) and **real-world software production** (autonomous planning, coding, testing, and delivery).
 
@@ -152,7 +152,7 @@ Because running multiple autonomous agents can consume significant API credits, 
 
 ## 6. Success Metrics (KPIs)
 
-To measure whether the Virtual AI Software Office achieves its business goals, the product will track:
+To measure whether AI Office achieves its business goals, the product will track:
 * **Task Completion Autonomy Rate:** Percentage of tasks completed from `Backlog` to `Done` without requiring human bug-fixing intervention.
 * **Time-to-First-Working-Build:** Total elapsed time from initial CEO prompt to a QA-approved deliverable.
 * **Cost Efficiency per Feature:** Average dollar cost spent per completed user story, ensuring smart model routing keeps expenses predictable.

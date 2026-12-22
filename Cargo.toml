@@ -1,4 +1,4 @@
-# Virtual AI Software Office: Rust workspace.
+# AI Office: Rust workspace.
 # Layout: docs/technical_prd.md §3 and docs/implementation_plan.md §3.3.
 [workspace]
 resolver = "3"
@@ -24,7 +24,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/FarazGolshahii/AI-Software-Office"
+repository = "https://github.com/FarazGolshahii/AI-Office"
 publish = false
 
 # Versions are pinned here once and recorded in docs/adr/0001-stack-and-versions.md.

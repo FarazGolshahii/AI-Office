@@ -1,5 +1,5 @@
 # Technical Product Requirements Document (Technical PRD) & System Architecture Specification
-**Product Name:** Virtual AI Software Office (`office-core`)  
+**Product Name:** AI Office (`office-core`)  
 **Architecture Paradigm:** Local-First Decoupled Daemon + Capability-Based Wasmtime Sandbox + Thin GPU-Accelerated Client  
 **Target Platforms:** macOS (Apple Silicon & Intel), Windows 10/11 (x64/ARM64), with Remote Companion Readiness (iOS/Android)  
 **Document Version:** 1.0 (Enterprise Architecture Baseline)  
@@ -9,7 +9,7 @@
 ## 1. Executive Technical Vision & Architectural Goals
 
 ### 1.1 Architectural Mandate
-The Virtual AI Software Office is a local-first, single-machine enterprise multi-agent orchestration platform designed to simulate and execute a real-world software engineering organization. Unlike browser-heavy or Python-dependent agent wrappers, the system is engineered around strict process isolation, deterministic state management, zero garbage-collection pauses in the core runtime, and hardware-accelerated 2D spatial rendering.
+AI Office is a local-first, single-machine enterprise multi-agent orchestration platform designed to simulate and execute a real-world software engineering organization. Unlike browser-heavy or Python-dependent agent wrappers, the system is engineered around strict process isolation, deterministic state management, zero garbage-collection pauses in the core runtime, and hardware-accelerated 2D spatial rendering.
 
 ### 1.2 Core Non-Functional Requirements (NFRs)
 1. **Zero-Dependency One-Click Launch:** Delivered as a self-contained native binary package. Users must not be required to pre-install Python, Node.js, or external database daemons to launch the office or run core orchestration.

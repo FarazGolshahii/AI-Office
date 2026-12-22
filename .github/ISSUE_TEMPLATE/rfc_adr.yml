@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for proposing an architectural improvement! Existing decisions live in [`docs/adr/`](https://github.com/FarazGolshahii/AI-Software-Office/tree/main/docs/adr).
+        Thanks for proposing an architectural improvement! Existing decisions live in [`docs/adr/`](https://github.com/FarazGolshahii/AI-Office/tree/main/docs/adr).
 
-        For quick ideas or open-ended brainstorming, please start a thread in [GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions) first.
+        For quick ideas or open-ended brainstorming, please start a thread in [GitHub Discussions](https://github.com/FarazGolshahii/AI-Office/discussions) first.
   - type: textarea
     id: context
     attributes:

@@ -1,6 +1,6 @@
 [package]
 name = "office-daemon"
-description = "The standalone background daemon for the Virtual AI Software Office."
+description = "The standalone background daemon for AI Office."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

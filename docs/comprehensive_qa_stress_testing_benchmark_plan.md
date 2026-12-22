@@ -9,7 +9,7 @@
 
 ## 1. Quality Engineering Philosophy & Testing Pyramid
 
-Because the **Virtual AI Software Office (`office-core`)** combines deterministic systems engineering (a Rust async DAG engine, Wasmtime sandboxes, SQLite WAL persistence, and a 60 FPS GPU canvas) with non-deterministic LLM inference, traditional unit tests alone are insufficient.
+Because **AI Office (`office-core`)** combines deterministic systems engineering (a Rust async DAG engine, Wasmtime sandboxes, SQLite WAL persistence, and a 60 FPS GPU canvas) with non-deterministic LLM inference, traditional unit tests alone are insufficient.
 
 Our verification strategy enforces a **5-Tier Verification Pyramid**:
 

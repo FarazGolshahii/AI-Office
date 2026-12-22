@@ -1,4 +1,4 @@
-//! `office-daemon`: the standalone background process of the Virtual AI Software Office.
+//! `office-daemon`: the standalone background process of AI Office.
 //!
 //! ```text
 //! office-daemon [serve]          run the office (default); --port, --json, --dev, -v
@@ -22,11 +22,7 @@ use office_daemon::{Daemon, DaemonConfig, DaemonError, DataDir, control, doctor,
 use office_sandbox::Redactor;
 
 #[derive(Parser)]
-#[command(
-    name = "office-daemon",
-    version,
-    about = "The Virtual AI Software Office daemon"
-)]
+#[command(name = "office-daemon", version, about = "The AI Office daemon")]
 struct Cli {
     /// Office home (default: ~/.virtual-office, or OFFICE_HOME).
     #[arg(long, global = true)]

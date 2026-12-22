@@ -176,7 +176,7 @@ impl ProviderRegistry {
                     request = request.bearer_auth(key);
                 }
                 if provider.kind == ProviderKind::OpenRouter {
-                    request = request.header("X-Title", "Virtual AI Software Office");
+                    request = request.header("X-Title", "AI Office");
                 }
                 let response = send(request).await?;
                 Ok(openai_events(response.bytes_stream()))

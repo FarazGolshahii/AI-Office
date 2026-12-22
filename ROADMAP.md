@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap tracks the public milestones of **Virtual AI Software Office (`office-core`)** from foundations to `v0.1.0`. The detailed engineering specification lives in [`docs/implementation_plan.md`](docs/implementation_plan.md).
+This roadmap tracks the public milestones of **AI Office (`office-core`)** from foundations to `v0.1.0`. The detailed engineering specification lives in [`docs/implementation_plan.md`](docs/implementation_plan.md).
 
 ---
 
@@ -11,9 +11,9 @@ This roadmap tracks the public milestones of **Virtual AI Software Office (`offi
 | **Phase 0** | Bootstrap, CI skeleton, 7 technical spikes, design export & tokens, 30 ADRs, golden scenario | Complete (Windows) | — |
 | **Phase 1** | Rust daemon, wire protocol v1, SQLite WAL, LLM adapters, Wasmtime WASI sandbox, Git safety, DAG engine, Scrum rules, exit harness | Complete (Windows) | — |
 | **Phase 2** | Tauri v2 desktop shell, SharedWorker data layer, all 22 screens, DS gallery, 101 Playwright + axe baselines, `TC-UI-01` | Complete (Windows) | — |
-| **Phase 3** | **2D Isometric Office Canvas (PixiJS v8)** | **Active — Open for Contributors** | [Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Software-Office/milestone/1) |
-| **Phase 4** | **Scrum Intelligence, Vector Code Index & MCP** | Planned | [Phase 4 Milestone](https://github.com/FarazGolshahii/AI-Software-Office/milestone/2) |
-| **Phase 5** | **Hardening, Stress Benchmarks, Installers & v0.1 Release** | Planned | [Phase 5 Milestone](https://github.com/FarazGolshahii/AI-Software-Office/milestone/3) |
+| **Phase 3** | **2D Isometric Office Canvas (PixiJS v8)** | **Active — Open for Contributors** | [Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1) |
+| **Phase 4** | **Scrum Intelligence, Vector Code Index & MCP** | Planned | [Phase 4 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/2) |
+| **Phase 5** | **Hardening, Stress Benchmarks, Installers & v0.1 Release** | Planned | [Phase 5 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/3) |
 
 ---
 
@@ -35,7 +35,7 @@ Phase 3 replaces the SVG placeholder floor (`FloorStage.tsx`) with a GPU-acceler
 
 **Exit criteria:** Locked 60 FPS with 8 agents streaming + walking, zero A* path collisions (`TC-UI-02`), combined RAM ≤ 180 MB (stretch < 150 MB), and zero WCAG A/AA violations.
 
-Find open Phase 3 tasks in the **[Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Software-Office/milestone/1)** or filter by [`phase:3-canvas`](https://github.com/FarazGolshahii/AI-Software-Office/issues?q=is%3Aopen+label%3A%22phase%3A3-canvas%22).
+Find open Phase 3 tasks in the **[Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1)** or filter by [`phase:3-canvas`](https://github.com/FarazGolshahii/AI-Office/issues?q=is%3Aopen+label%3A%22phase%3A3-canvas%22).
 
 ---
 
@@ -67,6 +67,6 @@ To keep v1 focused and lightweight, the following are intentionally out of scope
 
 ## How to Propose Changes
 
-- **Quick ideas or questions:** Start a thread in [GitHub Discussions](https://github.com/FarazGolshahii/AI-Software-Office/discussions).
-- **Concrete feature requests:** Open a [Feature Request](https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=feature_request.yml).
-- **Architecture changes:** Open an [RFC / ADR Proposal](https://github.com/FarazGolshahii/AI-Software-Office/issues/new?template=rfc_adr.yml).
+- **Quick ideas or questions:** Start a thread in [GitHub Discussions](https://github.com/FarazGolshahii/AI-Office/discussions).
+- **Concrete feature requests:** Open a [Feature Request](https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml).
+- **Architecture changes:** Open an [RFC / ADR Proposal](https://github.com/FarazGolshahii/AI-Office/issues/new?template=rfc_adr.yml).
