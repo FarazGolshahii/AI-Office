@@ -1,0 +1,68 @@
+# Automatic area labeling for pull requests (actions/labeler@v5).
+# Matches paths changed in a PR against repository areas defined in CONTRIBUTING.md.
+
+area:canvas:
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/desktop-client/src/office-canvas/**
+          - apps/desktop-client/src/screens/office/FloorStage.tsx
+
+area:client:
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/desktop-client/**
+      - all-globs-to-all-files:
+          - '!apps/desktop-client/src/office-canvas/**'
+
+area:daemon:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/office-daemon/**
+
+area:engine:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/office-engine/**
+          - crates/office-scrum/**
+
+area:sandbox:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/office-sandbox/**
+          - wasm-tools/**
+
+area:protocol:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/office-protocol/**
+          - apps/desktop-client/src/protocol/**
+
+area:db:
+  - changed-files:
+      - any-glob-to-any-file:
+          - crates/office-db/**
+
+area:ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - xtask/**
+          - deny.toml
+
+area:docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - docs/**
+          - '*.md'
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - Cargo.toml
+          - Cargo.lock
+          - wasm-tools/Cargo.toml
+          - wasm-tools/Cargo.lock
+          - package.json
+          - pnpm-lock.yaml
+          - apps/desktop-client/package.json
+          - .github/dependabot.yml

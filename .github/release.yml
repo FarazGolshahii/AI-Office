@@ -1,0 +1,40 @@
+# Categorized release notes for GitHub Releases (https://docs.github.com/repositories/releasing-projects-on-github/automatically-generated-release-notes).
+changelog:
+  exclude:
+    labels:
+      - invalid
+      - duplicate
+      - wontfix
+  categories:
+    - title: 2D Office Canvas (Phase 3)
+      labels:
+        - phase:3-canvas
+        - area:canvas
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+        - phase:4-scrum-mcp
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Security
+      labels:
+        - security
+    - title: Performance
+      labels:
+        - performance
+    - title: Accessibility
+      labels:
+        - accessibility
+    - title: Documentation & ADRs
+      labels:
+        - documentation
+        - area:docs
+        - adr
+    - title: CI, Tooling & Dependencies
+      labels:
+        - area:ci
+        - dependencies
+    - title: Other Changes
+      labels:
+        - "*"

@@ -1,0 +1,6 @@
+# Historical synthetic unit-test fixtures that verify our own secret redaction filter.
+# Each entry is pinned to exact commit + file + rule + line so any new secret is still caught.
+17ef469bc98e4414bbd7f5a6317125763214ec8a:crates/office-daemon/src/logging.rs:github-pat:131
+17ef469bc98e4414bbd7f5a6317125763214ec8a:crates/office-daemon/src/logging.rs:github-pat:138
+17ef469bc98e4414bbd7f5a6317125763214ec8a:crates/office-sandbox/src/redact.rs:github-pat:192
+17ef469bc98e4414bbd7f5a6317125763214ec8a:crates/office-sandbox/src/redact.rs:private-key:193

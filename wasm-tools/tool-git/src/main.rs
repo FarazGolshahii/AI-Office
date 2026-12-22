@@ -46,7 +46,9 @@ fn main() {
     let reply = match std::io::stdin().read_to_string(&mut input) {
         Ok(_) => match serde_json::from_str::<Request>(&input) {
             Ok(req) => handle(req),
-            Err(e) => json!({ "ok": false, "kind": "bad_request", "error": format!("cannot parse request: {e}") }),
+            Err(e) => {
+                json!({ "ok": false, "kind": "bad_request", "error": format!("cannot parse request: {e}") })
+            }
         },
         Err(e) => json!({ "ok": false, "kind": "io", "error": e.to_string() }),
     };
@@ -80,8 +82,16 @@ fn handle(req: Request) -> Value {
                     continue;
                 }
                 let (a, b) = (
-                    if f.old.is_some() { format!("a/{}", f.path) } else { "/dev/null".to_owned() },
-                    if f.new.is_some() { format!("b/{}", f.path) } else { "/dev/null".to_owned() },
+                    if f.old.is_some() {
+                        format!("a/{}", f.path)
+                    } else {
+                        "/dev/null".to_owned()
+                    },
+                    if f.new.is_some() {
+                        format!("b/{}", f.path)
+                    } else {
+                        "/dev/null".to_owned()
+                    },
                 );
                 text.push_str(&format!("diff --git a/{0} b/{0}\n", f.path));
                 if f.old.is_none() {
@@ -109,8 +119,10 @@ fn handle(req: Request) -> Value {
             let per_file: Vec<Value> = files
                 .iter()
                 .map(|f| {
-                    let (added, removed) =
-                        stats(f.old.as_deref().unwrap_or(""), f.new.as_deref().unwrap_or(""));
+                    let (added, removed) = stats(
+                        f.old.as_deref().unwrap_or(""),
+                        f.new.as_deref().unwrap_or(""),
+                    );
                     json!({ "path": f.path, "added": added, "removed": removed })
                 })
                 .collect();
@@ -127,14 +139,28 @@ mod tests {
     fn unified_diff_with_headers_and_stats() {
         let reply = handle(Request::Diff {
             files: vec![
-                FileChange { path: "src/a.ts".into(), old: Some("x\ny\n".into()), new: Some("x\nz\n".into()) },
-                FileChange { path: "src/new.ts".into(), old: None, new: Some("hello\n".into()) },
-                FileChange { path: "same.txt".into(), old: Some("s\n".into()), new: Some("s\n".into()) },
+                FileChange {
+                    path: "src/a.ts".into(),
+                    old: Some("x\ny\n".into()),
+                    new: Some("x\nz\n".into()),
+                },
+                FileChange {
+                    path: "src/new.ts".into(),
+                    old: None,
+                    new: Some("hello\n".into()),
+                },
+                FileChange {
+                    path: "same.txt".into(),
+                    old: Some("s\n".into()),
+                    new: Some("s\n".into()),
+                },
             ],
             context: 3,
         });
         let diff = reply["diff"].as_str().unwrap();
-        assert!(diff.contains("diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n"));
+        assert!(
+            diff.contains("diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n")
+        );
         assert!(diff.contains("-y\n+z\n"));
         assert!(diff.contains("new file mode 100644\n--- /dev/null\n+++ b/src/new.ts\n"));
         assert!(!diff.contains("same.txt"));

@@ -104,7 +104,12 @@ fn handle(req: Request) -> Value {
             start_line,
             max_lines,
             max_bytes,
-        } => read(&path, start_line, max_lines, max_bytes.unwrap_or(DEFAULT_MAX_BYTES)),
+        } => read(
+            &path,
+            start_line,
+            max_lines,
+            max_bytes.unwrap_or(DEFAULT_MAX_BYTES),
+        ),
         Request::Write { path, content } => write(&path, &content),
         Request::Patch { path, diff } => patch(&path, &diff),
         Request::List {
@@ -135,13 +140,21 @@ fn kind_of(t: &std::fs::FileType) -> &'static str {
     }
 }
 
-fn read(path: &str, start_line: Option<usize>, max_lines: Option<usize>, max_bytes: usize) -> Value {
+fn read(
+    path: &str,
+    start_line: Option<usize>,
+    max_lines: Option<usize>,
+    max_bytes: usize,
+) -> Value {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) => return io_fail(path, &e),
     };
     if bytes.iter().take(8_192).any(|&b| b == 0) {
-        return fail("binary", format!("{path} is a binary file ({} bytes)", bytes.len()));
+        return fail(
+            "binary",
+            format!("{path} is a binary file ({} bytes)", bytes.len()),
+        );
     }
     let text = String::from_utf8_lossy(&bytes);
     let total_lines = text.lines().count();
@@ -346,9 +359,9 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<String, String> {
             )
         };
         let expected = (old_start as isize + offset).clamp(0, lines.len() as isize) as usize;
-        let at = if hunk.old_lines.is_empty() {
-            expected
-        } else if matches_at(&lines, expected, &hunk.old_lines, false) {
+        let at = if hunk.old_lines.is_empty()
+            || matches_at(&lines, expected, &hunk.old_lines, false)
+        {
             expected
         } else {
             let find = |loose: bool| -> Vec<usize> {
@@ -363,7 +376,10 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<String, String> {
             match found.as_slice() {
                 [one] => *one,
                 [] => {
-                    let shown = lines.get(expected).map(String::as_str).unwrap_or("<end of file>");
+                    let shown = lines
+                        .get(expected)
+                        .map(String::as_str)
+                        .unwrap_or("<end of file>");
                     return Err(format!(
                         "hunk {} ({}) does not apply: expected `{}` at line {}, found `{}`. Read the file again and send a fresh diff.",
                         n + 1,
@@ -436,7 +452,8 @@ mod tests {
     #[test]
     fn applies_hunks_in_order_with_offsets() {
         let original = "a\nb\nc\nd\ne\nf\ng\n";
-        let diff = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+a2\n b\n c\n@@ -5,3 +6,2 @@\n e\n-f\n g\n";
+        let diff =
+            "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+a2\n b\n c\n@@ -5,3 +6,2 @@\n e\n-f\n g\n";
         assert_eq!(run(original, diff).unwrap(), "a\na2\nb\nc\nd\ne\ng\n");
     }
 
@@ -444,7 +461,10 @@ mod tests {
     fn relocates_a_hunk_when_line_numbers_drift() {
         let original = "x\ny\nfn main() {\n    old();\n}\n";
         let diff = "@@ -1,3 +1,3 @@\n fn main() {\n-    old();\n+    new();\n }\n";
-        assert_eq!(run(original, diff).unwrap(), "x\ny\nfn main() {\n    new();\n}\n");
+        assert_eq!(
+            run(original, diff).unwrap(),
+            "x\ny\nfn main() {\n    new();\n}\n"
+        );
     }
 
     #[test]

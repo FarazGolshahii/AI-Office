@@ -1,0 +1,70 @@
+# cargo-deny v2 configuration for Virtual AI Software Office (`MIT OR Apache-2.0`).
+# Enforced in `.github/workflows/security.yml`.
+
+[advisories]
+version = 2
+db-path = "$CARGO_HOME/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono marked unmaintained; no vulnerability, tracked for future migration" },
+    { id = "RUSTSEC-2026-0633", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0634", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0636", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0637", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0638", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0639", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0640", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0641", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0642", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0643", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0645", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0646", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0648", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0649", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0650", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0659", reason = "Pre-existing serde_json 1.0.154 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0691", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0692", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0693", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# OSI-approved licenses compatible with dual `MIT OR Apache-2.0`.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+    "bzip2-1.0.6",
+    "Unlicense",
+]
+exceptions = []
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

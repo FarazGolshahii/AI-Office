@@ -1,0 +1,204 @@
+# Fast, read-only PR validation checks (safe on fork pull requests).
+# Runs Conventional Commit title checks, PR description hygiene, read-only design/ protection,
+# LF line-ending enforcement, and non-blocking contributor guidance warnings.
+name: PR Validation
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-title:
+    name: PR Title (Conventional Commits)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            test
+            refactor
+            perf
+            build
+            ci
+            chore
+            revert
+          scopes: |
+            protocol
+            db
+            llm
+            sandbox
+            mcp
+            engine
+            scrum
+            daemon
+            testkit
+            client
+            canvas
+            wasm-tools
+            xtask
+            spikes
+            design
+            docs
+            ci
+            deps
+            oss
+          requireScope: false
+          # Enforce max 72 chars on the header (CONTRIBUTING.md). Allow acronyms/identifiers at summary start.
+          headerPattern: '^(\w*)(?:\(([\w\$\.\-\* ]*)\))?\!?: (.*)$'
+          validateSingleCommit: false
+
+      - name: Check PR title length (<= 72 chars)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          len=${#PR_TITLE}
+          if [ "$len" -gt 72 ]; then
+            echo "::error::PR title is $len characters (maximum is 72): $PR_TITLE"
+            exit 1
+          fi
+          echo "PR title length OK ($len / 72 characters)."
+
+  pr-hygiene:
+    name: PR Hygiene & Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check PR description, design/ guard, CRLF & contributor warnings
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const fs = require('node:fs');
+
+            const pr = context.payload.pull_request;
+            const errors = [];
+            const warnings = [];
+
+            // 1. Non-empty PR description (strip HTML comments and whitespace).
+            const cleanedBody = (pr.body || '')
+              .replace(/<!--[\s\S]*?-->/g, '')
+              .replace(/^#+\s.*$/gm, '')
+              .replace(/-\s*\[[ xX]\]\s*/g, '')
+              .trim();
+            if (cleanedBody.length < 15) {
+              errors.push('PR description is missing or too short. Please summarize what changed and how you tested it.');
+            }
+
+            // Diff changed files between base and PR head.
+            const baseSha = pr.base.sha;
+            const headSha = pr.head.sha;
+            const diffRaw = execFileSync(
+              'git',
+              ['diff', '--name-status', '--diff-filter=ACMRT', `${baseSha}...${headSha}`],
+              { encoding: 'utf8' }
+            );
+            const changed = diffRaw
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(Boolean)
+              .map((line) => {
+                const parts = line.split('\t');
+                return { status: parts[0], file: parts[parts.length - 1] };
+              });
+            const files = changed.map((c) => c.file);
+
+            // 2. Protect read-only design/ artboard exports unless explicitly labeled `design-export`.
+            const designEdits = files.filter((f) =>
+              /^design\/([^/]+\.dc\.html|canvas\.json)$/.test(f)
+            );
+            const hasDesignLabel = (pr.labels || []).some((l) => l.name === 'design-export');
+            if (designEdits.length > 0 && !hasDesignLabel) {
+              errors.push(
+                `Read-only design export file(s) modified without the \`design-export\` label: ${designEdits.join(', ')}. ` +
+                'See design/README.md — re-export the canvas rather than editing artboards by hand.'
+              );
+            }
+
+            // 3. Enforce LF line endings on added/modified text files (.editorconfig).
+            const skipExt = /\.(png|jpe?g|gif|ico|icns|woff2?|ttf|otf|cwasm|wasm|pdf|zip|tar|gz|ps1|bat|cmd)$/i;
+            const crlfFiles = [];
+            for (const f of files) {
+              if (skipExt.test(f) || !fs.existsSync(f)) continue;
+              const stat = fs.statSync(f);
+              if (!stat.isFile() || stat.size > 5 * 1024 * 1024) continue;
+              const buf = fs.readFileSync(f);
+              // Skip likely binary files containing NUL bytes.
+              if (buf.subarray(0, 8192).includes(0)) continue;
+              if (buf.includes('\r\n')) {
+                crlfFiles.push(f);
+              }
+            }
+            if (crlfFiles.length > 0) {
+              errors.push(
+                `CRLF (\\r\\n) line endings detected in: ${crlfFiles.slice(0, 10).join(', ')}` +
+                (crlfFiles.length > 10 ? ` (and ${crlfFiles.length - 10} more)` : '') +
+                '. Please convert to LF per .editorconfig.'
+              );
+            }
+
+            // 4. Helpful non-blocking warnings.
+            const isFeatOrFix = /^(feat|fix)(\(|!|:)/.test(pr.title || '');
+            const referencesIssue = /(#\d+|https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+)/.test(pr.body || '');
+            if (isFeatOrFix && !referencesIssue) {
+              warnings.push('This `feat`/`fix` PR does not link an issue (e.g., `Closes #12`). Linking helps track progress.');
+            }
+
+            const touchesDeps = files.some((f) =>
+              ['Cargo.toml', 'wasm-tools/Cargo.toml', 'package.json', 'apps/desktop-client/package.json'].includes(f)
+            );
+            const updatesAdr0001 = files.includes('docs/adr/0001-stack-and-versions.md');
+            if (touchesDeps && !updatesAdr0001) {
+              warnings.push('Dependency manifest changed without updating `docs/adr/0001-stack-and-versions.md` (if versions changed, please update ADR-0001).');
+            }
+
+            const touchesCanvasSrc = files.some((f) =>
+              /^apps\/desktop-client\/src\/office-canvas\/.+\.(ts|tsx)$/.test(f) &&
+              !/\.test\.(ts|tsx)$/.test(f)
+            );
+            const touchesCanvasTest = files.some((f) =>
+              /^apps\/desktop-client\/src\/office-canvas\/.+\.test\.(ts|tsx)$/.test(f)
+            );
+            if (touchesCanvasSrc && !touchesCanvasTest) {
+              warnings.push('`src/office-canvas/` source changed without adding or updating a unit test (`*.test.ts`).');
+            }
+
+            const summary = [
+              '### PR Hygiene Report',
+              `- **Files changed:** ${files.length}`,
+              `- **Errors:** ${errors.length}`,
+              `- **Warnings:** ${warnings.length}`,
+              '',
+            ];
+            if (errors.length > 0) {
+              summary.push('#### Blocking Errors', ...errors.map((e) => `- ❌ ${e}`), '');
+            }
+            if (warnings.length > 0) {
+              summary.push('#### Suggestions', ...warnings.map((w) => `- ⚠️ ${w}`), '');
+            }
+            if (errors.length === 0 && warnings.length === 0) {
+              summary.push('✅ All PR hygiene checks passed!');
+            }
+
+            await core.summary.addRaw(summary.join('\n')).write();
+
+            for (const w of warnings) core.warning(w);
+            for (const e of errors) core.error(e);
+            if (errors.length > 0) {
+              core.setFailed(`PR hygiene failed with ${errors.length} error(s). See job summary for details.`);
+            }
