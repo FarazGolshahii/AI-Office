@@ -1,0 +1,173 @@
+// @vitest-environment node
+// The floor's colours (plan P3.5): every value against Office-Iso itself, and people who look the
+// same as on the Phase 2 floor.
+
+import { describe, expect, it } from 'vitest';
+import { VISIBLE_STATES } from '../design/status';
+import { avatarAppearance, DAY_PALETTE, getFloorPalette, getStateColors, NIGHT_PALETTE, NIGHT_STATE_COLORS, parseColor, shirtColour, shirtShades, STATE_COLORS } from './palette';
+import { artboardTables, random } from './testing';
+
+/** The artboard's colours for its HTML labels, which are not painted on the canvas. */
+const LABELS = ['tagBg', 'tagBd', 'tagFg', 'tagSh', 'selBg', 'chipBg', 'chipBd', 'chipFg', 'ink'];
+
+describe('floor palettes', () => {
+  it.each(['day', 'night'] as const)('has every %s colour of Office-Iso, verbatim, and no other', (mode) => {
+    const drawn = Object.entries(artboardTables(mode).C).filter(([name]) => !LABELS.includes(name));
+    expect(drawn.length).toBeGreaterThan(60);
+    expect(getFloorPalette(mode)).toEqual(Object.fromEntries(drawn));
+  });
+
+  it.each(['day', 'night'] as const)('has the ring and screen colour of every state by %s', (mode) => {
+    const drawn = Object.entries(artboardTables(mode).ST).map(([state, { ring, scr }]) => [state, { ring, scr }]);
+    expect(getStateColors(mode)).toEqual(Object.fromEntries(drawn));
+    expect(Object.keys(getStateColors(mode))).toEqual(VISIBLE_STATES);
+  });
+
+  it('picks the palette of the mode', () => {
+    expect(getFloorPalette('day')).toBe(DAY_PALETTE);
+    expect(getFloorPalette('night')).toBe(NIGHT_PALETTE);
+    expect(getStateColors('day')).toBe(STATE_COLORS);
+    expect(getStateColors('night')).toBe(NIGHT_STATE_COLORS);
+    expect(getStateColors('night').paused.scr).not.toBe(STATE_COLORS.paused.scr);
+  });
+
+  it('freezes the shared palette and state-colour tables at runtime', () => {
+    expect(Object.isFrozen(DAY_PALETTE)).toBe(true);
+    expect(Object.isFrozen(DAY_PALETTE.books)).toBe(true);
+    expect(Object.isFrozen(DAY_PALETTE.cards)).toBe(true);
+    expect(Object.isFrozen(NIGHT_PALETTE)).toBe(true);
+    expect(Object.isFrozen(NIGHT_PALETTE.books)).toBe(true);
+    expect(Object.isFrozen(NIGHT_PALETTE.cards)).toBe(true);
+    expect(Object.isFrozen(STATE_COLORS)).toBe(true);
+    expect(Object.isFrozen(STATE_COLORS.idle)).toBe(true);
+    expect(Object.isFrozen(NIGHT_STATE_COLORS)).toBe(true);
+    expect(Object.isFrozen(getStateColors('night').paused)).toBe(true);
+  });
+});
+
+describe('parseColor', () => {
+  it('reads #RGB, #RRGGBB, rgb() and rgba()', () => {
+    expect(parseColor('#2F55D4')).toEqual({ hex: 0x2f55d4, alpha: 1 });
+    expect(parseColor('#fff')).toEqual({ hex: 0xffffff, alpha: 1 });
+    expect(parseColor('#1aF')).toEqual({ hex: 0x11aaff, alpha: 1 });
+    expect(parseColor('rgba(23,24,28,0.035)')).toEqual({ hex: 0x17181c, alpha: 0.035 });
+    expect(parseColor('  rgba( 255 , 0 , 128 , .5 ) ')).toEqual({ hex: 0xff0080, alpha: 0.5 });
+    expect(parseColor('rgba(0,0,0,0)')).toEqual({ hex: 0, alpha: 0 });
+    expect(parseColor('rgb(1, 2, 3)')).toEqual({ hex: 0x010203, alpha: 1 });
+  });
+
+  it('refuses what it cannot read instead of drawing a wrong colour', () => {
+    for (const bad of [
+      '',
+      'red',
+      'transparent',
+      '#12345',
+      '#1234567',
+      '#ggg',
+      '#fff;',
+      '#ffffff extra',
+      'rgb(1,2,3) extra',
+      'rgb(255.0, 0, 0)',
+      'rgba(1,2,3',
+      'rgba(256,0,0,1)',
+      'rgba(1,2,3,1.5)',
+      'rgba(1,2)',
+      'rgba(-1,2,3,1)',
+      'rgba(10, 20, 30, -0.2)',
+      'rgba(10, 20, 30, NaN)',
+      'rgba(10, 20, 30, Infinity)',
+      'rgba(10, 20, 30, 1.0001)',
+      'rgba(10, 20, 30, .)',
+      'rgba(10, 20, 30, 1.)',
+      'var(--idle)',
+    ]) {
+      expect(() => parseColor(bad), bad).toThrow('is not a colour the floor can draw');
+    }
+  });
+
+  it('reads every colour of both palettes and every state', () => {
+    for (const mode of ['day', 'night'] as const) {
+      const states = Object.values(getStateColors(mode)).flatMap((c) => [c.ring, c.scr]);
+      for (const value of [...Object.values(getFloorPalette(mode)).flat(), ...states]) {
+        if (typeof value === 'number') continue;
+        const { hex, alpha } = parseColor(value);
+        expect(Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff).toBe(true);
+        expect(alpha > 0 && alpha <= 1).toBe(true);
+      }
+    }
+  });
+});
+
+describe('people', () => {
+  // Recorded from the Phase 2 floor (FloorStage.tsx): nobody changes their look with the canvas.
+  it('wear the shirts they wore on the Phase 2 floor', () => {
+    const shirts = [
+      ['#D8EEF1', '#5ecad9'],
+      ['#26304D', '#1d357c'],
+      ['#DDE7FB', '#628ada'],
+      ['#E3EAD6', '#abd859'],
+      ['#E6E0FA', '#7e62da'],
+      ['#E9E4D8', '#d8b359'],
+      ['#F6DADF', '#da6177'],
+      ['#F6E4CF', '#d99f5b'],
+      ['#FADFEA', '#da6293'],
+      ['#000000', '#5a3f3f'],
+      ['#808080', '#674747'],
+      ['#FFFFFF', '#b08d8d'],
+      [' d8eef1 ', '#5ecad9'],
+      // A tint that is not a colour gets Nora's blue.
+      ['', '#6F8FE6'],
+      ['#fff', '#6F8FE6'],
+      ['teal', '#6F8FE6'],
+    ];
+    for (const [tint, shirt] of shirts) expect(shirtColour(tint), tint).toBe(shirt);
+  });
+
+  it('keep their skin, hair and hair style', () => {
+    const looks = [
+      ['Mia', 'char_long_06', '#F2C9A9', '#191313', 'bun'],
+      ['Nora', 'char_long_01', '#7A4B2E', '#6B4226', 'long'],
+      ['Kai', 'char_short_04', '#F2C9A9', '#1E1916', 'short'],
+      ['Sam', 'char_short_00', '#C48A62', '#6B4226', 'short'],
+      ['', '', '#7A4B2E', '#2B2118', 'long'],
+      ['نرگس', 'char_long_01', '#F4CFB4', '#191313', 'short'],
+      ['A very long name that overflows thirty-two bits', 'x', '#F0C5A3', '#2B2118', 'bun'],
+    ];
+    for (const [name, sprite, skin, hair, style] of looks) expect(avatarAppearance(name, sprite), name).toEqual({ skin, hair, style });
+  });
+
+  it('handles the INT32_MIN (-2147483648) hash boundary without undefined entries', () => {
+    expect(avatarAppearance('a', '2ascAOh')).toEqual({ skin: '#F4CFB4', hair: '#191313', style: 'short' });
+  });
+
+  it('computes shirtShades boundaries and rejects invalid colours', () => {
+    expect(shirtShades('#000000')).toEqual({ hi: '#000000', lo: '#000000' });
+    expect(shirtShades('#ffffff')).toEqual({ hi: '#ffffff', lo: '#d9d9d9' });
+    expect(() => shirtShades('not-a-color')).toThrow('is not a colour the floor can draw');
+  });
+
+  it('always get colours that can be drawn', () => {
+    const rnd = random(5);
+    for (let i = 0; i < 5000; i++) {
+      const tint = `#${Math.floor(rnd() * 0x1000000).toString(16).padStart(6, '0')}`;
+      const shirt = shirtColour(tint);
+      const { skin, hair, style } = avatarAppearance(String.fromCharCode(...Array.from({ length: 12 }, () => 32 + Math.floor(rnd() * 60_000))), tint);
+      for (const colour of [shirt, ...Object.values(shirtShades(shirt)), skin, hair]) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(['long', 'short', 'bun']).toContain(style);
+    }
+  });
+
+  it('get the shoulders and arms the artboard gives its nine people', () => {
+    const channels = (css: string) => [16, 8, 0].map((shift) => (parseColor(css).hex >> shift) & 255);
+    const people = Object.values(artboardTables('day').PPL);
+    expect(people).toHaveLength(9);
+    for (const p of people) {
+      const { hi, lo } = shirtShades(p.shirt);
+      for (const [ours, drawn] of [[hi, p.hi], [lo, p.lo]]) {
+        const drawnChannels = channels(drawn);
+        // At most 12 of 255 levels away on any channel.
+        channels(ours).forEach((v, i) => expect(Math.abs(v - drawnChannels[i]), `${p.name} ${drawn}`).toBeLessThanOrEqual(12));
+      }
+    }
+  });
+});
