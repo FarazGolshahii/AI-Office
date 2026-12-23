@@ -29,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            wasi_sdk_asset: arm64-macos
+          - os: macos-15-intel
+            wasi_sdk_asset: x86_64-macos
           - os: windows-latest
             wasi_sdk_asset: x86_64-windows
     runs-on: ${{ matrix.os }}
@@ -135,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
