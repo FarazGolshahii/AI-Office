@@ -101,13 +101,15 @@ describe('people', () => {
 
   it('always get colours that can be drawn', () => {
     const rnd = random(5);
+    const wrong: string[] = [];
     for (let i = 0; i < 5000; i++) {
       const tint = `#${Math.floor(rnd() * 0x1000000).toString(16).padStart(6, '0')}`;
       const shirt = shirtColour(tint);
       const { skin, hair, style } = avatarAppearance(String.fromCharCode(...Array.from({ length: 12 }, () => 32 + Math.floor(rnd() * 60_000))), tint);
-      for (const colour of [shirt, ...Object.values(shirtShades(shirt)), skin, hair]) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(['long', 'short', 'bun']).toContain(style);
+      for (const colour of [shirt, ...Object.values(shirtShades(shirt)), skin, hair]) if (!/^#[0-9a-f]{6}$/i.test(colour)) wrong.push(colour);
+      if (!['long', 'short', 'bun'].includes(style)) wrong.push(style);
     }
+    expect(wrong).toEqual([]);
   });
 
   it('get the shoulders and arms the artboard gives its nine people', () => {

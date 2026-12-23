@@ -69,13 +69,15 @@ describe('hitTest', () => {
     const { targets } = office(3);
     const painted = [...targets].sort((a, b) => a.k - b.k);
     const rnd = random(21);
+    const wrong: number[][] = [];
     let hits = 0;
     for (let i = 0; i < 20_000; i++) {
       const [x, y] = project(rnd() * 54, rnd() * 13, rnd() * 80);
       const last = painted.filter((t) => hitTest([t], x, y)).pop();
-      expect(hitTest(targets, x, y)?.id).toBe(last?.id);
+      if (hitTest(targets, x, y)?.id !== last?.id) wrong.push([x, y]);
       if (last) hits++;
     }
+    expect(wrong).toEqual([]);
     expect(hits).toBeGreaterThan(3000);
   });
 });
