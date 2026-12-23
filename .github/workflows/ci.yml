@@ -34,7 +34,8 @@ jobs:
           - os: windows-latest
             wasi_sdk_asset: x86_64-windows
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 45m gives cold-cache Rust + WASI builds on macos-15-intel headroom to finish and save caches.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
