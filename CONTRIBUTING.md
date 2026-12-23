@@ -91,7 +91,7 @@ Every pull request is checked automatically by four workflows:
 | :--- | :--- |
 | **`pr-validation.yml`** | Conventional Commit PR title, non-empty PR description, read-only `design/` protection (requires `design-export` label), LF line endings, and helpful warnings (issue link, `ADR-0001` version bump check, canvas test check) |
 | **`pr-triage.yml`** | Automatic area labels from touched files (`.github/labeler.yml`), PR size labels (`size/XS`–`size/XL`), and first-time contributor welcome message |
-| **`ci.yml`** | **Rust** (`macos-26` + `windows-latest`): fmt & clippy on root + `wasm-tools`, WASI build, workspace tests, both Phase 1 exit harnesses, TS protocol parity, icon sync · **Web** (`macos-26` + `windows-latest`): typecheck, Vitest unit tests, production build · **UI & A11y** (`windows-latest`): Playwright Design System + `axe` + `TC-UI-01` telemetry · Unified **`CI Gate`** |
+| **`ci.yml`** | **Rust** (`macos-15` + `windows-latest`): fmt & clippy on root + `wasm-tools`, WASI build, workspace tests, both Phase 1 exit harnesses, TS protocol parity, icon sync · **Web** (`macos-15` + `windows-latest`): typecheck, Vitest unit tests, production build · **UI & A11y** (`windows-latest`): Playwright Design System + `axe` + `TC-UI-01` telemetry · Unified **`CI Gate`** |
 | **`security.yml` & `codeql.yml`** | Gitleaks secret scanning, `cargo-deny` (RustSec advisories, licenses, bans, sources), `pnpm audit`, and CodeQL static analysis (JS/TS) |
 
 ---

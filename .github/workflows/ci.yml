@@ -29,11 +29,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-15
             wasi_sdk_asset: arm64-macos
           - os: windows-latest
             wasi_sdk_asset: x86_64-windows
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -134,8 +135,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, windows-latest]
+        os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -161,6 +163,7 @@ jobs:
   ui-a11y:
     name: UI Design System, A11y & TC-UI-01 (windows-latest)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
@@ -238,6 +241,7 @@ jobs:
     needs: [rust, web, ui-a11y]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Verify all required CI jobs passed
         shell: bash
