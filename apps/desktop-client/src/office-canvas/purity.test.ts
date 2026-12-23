@@ -17,6 +17,7 @@ const PURE = [
   'camera.ts',
   'easing.ts',
   'fixtures.ts',
+  'frameGate.ts',
   'hitTest.ts',
   'palette.ts',
   'pathfinding/astar.ts',
