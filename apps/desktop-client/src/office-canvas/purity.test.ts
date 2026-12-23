@@ -3,15 +3,28 @@
 // depends on SolidJS, and the maths, movement and view models run without a browser at all.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const DIR = fileURLToPath(new URL('./', import.meta.url));
-const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'testing.ts');
+const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' })
+  .map((f) => f.split(sep).join('/'))
+  .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.endsWith('testing.ts'));
 
 /** Files that touch neither the DOM nor PixiJS. */
-const PURE = ['camera.ts', 'easing.ts', 'fixtures.ts', 'hitTest.ts', 'palette.ts', 'projection.ts'];
+const PURE = [
+  'camera.ts',
+  'easing.ts',
+  'fixtures.ts',
+  'hitTest.ts',
+  'palette.ts',
+  'pathfinding/astar.ts',
+  'pathfinding/grid.ts',
+  'pathfinding/reservations.ts',
+  'pathfinding/walker.ts',
+  'projection.ts',
+];
 
 const read = (file: string) => readFileSync(join(DIR, file), 'utf8');
 const imports = (source: string) => [...source.matchAll(/^(?:import|export)\b[^;]*?from\s+['"]([^'"]+)['"]|^import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] ?? m[2]);
