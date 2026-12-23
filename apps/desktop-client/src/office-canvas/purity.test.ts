@@ -1,0 +1,31 @@
+// @vitest-environment node
+// Layering of the office canvas (ARCHITECTURE, "Core rules for office-canvas/"): the engine never
+// depends on SolidJS, and the maths, movement and view models run without a browser at all.
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const DIR = fileURLToPath(new URL('./', import.meta.url));
+const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'testing.ts');
+
+/** Files that touch neither the DOM nor PixiJS. */
+const PURE = ['camera.ts', 'easing.ts', 'fixtures.ts', 'hitTest.ts', 'projection.ts'];
+
+const read = (file: string) => readFileSync(join(DIR, file), 'utf8');
+const imports = (source: string) => [...source.matchAll(/^(?:import|export)\b[^;]*?from\s+['"]([^'"]+)['"]|^import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] ?? m[2]);
+/** The source without comments and strings, which may well talk about the DOM. */
+const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '').replace(/'[^'\n]*'|`[^`]*`/g, "''");
+
+describe('office-canvas layering', () => {
+  it.each(files)('%s does not depend on SolidJS', (file) => {
+    expect(imports(read(file)).filter((from) => /^(solid-js|@solidjs)/.test(from))).toEqual([]);
+  });
+
+  it.each(PURE)('%s runs without a browser, a clock or PixiJS', (file) => {
+    const source = read(file);
+    expect(imports(source).filter((from) => !from.startsWith('.') || from.endsWith('.css') || from.endsWith('.tsx'))).toEqual([]);
+    expect(code(source).match(/\b(document|window|navigator|HTML\w*Element|requestAnimationFrame|setTimeout|setInterval|Date|performance)\b/g)).toBeNull();
+  });
+});
