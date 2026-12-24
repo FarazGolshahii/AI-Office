@@ -1,20 +1,27 @@
 // @vitest-environment node
 // The floor as its host sees it (plan P3): it shows the last model, frame by frame, and then rests.
-// The renderer is played by the test; the real one has its own tests.
+// The renderer is played by the test; the real one has its own tests. So is the time, apart from
+// what the baking of the room measures.
 
-import { Container, type Sprite } from 'pixi.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Container, Mesh, Sprite, type MeshGeometry } from 'pixi.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyLayout } from '../data/state';
-import { floorLayout, officeScene } from './fixtures';
+import type { VisibleState } from '../design/status';
+import { floorLayout, officeScene, type OfficeScene } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
 import { floorModel, type FloorModel, type FloorSettings } from './floorModel';
 import { parseColor } from './palette';
-import { STOP_FADE_MS } from './pathfinding/walker';
+import { PAUSE_MS, STOP_FADE_MS } from './pathfinding/walker';
 import { depthKey, floorBounds, project } from './projection';
 import type { OfficeRenderer, OfficeRendererOptions, RendererState } from './renderer';
 import { LED_BUSY } from './scene/racks';
 import { scenePictures } from './scene/room';
 import { drawnBy, RecordingRenderer } from './scene/testing';
+import { BLINK_MS, BLINKS, PULSE_MS } from './signals';
+import { random } from './testing';
+
+/** From one frame to the next, in ms. */
+const FRAME = 16;
 
 class FakeRenderer implements OfficeRenderer {
   state: RendererState = 'starting';
@@ -54,32 +61,47 @@ class FakeRenderer implements OfficeRenderer {
     this.stage.destroy({ children: true });
   }
 
+  /** One frame, if it was asked for. */
+  frame(): boolean {
+    if (!this.wanted) return false;
+    this.wanted = false;
+    if (this.options.onFrame?.(Date.now()) !== false) this.drawn++;
+    return true;
+  }
+
   /** Runs frames until none is asked for. Gives how many there were. */
   run(max = 300): number {
     let frames = 0;
-    while (this.wanted && frames < max) {
-      this.wanted = false;
-      if (this.options.onFrame?.((time += 1000 / 60)) !== false) this.drawn++;
-      frames++;
+    while (this.wanted && frames < max) frames += this.wait(FRAME);
+    return frames;
+  }
+
+  /** Lets time go by, with a frame whenever one is asked for. Gives how many there were. */
+  wait(ms: number): number {
+    let frames = 0;
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+      vi.advanceTimersByTime(FRAME);
+      if (this.frame()) frames++;
     }
     return frames;
   }
 }
 
 let renderer: FakeRenderer;
-let time = 0;
 vi.mock('./renderer', () => ({ createOfficeRenderer: (_: HTMLElement, options: OfficeRendererOptions) => (renderer = new FakeRenderer(options)) }));
 
 const model = (over: Partial<FloorModel> = {}): FloorModel => ({
   layout: floorLayout(8),
   mode: 'day',
   board: { backlog: 4, ready: 2, in_progress: 2, in_review: 2, blocked: 1, done: 6 },
-  runnersBusy: 1,
+  runnersBusy: 0,
   desks: [],
   people: [],
   reducedMotion: false,
   ...over,
 });
+
+const SETTINGS: FloorSettings = { mode: 'day', selectedId: null, reducedMotion: false };
 
 /** A floor in a stage of the reference window's size, whose renderer has started. */
 async function open(options: FloorOptions = {}): Promise<FloorView> {
@@ -95,7 +117,12 @@ const world = () => renderer.stage.children[0] as Container;
 const standing = () => world().children[2] as Container;
 
 beforeEach(() => {
-  time = 1000;
+  // A pulse begins.
+  vi.useFakeTimers({ now: 1000 * PULSE_MS, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('the floor', () => {
@@ -189,6 +216,7 @@ describe('the floor', () => {
     const cards = () => drawnBy(world().children[0].children[world().children[0].children.length - 1]).length;
     floor.update(model());
     renderer.run();
+    floor.update(model({ runnersBusy: 1 }));
     expect([amber()[0], amber()[1], cards()]).toEqual([6, 0, 16]);
     floor.update(model({ runnersBusy: 2, board: { backlog: 1, ready: 0, in_progress: 0, in_review: 0, blocked: 0, done: 2 } }));
     expect([amber()[0], amber()[1], cards()]).toEqual([6, 6, 3]);
@@ -209,7 +237,7 @@ describe('the floor', () => {
     floor.update(model({ layout: floorLayout(16) }));
     // The old room stays in view until the new one is there.
     renderer.wanted = false;
-    renderer.options.onFrame?.((time += 16));
+    renderer.options.onFrame?.(Date.now() + FRAME);
     expect(fits(30)).toBe(false);
     renderer.run();
     expect(fits(30)).toBe(true);
@@ -301,17 +329,15 @@ describe('the floor', () => {
 });
 
 describe('people on the floor', () => {
-  const SETTINGS: FloorSettings = { mode: 'day', selectedId: null, reducedMotion: false };
-  const FRAME = 1000 / 60;
   const done = (desks?: number) => floorModel(officeScene('done', desks), SETTINGS);
   /** Mia brings Ravi a bug report: 432 ms to the tile beside him, 800 ms there, and back. */
-  const [walk] = officeScene('live', 8, 1000).walks;
+  const [walk] = officeScene('live').walks;
   const ROUND = 2 * 432 + 800;
   /** Whoever is on their feet, by how much of them is there. */
   const upright = () => standing().children.filter((c) => c.visible && c.children.length > 8);
 
   it('are there with their room, and in a new wing not before it', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done());
     renderer.run(1);
     expect([floor.pending, standing().children.length]).toEqual([true, 0]);
@@ -326,53 +352,59 @@ describe('people on the floor', () => {
   });
 
   it('change without a new room, in one frame', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done());
     renderer.run();
     const drawn = renderer.recording.draws.length;
-    floor.update(floorModel(officeScene('frozen'), { ...SETTINGS, selectedId: 'kai' }));
+    floor.update(floorModel(officeScene('frozen'), { ...SETTINGS, selectedId: 'kai', reducedMotion: true }));
     expect(renderer.run()).toBe(1);
     expect([floor.builds, renderer.recording.draws.length]).toEqual([1, drawn]);
   });
 
-  it('walk by the office’s clock, and the canvas rests again when they are back', async () => {
-    const floor = await open({ clock: () => time });
+  it('walk by the office’s clock, and the canvas rests while they stand still and when they are back', async () => {
+    const floor = await open();
     floor.update(done());
     renderer.run();
-    const places = new Set<number>();
-    floor.walk({ ...walk, startedAt: time });
-    const from = time;
-    while (renderer.wanted) {
-      renderer.run(1);
-      for (const { x } of upright()) places.add(x);
+    const places = () => upright().map((c) => c.x).join();
+    const [from, drawn] = [Date.now(), renderer.drawn];
+    floor.walk({ ...walk, startedAt: from });
+    let [last, steps, at] = [0, 0, places()];
+    while (Date.now() < from + 2 * ROUND) {
+      if (renderer.wait(FRAME)) last = Date.now() - from;
+      if (places() !== at) steps++;
+      at = places();
     }
-    expect(time - from).toBeGreaterThanOrEqual(ROUND);
-    expect(time - from).toBeLessThan(ROUND + 3 * FRAME);
-    // In a new place in every frame that she walks; the Scrum Master is in one.
-    expect(places.size).toBeGreaterThan((2 * 432) / FRAME - 3);
+    expect(last).toBeGreaterThanOrEqual(ROUND);
+    expect(last).toBeLessThan(ROUND + 2 * FRAME);
+    // She is somewhere else in every frame that she walks.
+    expect(steps).toBeGreaterThan((2 * 432) / FRAME - 3);
     expect(upright()).toHaveLength(1);
+    // All but the pause after the burst.
+    expect(renderer.drawn - drawn).toBeGreaterThan((ROUND - PAUSE_MS) / FRAME - 2);
+    expect(renderer.drawn - drawn).toBeLessThan((ROUND - PAUSE_MS) / FRAME + 4);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('stay at their desks when they are stuck, whatever was asked of them', async () => {
-    const floor = await open({ clock: () => time });
-    floor.update(floorModel(officeScene('live'), SETTINGS));
+    const floor = await open();
+    floor.update(floorModel(officeScene('live'), { ...SETTINGS, reducedMotion: true }));
     renderer.run();
-    floor.walk({ ...walk, agentId: 'ravi', toAgentId: 'mia', startedAt: time });
+    floor.walk({ ...walk, agentId: 'ravi', toAgentId: 'mia', startedAt: Date.now() });
     expect(renderer.run()).toBe(1);
     expect(upright()).toHaveLength(1);
   });
 
   it('go home when the office is read afresh', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done());
     renderer.run();
-    floor.walk({ ...walk, startedAt: time });
+    floor.walk({ ...walk, startedAt: Date.now() });
     renderer.run(10);
     expect(upright()).toHaveLength(2);
     floor.stopWalks();
-    const from = time;
+    const from = Date.now();
     renderer.run();
-    expect(time - from).toBeLessThan(STOP_FADE_MS + 3 * FRAME);
+    expect(Date.now() - from).toBeLessThan(STOP_FADE_MS + 3 * FRAME);
     expect(upright()).toHaveLength(1);
   });
 
@@ -402,12 +434,26 @@ describe('people on the floor', () => {
     expect(renderer.drawn).toBe(5);
   });
 
-  it('do not walk back when the clock does, and go home when somebody sets it', async () => {
-    let shift = 0;
-    const floor = await open({ clock: () => time + shift });
+  it('are not drawn again for a frame in which nobody has anything new to show, although time goes by', async () => {
+    const floor = await open();
     floor.update(done());
     renderer.run();
-    floor.walk({ ...walk, startedAt: time });
+    const { drawn } = renderer;
+    // Another room is baked. Only the frames with the news and with the new room differ from the one before.
+    let ms = 0;
+    const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    floor.update(done(16));
+    expect(renderer.run()).toBeGreaterThan(10);
+    watch.mockRestore();
+    expect(renderer.drawn).toBe(drawn + 2);
+  });
+
+  it('do not walk back when the clock does, and go home when somebody sets it', async () => {
+    let shift = 0;
+    const floor = await open({ clock: () => Date.now() + shift });
+    floor.update(done());
+    renderer.run();
+    floor.walk({ ...walk, startedAt: Date.now() });
     renderer.run(10);
     const mia = () => upright().find((c) => c.x !== project(1.35, 3.85)[0])!;
     const at = mia().x;
@@ -418,17 +464,20 @@ describe('people on the floor', () => {
     renderer.run(5);
     expect(mia().x).toBeLessThan(at);
     shift = -3_600_000;
-    const from = time;
+    const [from, { drawn }] = [Date.now(), renderer];
     renderer.run();
-    expect(time - from).toBeLessThan(STOP_FADE_MS + 3 * FRAME);
+    expect(Date.now() - from).toBeLessThan(STOP_FADE_MS + 3 * FRAME);
     expect(upright()).toHaveLength(1);
+    // PR #24/#27 smooth backwards-clock fade: settles within STOP_FADE_MS without jumping back.
+    expect(renderer.drawn - drawn).toBeGreaterThanOrEqual(1);
+    expect(renderer.drawn - drawn).toBeLessThanOrEqual(Math.ceil(STOP_FADE_MS / FRAME) + 2);
   });
 
   it('survives mid-walk contextLost and contextRestored without throwing or sticking on empty textures', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done());
     renderer.run();
-    floor.walk({ ...walk, startedAt: time });
+    floor.walk({ ...walk, startedAt: Date.now() });
     renderer.run(10);
     expect(upright()).toHaveLength(2);
     renderer.options.onContextLost?.();
@@ -436,7 +485,10 @@ describe('people on the floor', () => {
     renderer.run(2);
     renderer.options.onContextRestored?.();
     renderer.requestRender();
-    renderer.run();
+    // Advance past Mia's 400 ms pause sleep so she finishes returning home.
+    for (let elapsed = 0; (upright().length > 1 || floor.pending) && elapsed < 2 * ROUND; elapsed += FRAME) {
+      renderer.wait(FRAME);
+    }
     expect(floor.builds).toBe(2);
     expect(floor.pending).toBe(false);
     expect(upright()).toHaveLength(1);
@@ -449,7 +501,7 @@ describe('people on the floor', () => {
   });
 
   it('keeps drawing when setAnimating(true) is active even on a static scene', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done());
     renderer.run();
     const before = renderer.drawn;
@@ -461,14 +513,14 @@ describe('people on the floor', () => {
   });
 
   it('waits to start queued walks until a pending wing bake completes', async () => {
-    const floor = await open({ clock: () => time });
+    const floor = await open();
     floor.update(done(8));
     renderer.run();
     const grown = done(16);
     floor.update(grown);
     expect(floor.pending).toBe(true);
     // Walk targets a desk in the new wing (E1) while the room is still baking.
-    floor.walk({ ...walk, agentId: 'mia', toAgentId: 'ana', startedAt: time });
+    floor.walk({ ...walk, agentId: 'mia', toAgentId: 'ana', startedAt: Date.now() });
     renderer.run(2);
     expect(floor.pending).toBe(true);
     expect(upright()).toHaveLength(1);
@@ -478,12 +530,184 @@ describe('people on the floor', () => {
   });
 });
 
+// Plan P3.9: "One ticker drives them all, and the canvas renders on demand when nothing animates."
+// How each signal goes is in `signals.test.ts`.
+describe('sleep', () => {
+  const HOUR = 3_600_000;
+  const live = (over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('live'), SETTINGS), ...over });
+  /** This scene, with these people in other states. */
+  const but = (scene: OfficeScene, states: Readonly<Record<string, VisibleState>>, over: Partial<FloorModel> = {}): FloorModel => {
+    const office = floorModel(officeScene(scene), SETTINGS);
+    return { ...office, people: office.people.map((p) => ({ ...p, state: states[p.id] ?? p.state })), ...over };
+  };
+  /** A floor that shows this and has built its room. */
+  async function show(shown: FloorModel, options?: FloorOptions): Promise<FloorView> {
+    const floor = await open(options);
+    floor.update(shown);
+    for (let i = 0; floor.pending && i < 300; i++) renderer.run(1);
+    expect(floor.pending).toBe(false);
+    return floor;
+  }
+
+  it('is all there is in an idle office, for hours, until something happens: then the next frame shows it', async () => {
+    const floor = await show(but('done', {}));
+    renderer.run();
+    const wakes: [string, () => void][] = [
+      ['somebody starts to work', () => floor.update(but('done', { kai: 'working' }))],
+      ['somebody is stuck', () => floor.update(but('done', { ravi: 'error' }))],
+      ['a build runs', () => floor.update(but('done', {}, { runnersBusy: 1 }))],
+      ['somebody brings something', () => floor.walk({ ...officeScene('live').walks[0], startedAt: Date.now() })],
+      ['the camera moves', () => void floor.look((camera) => camera.step(1))],
+      ['a pointer drags the floor', () => void floor.look((camera) => camera.panBy(-5, 0))],
+      ['the office is read afresh', () => floor.stopWalks()],
+    ];
+    for (const [what, wake] of wakes) {
+      const { drawn } = renderer;
+      expect([what, renderer.wanted, vi.getTimerCount()]).toEqual([what, false, 0]);
+      vi.advanceTimersByTime(HOUR);
+      expect([what, renderer.wanted]).toEqual([what, false]);
+      wake();
+      expect([what, renderer.wanted]).toEqual([what, true]);
+      renderer.run(1);
+      expect([what, renderer.drawn]).toEqual([what, drawn + 1]);
+      floor.update(but('done', {}));
+      floor.stopWalks();
+      renderer.run();
+    }
+  });
+
+  it('comes between the pulses of whoever is working', async () => {
+    await show(but('done', { kai: 'working' }));
+    renderer.wait(3 * PULSE_MS - (Date.now() % PULSE_MS) - FRAME);
+    const { drawn } = renderer;
+    const frames = renderer.wait(10 * PULSE_MS);
+    // A ring is there for 70 % of the time, and one more frame takes it away.
+    expect(frames / 10).toBeGreaterThan((0.7 * PULSE_MS) / FRAME - 1);
+    expect(frames / 10).toBeLessThan((0.7 * PULSE_MS) / FRAME + 2);
+    expect(renderer.drawn - drawn).toBe(frames);
+  });
+
+  it('comes after the three blinks of a beacon, which stays on', async () => {
+    const floor = await show(but('done', {}));
+    renderer.run();
+    floor.update(but('done', { ravi: 'error' }));
+    const from = Date.now();
+    renderer.run();
+    expect(Date.now() - from).toBeGreaterThanOrEqual(BLINKS * BLINK_MS);
+    expect(Date.now() - from).toBeLessThan(BLINKS * BLINK_MS + 3 * FRAME);
+    vi.advanceTimersByTime(HOUR);
+    expect(renderer.wanted).toBe(false);
+  });
+
+  it('is not disturbed by anything with reduced motion', async () => {
+    await show(live({ reducedMotion: true, runnersBusy: 2 }));
+    renderer.run();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(HOUR);
+    expect(renderer.wanted).toBe(false);
+  });
+
+  it('lasts while the clock stands still, whatever there is to see', async () => {
+    const now = 5000;
+    const floor = await show(live(), { clock: () => now });
+    renderer.run();
+    const { drawn } = renderer;
+    renderer.wait(1000);
+    expect(renderer.drawn).toBe(drawn);
+    floor.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('shows the lights of the racks as bright as they are by now', async () => {
+    const floor = await show(but('done', {}, { runnersBusy: 1 }));
+    const lights = () => standing().children[0].children.flatMap((part) => part.children.map((light) => light.alpha));
+    const seen = new Set<number>();
+    for (let i = 0; i < 100; i++) {
+      renderer.wait(FRAME);
+      for (const alpha of lights()) seen.add(alpha);
+    }
+    expect(Math.min(...seen)).toBeLessThan(0.31);
+    expect(seen.size).toBeGreaterThan(80);
+    floor.update(but('done', {}));
+    renderer.run();
+    expect(lights().every((alpha) => alpha === 1)).toBe(true);
+  });
+
+  /** All that can be seen of a node: what is where, in which colour and how strong. */
+  function picture(node: Container, seen: (string | number)[] = []): (string | number)[] {
+    if (!node.visible || node.alpha === 0) return seen;
+    seen.push(node.x, node.y, node.scale.x, node.alpha);
+    if (node instanceof Sprite) seen.push(node.texture.label ?? '', node.texture.source.width, node.tint);
+    if (node instanceof Mesh) seen.push(node.tint, ...(node.geometry as MeshGeometry).positions.slice(0, 4));
+    for (const child of node.children) picture(child as Container, seen);
+    return seen;
+  }
+
+  // The proof of all the rest: whoever sleeps too long, or does not draw what has changed, is found out.
+  it('is invisible: at every moment the screen shows what it would if every frame were drawn', { timeout: 30_000 }, async () => {
+    const STATES: VisibleState[] = ['idle', 'working', 'working', 'waiting', 'paused', 'error'];
+    let [frames, drawn] = [0, 0];
+    for (const seed of [1, 2, 3]) {
+      const next = random(seed);
+      const states: Record<string, VisibleState> = {};
+      const team = officeScene('done').agents;
+      const ids = Object.keys(team);
+      const pick = <T,>(of: readonly T[]) => of[Math.floor(next() * of.length)];
+
+      const lazy = await show(but('done', {}));
+      const lazyRenderer = renderer;
+      const eager = await show(but('done', {}));
+      const eagerRenderer = renderer;
+      const both = (act: (floor: FloorView) => void) => [lazy, eager].forEach(act);
+      lazyRenderer.run();
+      eagerRenderer.run();
+
+      let [screen, news] = [picture(lazyRenderer.stage), 0];
+      const wrong: string[] = [];
+      const before = lazyRenderer.drawn;
+      for (const [from, end] = [Date.now(), Date.now() + 40_000]; Date.now() < end; ) {
+        if (Date.now() >= news) {
+          news = Date.now() + next() * (next() < 0.5 ? 300 : 6000);
+          const what = next();
+          if (what < 0.4) {
+            const [a, b] = [pick(ids), pick(ids)];
+            both((floor) => floor.walk({ ...officeScene('live').walks[0], agentId: a, toAgentId: b, startedAt: Date.now() }));
+          } else if (what < 0.5) both((floor) => floor.look((camera) => camera.panBy(3, 2)));
+          else if (what < 0.55) both((floor) => floor.stopWalks());
+          else {
+            states[pick(ids)] = pick(STATES);
+            const shown = but('done', states, { runnersBusy: next() < 0.2 ? 1 : 0, reducedMotion: next() < 0.1 });
+            both((floor) => floor.update(shown));
+          }
+        }
+        vi.advanceTimersByTime(FRAME);
+        eagerRenderer.wanted = true;
+        eagerRenderer.frame();
+        const had = lazyRenderer.drawn;
+        lazyRenderer.frame();
+        if (lazyRenderer.drawn > had) screen = picture(lazyRenderer.stage);
+        const wanted = picture(eagerRenderer.stage);
+        if (screen.length !== wanted.length || screen.some((v, i) => v !== wanted[i])) wrong.push(`${seed}: ${Date.now() - from}`);
+        frames++;
+      }
+      expect(wrong).toEqual([]);
+      drawn += lazyRenderer.drawn - before;
+      both((floor) => floor.dispose());
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    // It did sleep, and it was not asleep all the time.
+    expect(drawn / frames).toBeLessThan(0.9);
+    expect(drawn / frames).toBeGreaterThan(0.3);
+  });
+
+});
+
 describe('the end of the floor', () => {
   it('takes everybody with it, on their way or not', async () => {
-    const floor = await open({ clock: () => time });
-    floor.update(floorModel(officeScene('live'), { mode: 'day', selectedId: null, reducedMotion: false }));
+    const floor = await open();
+    floor.update(floorModel(officeScene('live'), SETTINGS));
     renderer.run();
-    for (const w of officeScene('live', 8, time).walks) floor.walk(w);
+    for (const w of officeScene('live', 8, Date.now()).walks) floor.walk(w);
     renderer.run(20);
     const all = (node: Container): Container[] => [node, ...node.children.flatMap((c) => all(c as Container))];
     const nodes = all(renderer.stage);
@@ -491,9 +715,19 @@ describe('the end of the floor', () => {
     floor.dispose();
     expect(nodes.filter((n) => !n.destroyed)).toEqual([]);
     renderer.wanted = false;
-    floor.walk({ ...officeScene('live').walks[0], startedAt: time });
+    floor.walk({ ...officeScene('live').walks[0], startedAt: Date.now() });
     floor.stopWalks();
     expect(renderer.wanted).toBe(false);
+  });
+
+  it('leaves no timer when it comes between two pulses', async () => {
+    const floor = await open();
+    floor.update({ ...floorModel(officeScene('live'), SETTINGS), runnersBusy: 0 });
+    renderer.run();
+    renderer.wait(4 * PULSE_MS - (Date.now() % PULSE_MS) - 200);
+    expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 1]);
+    floor.dispose();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('gives everything back at any moment, and ignores later calls', async () => {

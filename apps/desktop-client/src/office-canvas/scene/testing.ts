@@ -1,7 +1,7 @@
 // Test-only helpers for the scene. What PixiJS was told to draw and what the artboard's SVG paths
 // draw become the same plain shapes, so that a test can hold one against the other.
 
-import { Container, Graphics, Sprite, Texture, type GraphicsPath, type Matrix, type Renderer } from 'pixi.js';
+import { Container, Graphics, Mesh, Sprite, Texture, type GraphicsPath, type Matrix, type MeshGeometry, type Renderer } from 'pixi.js';
 import { parseColor } from '../palette';
 import { contains, type Pt } from '../projection';
 import type { ArtboardShape } from '../testing';
@@ -10,8 +10,8 @@ import { ellipse } from './glows';
 import { Prints } from './prints';
 
 export interface Shape {
-  kind: 'polygon' | 'line' | 'ellipse' | 'pill' | 'soft';
-  /** Corners; a line's points; middle and half axes; x, y, w, h and r; or the middle of a soft shape, which is compared as a picture elsewhere. */
+  kind: 'polygon' | 'line' | 'ellipse' | 'pill' | 'ring' | 'soft';
+  /** Corners; a line's points; middle and half axes; x, y, w, h and r; middle, inner and outer half axes; or the middle of a soft shape, which is compared as a picture elsewhere. */
   at: number[];
   /** 0xRRGGBB, or `texture` for the sky. */
   colour: number | 'texture';
@@ -79,12 +79,33 @@ export function printsOf(pictures: readonly Picture[]): Prints {
   return prints;
 }
 
+/** The half axes of a ring around (0, 0), inside and outside. It has to be made of nothing but corners on these two. */
+function ringOf({ geometry }: Mesh): number[] {
+  const { positions, indices } = geometry as MeshGeometry;
+  const corners = pointsOf(Array.from(positions));
+  const [inner, outer] = [0, 1].map((edge) => corners.filter((_, i) => i % 2 === edge));
+  const axes = [inner, outer].map((edge) => [Math.max(...edge.map(([x]) => x)), Math.max(...edge.map(([, y]) => y))]);
+  [inner, outer].forEach((edge, i) => {
+    const [rx, ry] = axes[i];
+    if (rx > 0 && edge.some(([x, y]) => Math.abs((x / rx) ** 2 + (y / ry) ** 2 - 1) > 1e-5)) throw new Error('a ring with a dent');
+  });
+  // The triangles cover everything between the two edges, and that once.
+  const area = (points: readonly Pt[]) => points.reduce((sum, [x, y], i) => sum + (x * points[(i + 1) % points.length][1] - points[(i + 1) % points.length][0] * y) / 2, 0);
+  const triangles = Array.from({ length: indices.length / 3 }, (_, i) => Math.abs(area([0, 1, 2].map((k) => corners[indices[3 * i + k]]))));
+  if (Math.abs(triangles.reduce((sum, a) => sum + a, 0) - (area(outer) - area(inner))) > 0.01) throw new Error('a ring with a gap');
+  return axes.flat();
+}
+
 /** What a part of the floor shows: each sprite its picture, where the sprite is, in its tint and as faded as it is. */
 export function shownBy(node: Container, pictures: ReadonlyMap<string, readonly Shape[]>): Shape[] {
-  if (!node.visible) return [];
+  if (!node.visible || node.alpha === 0) return [];
   let own: readonly Shape[] = [];
   if (node instanceof Graphics) own = drawnBy(node);
-  else if (node instanceof Sprite) {
+  else if (node instanceof Mesh) {
+    const [rx, ry, outerX, outerY] = ringOf(node);
+    // A ring without any width cannot be seen.
+    if (outerX > rx) own = [{ kind: 'ring', at: [0, 0, rx, ry, outerX, outerY], colour: node.tint, opacity: 1, width: 0 }];
+  } else if (node instanceof Sprite) {
     const { tint, texture } = node;
     const picture = pictures.get(texture.label ?? '');
     if (!picture) throw new Error(`there is no picture "${texture.label}"`);

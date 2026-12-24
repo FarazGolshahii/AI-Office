@@ -8,10 +8,10 @@ import { VISIBLE_STATES } from '../../design/status';
 import { floorLayout } from '../fixtures';
 import type { Look } from '../floorModel';
 import { personOutline, type Pose } from '../hitTest';
-import type { FloorMode, HairStyle } from '../palette';
+import { parseColor, STATE_COLORS, type FloorMode, type HairStyle } from '../palette';
 import { contains, project } from '../projection';
-import { artboardParts, artboardTables, random, ROOM_THINGS } from '../testing';
-import { avatarPictures, Figure, Halo, StandingFigure } from './avatars';
+import { artboardParts, artboardTables, random, repoFile, ROOM_THINGS } from '../testing';
+import { avatarPictures, Figure, Halo, pulseOutline, SPECKS, StandingFigure } from './avatars';
 import { deskPictures, Workplace } from './desks';
 import { covers, difference, NONE, paintedBy, printsOf, shapesOf, shownBy, type Shape } from './testing';
 
@@ -33,6 +33,17 @@ function lookOf(id: string): Look {
 function mirrored({ at: [x, ...rest], ...shape }: Shape): Shape {
   return { ...shape, at: [shape.kind === 'pill' ? -x - rest[1] : -x, ...rest] };
 }
+
+it('the specks of a burst end where DS-Floor-Kit has them', () => {
+  const [, card] = /<section(?:(?!<section)[\s\S])*?>((?:(?!<section)[\s\S])*?Handoff burst)/.exec(repoFile('design/DS-Floor-Kit.dc.html'))!;
+  const burst = card.slice(card.lastIndexOf('height: 52px'));
+  const drawn = [...burst.matchAll(/left: calc\(50% ([+-]) (\d+)px\); top: (\d+)px; width: (\d+)px; height: (\d+)px; border-radius: 999px; background: (#\w{6})/g)].map(([, sign, left, top, w, h, css]) => {
+    const [width, height] = [Number(w), Number(h)];
+    // From the middle of the packet, which is in the middle of a field 52 px high.
+    return { x: (sign === '-' ? -1 : 1) * Number(left) + width / 2, y: Number(top) + height / 2 - 26, size: width, css };
+  });
+  expect(drawn).toEqual(SPECKS);
+});
 
 describe.each(MODES)('people by %s', (mode) => {
   const pictures = [...deskPictures(mode), ...avatarPictures(mode)];
@@ -75,6 +86,29 @@ describe.each(MODES)('people by %s', (mode) => {
     expect(difference(shown(mia.node), paintedBy(live.objs[NEXT].sh))).toEqual(NONE);
     mia.carry(null);
     expect(shown(mia.node)).toHaveLength(paintedBy(live.objs[NEXT].sh).length - 3);
+  });
+
+  // DS-Floor-Kit: "Handoff burst. Four blue specks for 400 ms when a packet lands."
+  it('let four specks fly from the packet when it lands', () => {
+    const mia = upright('mia', 9.2, 11.05);
+    const before = shown(mia.node);
+    const [px, py] = project(9.2, 11.05);
+    /** Where the specks are, from the middle of the packet. */
+    const specks = (share: number) => {
+      mia.burst(share);
+      const drawn = shown(mia.node);
+      expect(drawn.slice(0, before.length)).toEqual(before);
+      return drawn.slice(before.length).map(({ at: [x, y, r], colour, opacity }) => ({ x: +(x - px - 14.5).toFixed(6), y: +(y - py + 54).toFixed(6), size: 2 * r, colour, opacity }));
+    };
+    expect(specks(0).map(({ x, y, opacity }) => [x, y, opacity])).toEqual(Array(4).fill([0, 0, 1]));
+    expect(specks(0.999).map(({ x, y, size, colour }) => [Math.round(2 * x) / 2, Math.round(2 * y) / 2, size, colour])).toEqual(SPECKS.map(({ x, y, size, css }) => [x, y, size, parseColor(css).hex]));
+    const [half] = specks(0.5);
+    expect([half.x / SPECKS[0].x, half.y / SPECKS[0].y, half.opacity].map((v) => +v.toFixed(2))).toEqual([0.88, 0.88, 0.68]);
+    // All of them are gone at the end, and none is left for the next walk.
+    expect(specks(1)).toEqual([]);
+    mia.burst(0.9);
+    mia.burst(null);
+    expect(shown(mia.node)).toEqual(before);
   });
 
   it('put one foot before the other, twice for every tile, and both on the floor when they stop', () => {
@@ -129,7 +163,7 @@ describe.each(MODES)('people by %s', (mode) => {
   ])('have a halo in the colour of their state, and a dashed ring while selected (%s)', (selected, dashes) => {
     const drawn = artboardParts('live', mode, selected);
     const halos = [...TEAM.filter((id) => id !== 'mia').map((id) => [id, 'seated'] as const), ['mia', 'standing'] as const, ['sam', 'standing'] as const].map(([id, pose]) => {
-      const halo = new Halo(prints, pose);
+      const halo = new Halo(prints, pose, pulseOutline(pose));
       halo.show(drawn.st[id], id === selected);
       const { seat } = SLOTS[TEAM.indexOf(id)] ?? {};
       const at = id === 'mia' ? { x: 9.2, y: 11.05 } : (seat ?? { x: 1.35, y: 3.85 });
@@ -141,6 +175,40 @@ describe.each(MODES)('people by %s', (mode) => {
     expect(difference(halos.flat(), wanted)).toEqual(NONE);
     expect(wanted.filter((s) => s.dash)).toHaveLength(dashes);
     expect(new Set(Object.values(drawn.st)).size).toBe(VISIBLE_STATES.length);
+  });
+
+  // DS-Layout's pulse is a shadow without blur: a ring that begins at the edge of the halo. Here it lies on the floor.
+  it.each<Pose>(['seated', 'standing'])('have a ring around their halo that pulses while they work (%s)', (pose) => {
+    const outline = pulseOutline(pose);
+    const [kai, mia] = [new Halo(prints, pose, outline), new Halo(prints, pose, outline)];
+    kai.show('working', false);
+    mia.show('working', true);
+    const [still] = [shown(kai.node)];
+    const [{ at }] = still;
+    for (const [width, opacity] of [
+      [10, 0.1],
+      [4, 0.3],
+    ]) {
+      outline.grow(width);
+      for (const halo of [kai, mia]) halo.setPulse(opacity);
+      const [ring, ...rest] = shown(kai.node);
+      expect(rest).toEqual(still);
+      expect(ring).toMatchObject({ kind: 'ring', colour: parseColor(STATE_COLORS.working.ring).hex, opacity });
+      // It is as wide as the pulse to the sides, half as wide up and down, and starts where the halo ends.
+      expect(ring.at.map((v) => +v.toFixed(4))).toEqual([0, 0, at[2], at[3], at[2] + width, at[3] + width / 2].map((v) => +v.toFixed(4)));
+      expect(shown(mia.node)[0]).toEqual(ring);
+    }
+    // Everybody else has none, and neither has a pulse that has faded or not begun.
+    for (const state of VISIBLE_STATES) {
+      kai.show(state, false);
+      expect(shown(kai.node).some((s) => s.kind === 'ring'), state).toBe(state === 'working');
+    }
+    kai.show('working', false);
+    kai.setPulse(0);
+    expect(shown(kai.node)).toEqual(still);
+    kai.setPulse(1);
+    outline.grow(0);
+    expect(shown(kai.node)).toEqual(still);
   });
 
   // Plan P3.2: `hitTest` finds people by an outline. It has to be around what is drawn here.

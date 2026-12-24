@@ -2,15 +2,17 @@
 // differs from one person to the next is baked in white and coloured on the floor, so a new
 // colleague bakes nothing. Around each of them lies a halo in the colour of their state.
 
-import { Container, type Graphics, type Sprite } from 'pixi.js';
+import { Container, type Graphics, type Mesh, type Sprite } from 'pixi.js';
 import type { VisibleState } from '../../design/status';
 import type { Look } from '../floorModel';
 import type { Pose } from '../hitTest';
 import { getFloorPalette, parseColor, STATE_COLORS, type FloorMode, type FloorPalette, type HairStyle } from '../palette';
 import { TH, TW, type Pt } from '../projection';
+import { burstAt } from '../signals';
 import type { Picture } from './bake';
 import { dashes, disc, lines, oval, part, pill } from './isoBox';
 import type { Prints } from './prints';
+import { PulseOutline } from './pulses';
 
 const WHITE = '#FFFFFF';
 const EYES = '#17181C';
@@ -19,6 +21,15 @@ const HALO: Readonly<Record<Pose, number>> = { seated: 0.62, standing: 0.42 };
 const RING = 0.2;
 /** How far a foot is off the ground in a step. */
 const LIFT = 3;
+/** The packet in somebody's hand: x, y, width and height. */
+const PACKET = [8, -62, 13, 16] as const;
+/** What flies off a packet that lands (DS-Floor-Kit): where each speck ends, from the packet's middle, its width and its colour. */
+export const SPECKS = [
+  { x: -23, y: -11, size: 6, css: '#A9BCF4' },
+  { x: 24.5, y: -13.5, size: 5, css: '#7D97EA' },
+  { x: 29, y: 11, size: 6, css: '#A9BCF4' },
+  { x: -28, y: 8, size: 4, css: '#7D97EA' },
+] as const;
 
 /** One layer of a figure, drawn as if they sat or stood at world (0, 0). */
 interface Layer {
@@ -105,7 +116,7 @@ export function avatarPictures(mode: FloorMode): Picture[] {
     { id: 'legs-left', parts: [part((g) => legs(g, C, LIFT, 0))] },
     { id: 'legs-right', parts: [part((g) => legs(g, C, 0, LIFT))] },
     { id: 'eyes', parts: [part((g) => pair(g, 3.2, [0, -84], [1.1, 1.4], EYES))] },
-    { id: 'packet', parts: [part((g) => pill(g, 8, -62, 13, 16, 2, WHITE))] },
+    { id: 'packet', parts: [part((g) => pill(g, ...PACKET, 2, WHITE))] },
     {
       id: 'packet-lines',
       parts: [
@@ -123,6 +134,7 @@ export function avatarPictures(mode: FloorMode): Picture[] {
         ),
       ],
     },
+    ...SPECKS.map(({ size, css }, i) => ({ id: `speck-${i}`, parts: [part((g) => oval(g, [0, 0], [size / 2, size / 2], css))] })),
     ...haloPictures('seated', C),
     ...haloPictures('standing', C),
   ];
@@ -154,6 +166,8 @@ export class StandingFigure extends Figure {
   private readonly legs: Sprite;
   private readonly packet = new Container();
   private readonly cover: Sprite;
+  private readonly specks = new Container();
+  private lastBurst: number | null = null;
 
   constructor(prints: Prints) {
     super(prints, 'standing');
@@ -161,7 +175,9 @@ export class StandingFigure extends Figure {
     this.cover = this.packet.addChild(prints.sprite('packet'));
     this.packet.addChild(prints.sprite('packet-lines'));
     this.packet.visible = false;
-    this.node.addChild(prints.sprite('eyes'), this.packet);
+    this.specks.addChild(...SPECKS.map((_, i) => prints.sprite(`speck-${i}`)));
+    this.specks.visible = false;
+    this.node.addChild(prints.sprite('eyes'), this.packet, this.specks);
   }
 
   /** Puts one foot before the other: `walked` tiles are behind them. They stand on a whole number. */
@@ -184,24 +200,50 @@ export class StandingFigure extends Figure {
     }
     return changed;
   }
+
+  /** The packet lands: `share` of the burst is over, 0 … 1. `null` when there is none. */
+  burst(share: number | null): boolean {
+    if (share === this.lastBurst) return false;
+    this.lastBurst = share;
+    this.specks.visible = share !== null;
+    if (share === null) return true;
+    const { reach, opacity } = burstAt(share);
+    const [x, y, w, h] = PACKET;
+    this.specks.alpha = opacity;
+    this.specks.children.forEach((speck, i) => speck.position.set(x + w / 2 + SPECKS[i].x * reach, y + h / 2 + SPECKS[i].y * reach));
+    return true;
+  }
 }
 
-/** What lies on the floor around somebody: their state, and a dashed ring while they are selected. */
+/** The outline of the pulses around halos of this pose. */
+export const pulseOutline = (pose: Pose): PulseOutline => new PulseOutline(disc(HALO[pose]));
+
+/** What lies on the floor around somebody: their state, its pulse while they work, and a dashed ring while they are selected. */
 export class Halo {
   readonly node = new Container();
+  private readonly pulse: Mesh;
   private readonly state: Sprite;
   private readonly ring: Sprite;
 
-  constructor(prints: Prints, pose: Pose) {
+  constructor(prints: Prints, pose: Pose, outline: PulseOutline) {
+    this.pulse = this.node.addChild(outline.ring());
+    this.pulse.tint = parseColor(STATE_COLORS.working.ring).hex;
     this.state = this.node.addChild(prints.sprite(`halo-${pose}`));
     this.ring = this.node.addChild(prints.sprite(`ring-${pose}`));
   }
 
   show(state: VisibleState, selected: boolean): boolean {
+    const working = state === 'working';
     const tint = parseColor((STATE_COLORS[state] ?? STATE_COLORS.idle).ring).hex;
-    const changed = this.state.tint !== tint || this.ring.visible !== selected;
+    const changed = this.pulse.visible !== working || this.state.tint !== tint || this.ring.visible !== selected;
+    this.pulse.visible = working;
     this.state.tint = tint;
     this.ring.visible = selected;
     return changed;
+  }
+
+  /** How strong the pulse is right now, 0 … 1. */
+  setPulse(opacity: number): void {
+    this.pulse.alpha = opacity;
   }
 }

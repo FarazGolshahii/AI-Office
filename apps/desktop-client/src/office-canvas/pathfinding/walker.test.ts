@@ -17,12 +17,12 @@ function controller(floor: TestFloor, stepMs?: number): WalkController {
 }
 
 /** Runs frame by frame until nobody walks any more; gives every frame to `see`. */
-function run(c: WalkController, from: number, see: (now: number) => void = () => {}, frame = FRAME): number {
+function run(c: WalkController, from: number, see: (now: number, due: number) => void = () => {}, frame = FRAME): number {
   for (let now = from; ; now += frame) {
     if (now > from + 600_000) throw new Error('somebody never came home');
-    const more = c.update(now);
-    see(now);
-    if (!more) return now;
+    const due = c.update(now);
+    see(now, due);
+    if (due === Infinity) return now;
   }
 }
 
@@ -111,7 +111,7 @@ describe('WalkController', () => {
 
     // NaN and ±Infinity ticks must not poison coordinates or crash subsequent valid ticks.
     for (const bad of [NaN, Infinity, -Infinity]) {
-      expect(c.update(bad)).toBe(true);
+      expect(c.update(bad)).toBe(1200);
       expect(Number.isFinite(walkerOf(c, 'a').x)).toBe(true);
       expect(Number.isFinite(walkerOf(c, 'a').walked)).toBe(true);
     }
@@ -119,7 +119,7 @@ describe('WalkController', () => {
     c.setReducedMotion(true, NaN);
     c.interrupt('a', NaN);
     c.reset(NaN);
-    expect(c.update(1300)).toBe(true);
+    expect(c.update(1300)).toBe(1300);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'burst', x: 4.5 });
 
     // After reset, a fresh walk at t = 0 starts cleanly (monotonicity is per-walker).
@@ -143,10 +143,69 @@ describe('WalkController', () => {
     const c = controller(line());
     c.add(walkTo('a', 'b', 0));
     c.update(0);
-    expect(c.update(1300)).toBe(true);
+    expect(c.update(1300)).toBe(1300);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'burst', x: 4.5 });
-    expect(c.update(8 * 3600_000)).toBe(false);
+    expect(c.update(8 * 3600_000)).toBe(Infinity);
     expect(c.holds).toBe(0);
+  });
+
+  // Plan P3.9: the canvas sleeps while everybody who is away stands still.
+  it('says until when everybody looks just as they do now', () => {
+    const c = controller(line());
+    c.add(walkTo('a', 'b', 0));
+    const due = (now: number) => [now, c.update(now)];
+    // On the way and during the burst something moves all the time, in the pause nothing does.
+    expect([0, 500, 1120, 1519, 1520, 1700, 1920, 2000, 3040].map(due)).toEqual([
+      [0, 0],
+      [500, 500],
+      [1120, 1120],
+      [1519, 1519],
+      [1520, 1920],
+      [1700, 1920],
+      [1920, 1920],
+      [2000, 2000],
+      [3040, Infinity],
+    ]);
+  });
+
+  it.each<[string, TestFloor, WalkPhase[]]>([
+    ['a crowded office, where people let each other pass', office(16), ['pause', 'out', 'home']],
+    ['a corridor, where one waits at their desk until the other is gone', drawn(['a....b', '###d##']), ['pause', 'waiting']],
+  ])('keeps that promise in %s', (_, floor, rests) => {
+    const c = controller(floor);
+    const ids = [...floor.places.keys()].filter((id) => id !== 'b');
+    ids.forEach((id, i) => c.add(walkTo(id, floor.places.has('b') ? 'b' : ids[(i + 5) % ids.length])));
+    /** What there is to see of somebody. */
+    const looks = ({ x, y, away, walked, phase, since }: Walker) => [x, y, away, walked, phase === 'burst' ? since : -1].join();
+    let promised = new Map<string, { due: number; looks: string }>();
+    const broken: string[] = [];
+    /** Who had how many ms of rest, by phase. */
+    const rested = new Map<WalkPhase, number>();
+    run(
+      c,
+      0,
+      (now, due) => {
+        const before = promised;
+        promised = new Map();
+        // The first of them counts, unless somebody else has yet to set out.
+        const all = [...c.walkers];
+        if (due !== Math.min(...all.map((w) => w.due)) && all.length === ids.length) broken.push(`all at ${now}`);
+        for (const w of all) {
+          const { agentId } = w.walk;
+          const was = before.get(agentId);
+          if (was && now < was.due) {
+            rested.set(w.phase, (rested.get(w.phase) ?? 0) + 1);
+            if (looks(w) !== was.looks) broken.push(`${agentId} at ${now}, ${w.phase}`);
+          }
+          promised.set(agentId, { due: w.due, looks: looks(w) });
+        }
+      },
+      1,
+    );
+    expect(broken).toEqual([]);
+    expect([...rested.keys()].sort()).toEqual([...rests].sort());
+    // Its first ms has just been promised. In a crowd it may last longer, until the way home is free.
+    expect(rested.get('pause')).toBeGreaterThanOrEqual(ids.length * (PAUSE_MS - 1));
   });
 
   it('makes several walks of one person one after the other, and lets others go meanwhile', () => {
@@ -168,15 +227,38 @@ describe('WalkController', () => {
     const c = controller(office(8));
     for (const id of ['A1', 'A2', 'A3', 'A4']) c.add(walkTo(id, 'B1'));
     for (let frame = 1; frame <= 4; frame++) {
-      c.update(frame);
+      // The next one wants the next frame.
+      expect(c.update(frame)).toBe(frame);
       expect([...c.walkers]).toHaveLength(frame);
     }
+  });
+
+  it('plans the next one in the next frame, also while everybody who is away stands still', () => {
+    const c = controller(office(8));
+    c.add(walkTo('A1', 'A2', 0));
+    let pauseAt = 0;
+    for (let now = 0; now < 5000; now += 16) {
+      c.update(now);
+      if (c.walker('A1')?.phase === 'pause') {
+        pauseAt = now;
+        break;
+      }
+    }
+    expect(walkerOf(c, 'A1').due).toBeGreaterThan(pauseAt);
+    // Two valid walks are queued while A1 stands still: one starts this frame, the second asks for the next frame.
+    c.add(walkTo('B1', 'B2', pauseAt));
+    c.add(walkTo('B3', 'B4', pauseAt));
+    expect(c.update(pauseAt + 16)).toBe(pauseAt + 16);
+    expect(c.walker('B1')).toBeDefined();
+    expect(c.walker('B3')).toBeUndefined();
+    c.update(pauseAt + 32);
+    expect(c.walker('B3')).toBeDefined();
   });
 
   it('drops a walk that is old news, goes nowhere or visits somebody who left', () => {
     const c = controller(line());
     c.add(walkTo('a', 'b', 0));
-    expect(c.update(STALE_MS + 1)).toBe(false);
+    expect(c.update(STALE_MS + 1)).toBe(Infinity);
     c.add(walkTo('a', 'a', STALE_MS));
     c.add(walkTo('a', 'nobody', STALE_MS));
     c.add(walkTo('nobody', 'a', STALE_MS));
@@ -252,8 +334,8 @@ describe('stopping', () => {
     expect(c.holds).toBeLessThan(holds);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'stopped', x, away: 1 });
     c.update(700 + STOP_FADE_MS / 2);
-    expect(walkerOf(c, 'a')).toMatchObject({ x, away: 0.5 });
-    expect(c.update(700 + STOP_FADE_MS)).toBe(false);
+    expect(walkerOf(c, 'a')).toMatchObject({ x, away: 0.5, due: 700 + STOP_FADE_MS / 2 });
+    expect(c.update(700 + STOP_FADE_MS)).toBe(Infinity);
     expect([c.walker('a'), c.holds]).toEqual([undefined, 0]);
   });
 
@@ -367,7 +449,7 @@ describe('stopping', () => {
     const { c } = started(0);
     c.add(walkTo('a', 'b', 0));
     c.interrupt('a', 0);
-    expect(c.update(0)).toBe(false);
+    expect(c.update(0)).toBe(Infinity);
     expect(c.holds).toBe(0);
   });
 
@@ -383,7 +465,7 @@ describe('stopping', () => {
     c.interrupt('a', 700);
     c.update(650);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'stopped', since: 0, away: 1 });
-    expect(c.update(700 + STOP_FADE_MS)).toBe(false);
+    expect(c.update(700 + STOP_FADE_MS)).toBe(Infinity);
   });
 
   it('sends everybody home on a fresh snapshot', () => {
@@ -393,7 +475,7 @@ describe('stopping', () => {
     c.add(walkTo('B4', 'A1', 900));
     c.reset(900);
     expect([...c.walkers].map((w) => w.phase)).toEqual(['stopped', 'stopped', 'stopped']);
-    expect(c.update(900 + STOP_FADE_MS)).toBe(false);
+    expect(c.update(900 + STOP_FADE_MS)).toBe(Infinity);
     expect(c.holds).toBe(0);
   });
 
@@ -405,7 +487,7 @@ describe('stopping', () => {
     c.interrupt('A1', HOUR + 600);
     c.update(HOUR + 670);
     c.reset(50);
-    expect(c.update(50 + STOP_FADE_MS)).toBe(false);
+    expect(c.update(50 + STOP_FADE_MS)).toBe(Infinity);
     expect(c.holds).toBe(0);
   });
 
@@ -480,6 +562,7 @@ describe('reduced motion', () => {
     expect(c.holds).toBe(1);
     const spots = new Set<string>();
     const away: number[] = [];
+    const dues: number[] = [];
     const end = run(
       c,
       0,
@@ -488,11 +571,13 @@ describe('reduced motion', () => {
         if (!w) return;
         spots.add(`${w.x},${w.y}`);
         away.push(w.away);
+        dues.push(w.due);
       },
       1,
     );
     // One place for the whole visit: nobody slides across the floor.
     expect(spots.size).toBe(1);
+    expect(dues.filter((due, now) => due > now)).toEqual(Array(BURST_MS + PAUSE_MS).fill(VISIT_FADE_MS + BURST_MS + PAUSE_MS));
     expect(away[VISIT_FADE_MS / 2]).toBeCloseTo(0.5, 9);
     expect(away.filter((a) => a === 1)).toHaveLength(BURST_MS + PAUSE_MS + 1);
     expect(end).toBe(2 * VISIT_FADE_MS + BURST_MS + PAUSE_MS);
@@ -509,7 +594,7 @@ describe('reduced motion', () => {
     c.interrupt('a', back + 20);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'home', away: 0.75 });
     // Gone when the tile is free for the next visitor, not 140 ms after the stop.
-    expect(c.update(back + VISIT_FADE_MS)).toBe(false);
+    expect(c.update(back + VISIT_FADE_MS)).toBe(Infinity);
     // On the way there it is a stop like any other.
     c.add(walkTo('a', 'b', 2000));
     c.update(2000);
@@ -541,10 +626,10 @@ describe('reduced motion', () => {
 });
 
 describe('an office without a floor', () => {
-  it('keeps walks until it knows the floor', () => {
+  it('keeps walks until it knows the floor, and asks for no frame until then', () => {
     const c = new WalkController();
     c.add(walkTo('sam', 'A1', 0));
-    expect(c.update(0)).toBe(true);
+    expect(c.update(0)).toBe(Infinity);
     const layout = floorLayout(8);
     c.setFloor(layout, new Map([['sam', layout.board_station], ['A1', layout.desk_slots[0].seat]]), 10);
     c.update(16);

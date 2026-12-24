@@ -40,6 +40,8 @@ export interface Walker {
   walked: number;
   /** A visit without walking: with reduced motion, or for somebody who is walled in. */
   readonly fade: boolean;
+  /** Until when they look just as they do now. That is now while they move. */
+  due: number;
 }
 
 interface Active extends Walker {
@@ -136,9 +138,13 @@ export class WalkController {
     for (const id of [...this.active.keys()]) this.stop(id, now, true);
   }
 
-  /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
-  update(now: number, startNew = true): boolean {
-    if (!Number.isFinite(now)) return this.active.size > 0 || this.queue.length > 0;
+  /** Moves everyone to where they are at `now` and lets the next person start. Gives when somebody looks different next: `now` while anyone moves, `Infinity` once nobody is on their way. */
+  update(now: number, startNew = true): number {
+    if (!Number.isFinite(now)) {
+      let due = Infinity;
+      for (const w of this.active.values()) due = Math.min(due, w.due);
+      return due;
+    }
     for (const [id, w] of this.active) {
       if (!advance(w, now)) {
         this.active.delete(id);
@@ -147,7 +153,11 @@ export class WalkController {
     }
     if (!this.active.size) this.table.clear();
     if (startNew) this.startNext(now);
-    return this.active.size > 0 || this.queue.length > 0;
+    // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
+    if (startNew && this.grid && this.queue.some((w) => !this.active.has(w.agentId))) return now;
+    let due = Infinity;
+    for (const w of this.active.values()) due = Math.min(due, w.due);
+    return due;
   }
 
   /** Plans the first valid walk in the queue whose walker is free, discarding stale/unresolvable ones. */
@@ -188,6 +198,7 @@ export class WalkController {
         away: 0,
         walked: 0,
         fade: !walked,
+        due: now,
         target,
         lastNow: -Infinity,
         stop: null,
@@ -263,6 +274,7 @@ function occupiedHoldEnd(w: Active): number {
 function advance(w: Active, now: number): boolean {
   const t = Math.max(w.lastNow, now);
   w.lastNow = t;
+  w.due = t;
   if (w.stop) {
     w.since = Math.max(0, t - w.stop.at);
     w.away = w.stop.away * Math.max(0, 1 - w.since / w.stop.duration);
@@ -290,5 +302,7 @@ function advance(w: Active, now: number): boolean {
     t <= stops[0].leave ? ['waiting', stops[0].arrive] : t < at.arrive ? ['out', stops[0].leave] : t < at.arrive + BURST_MS ? ['burst', at.arrive] : t <= at.leave ? ['pause', at.arrive + BURST_MS] : ['home', at.leave];
   w.phase = phase;
   w.since = Math.max(0, t - began);
+  // They stand still until they leave the place they are at, but the burst has specks that fly.
+  if (t < a.leave && (phase !== 'burst' || w.fade)) w.due = a.leave;
   return true;
 }

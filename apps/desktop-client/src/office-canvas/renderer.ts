@@ -54,7 +54,7 @@ export interface OfficeRenderer {
   readonly stage: Container;
   /** PixiJS's own renderer, to bake textures with. Null unless the state is `ready`. */
   readonly pixi: Renderer | null;
-  /** Asks for one frame. Calls before the next frame count as one. */
+  /** Asks for one frame. Calls before the next frame count as one, and one during a frame asks for another. */
   requestRender(): void;
   /** Asks for frame after frame until it is switched off. */
   setAnimating(on: boolean): void;

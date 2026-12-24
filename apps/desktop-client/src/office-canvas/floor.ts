@@ -10,7 +10,9 @@ import { floorBounds } from './projection';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions, type RendererState } from './renderer';
 import { BAKE_MS } from './scene/bake';
 import { DynamicScene } from './scene/dynamicScene';
+import { normalizeRunners } from './scene/racks';
 import { StaticScene } from './scene/staticScene';
+import { Signals, SignalTicker } from './signals';
 
 /** Events carry the time of this machine's own clock, in ms. If it falls back by more than this, somebody has set it. */
 const CLOCK_SET = 1000;
@@ -55,16 +57,20 @@ class Floor implements FloorView {
   /** A render group: when only the camera moves, nothing on the floor is sent to the graphics card again. */
   private readonly world = new Container({ isRenderGroup: true });
   private readonly scene = new StaticScene();
-  private readonly people = new DynamicScene(this.scene.prints);
+  private readonly signals = new Signals();
+  private readonly people = new DynamicScene(this.scene.prints, this.signals);
+  /** Asks for every frame there is. */
+  private readonly ticker = new SignalTicker(() => this.renderer.requestRender());
   private model: FloorModel | null = null;
   /** Whether desks and people have yet to hear of a change. */
   private news = false;
   /** Whether the next frame has something new to show, whatever the time is. */
   private changed = false;
   private animating = false;
-  private walking = false;
   private readonly clock: () => number;
   private time = 0;
+  /** Until when the picture stays as it is, if nothing happens. */
+  private due = Infinity;
   private density = 1;
   /** Which build of the room is on the floor. */
   private arranged = 0;
@@ -128,8 +134,9 @@ class Floor implements FloorView {
     const sceneChanged = this.setScene();
     const boardChanged = this.scene.setBoard(model.board);
     const racksChanged = this.scene.setRunners(model.runnersBusy);
+    const runnersChanged = prev !== null && normalizeRunners(prev.runnersBusy) !== normalizeRunners(model.runnersBusy);
     const dynamicChanged = sceneChanged || !sameDynamic(prev, model);
-    if (dynamicChanged) this.news = true;
+    if (dynamicChanged || racksChanged || runnersChanged) this.news = true;
     if (sceneChanged || boardChanged || racksChanged || dynamicChanged || this.scene.pending) {
       this.redraw();
     }
@@ -163,6 +170,7 @@ class Floor implements FloorView {
 
   dispose(): void {
     if (this.state === 'disposed') return;
+    this.ticker.next(Infinity);
     this.scene.destroy();
     this.people.destroy();
     this.renderer.dispose();
@@ -174,7 +182,7 @@ class Floor implements FloorView {
 
   private redraw(): void {
     this.changed = true;
-    this.renderer.requestRender();
+    this.ticker.next(0);
   }
 
   /** Works out what the floor looks like now. False if that is what it looked like before. */
@@ -187,21 +195,27 @@ class Floor implements FloorView {
       this.arrange();
       changed = true;
     }
+    const before = this.time;
     const time = this.tell();
+    // The same office at the same moment is the same picture, and so is a later moment at which nothing is due.
+    changed ||= time !== before && time >= this.due;
     if (this.news && this.model && !this.scene.pending) {
       // Not before their room is there: a new wing comes with its desks.
       this.news = false;
+      this.signals.show(this.model, time);
       this.people.show(this.model, time);
       changed = true;
     }
     const waitingForRoom = this.news && this.scene.pending;
-    const { going, dirty } = this.people.update(time, !waitingForRoom);
-    this.walking = going;
+    const signalsDue = this.signals.update(time);
+    const { due: peopleDue, dirty } = this.people.update(time, !waitingForRoom);
+    this.due = Math.min(signalsDue, peopleDue);
     changed ||= dirty;
+    this.scene.setBrightness(this.signals.leds);
     this.scene.prints.setScale(this.camera.scale * this.density);
     this.world.position.set(this.camera.x, this.camera.y);
     this.world.scale.set(this.camera.scale);
-    if (this.scene.pending || this.camera.moving || this.walking) this.renderer.requestRender();
+    this.ticker.next(this.scene.pending || this.camera.moving ? 0 : this.due - time);
     this.options.onFrame?.(this);
     return changed;
   }
@@ -212,6 +226,7 @@ class Floor implements FloorView {
     if (now < this.time - CLOCK_SET) {
       this.people.stopWalks(now);
       this.time = now;
+      this.due = now;
     }
     this.time = Math.max(this.time, now);
     return this.time;

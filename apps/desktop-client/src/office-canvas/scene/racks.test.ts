@@ -30,12 +30,10 @@ describe('the lights of the racks', () => {
     expect([lights(first), lights(second)]).toEqual([{ amber: 0, green: 12 }, { amber: 0, green: 12 }]);
     for (const rack of [first, second]) rack.setRunners(1);
     expect([lights(first), lights(second)]).toEqual([{ amber: 6, green: 6 }, { amber: 0, green: 12 }]);
-    expect([first.blinks, second.blinks]).toEqual([true, false]);
     for (const rack of [first, second]) rack.setRunners(2);
-    expect([first.blinks, second.blinks]).toEqual([true, true]);
+    expect([lights(first), lights(second)]).toEqual([{ amber: 6, green: 6 }, { amber: 6, green: 6 }]);
     first.setRunners(0);
     expect(lights(first)).toEqual({ amber: 0, green: 12 });
-    expect(first.blinks).toBe(false);
   });
 
   it('dim only the amber ones when they blink', () => {
