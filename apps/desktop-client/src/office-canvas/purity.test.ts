@@ -26,6 +26,7 @@ const PURE = [
   'pathfinding/reservations.ts',
   'pathfinding/walker.ts',
   'projection.ts',
+  'scene/depthSort.ts',
   'scene/pagePlan.ts',
 ];
 

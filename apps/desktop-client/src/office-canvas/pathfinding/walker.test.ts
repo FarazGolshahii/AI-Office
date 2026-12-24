@@ -397,6 +397,18 @@ describe('stopping', () => {
     expect(c.holds).toBe(0);
   });
 
+  it('sends everybody home when the clock was set back, also whoever was fading home by the old one', () => {
+    const HOUR = 3_600_000;
+    const c = controller(office(8));
+    for (const [id, to] of [['A1', 'B2'], ['B3', 'A2']]) c.add(walkTo(id, to, HOUR));
+    for (let now = HOUR; now < HOUR + 600; now += FRAME) c.update(now);
+    c.interrupt('A1', HOUR + 600);
+    c.update(HOUR + 670);
+    c.reset(50);
+    expect(c.update(50 + STOP_FADE_MS)).toBe(false);
+    expect(c.holds).toBe(0);
+  });
+
   it('stops whoever left the office or moved to another desk, and nobody else', () => {
     const floor = office(8);
     const c = controller(floor);

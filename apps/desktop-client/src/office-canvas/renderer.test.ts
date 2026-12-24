@@ -2,7 +2,7 @@
 // ticker and containers of PixiJS around a graphics card the test plays. The same life in a real
 // browser is in e2e/ds/floor.spec.ts.
 
-import { Container, Graphics, Ticker, type ApplicationOptions } from 'pixi.js';
+import { Container, Graphics, Ticker, type ApplicationOptions, type DestroyOptions } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions } from './renderer';
 
@@ -87,7 +87,7 @@ class FakeApplication {
     this.destroyArgs.push(args);
     this.canvas.remove();
     this.ticker.destroy();
-    this.stage?.destroy(args[1] as Parameters<Container['destroy']>[0]);
+    this.stage?.destroy(args[1] as DestroyOptions);
     this.stage = null;
   }
 }
@@ -229,7 +229,7 @@ describe('starting', () => {
 
   it('draws the first frame at the container’s size, whatever was asked for before', async () => {
     const calls: string[] = [];
-    const { renderer, app } = create({ onResize: (...s) => calls.push(`resize ${s.join(' ')}`), onFrame: () => calls.push('frame') });
+    const { renderer, app } = create({ onResize: (...s) => calls.push(`resize ${s.join(' ')}`), onFrame: () => void calls.push('frame') });
     renderer.requestRender();
     renderer.requestRender();
     expect(browser.frames.size).toBe(0);
@@ -309,6 +309,21 @@ describe('the loop', () => {
     expect(browser.frames.size).toBe(0);
   });
 
+  it('leaves a picture that is still the same, but not a canvas that has just been emptied', async () => {
+    let same = false;
+    const { renderer, app } = await started({ onFrame: () => !same });
+    same = true;
+    renderer.setAnimating(true);
+    for (let n = 1; n <= 10; n++) browser.frame(100 + n * 20);
+    expect(app.drawn).toBe(1);
+    size(800, 600);
+    for (const fn of browser.observers) fn();
+    expect(app.drawn).toBe(2);
+    same = false;
+    browser.frame(400);
+    expect(app.drawn).toBe(3);
+  });
+
   it('goes on for a frame that is asked for during a frame', async () => {
     let more = 0;
     const { renderer, app } = await started({ onFrame: () => void (more-- > 0 && renderer.requestRender()) });
@@ -320,7 +335,7 @@ describe('the loop', () => {
 
   it('never goes back in time', async () => {
     const times: number[] = [];
-    const { renderer } = await started({ onFrame: (now) => times.push(now) });
+    const { renderer } = await started({ onFrame: (now) => void times.push(now) });
     renderer.requestRender();
     browser.frame(500);
     // A busy frame: the resize in it is drawn after the moment the next frame says it began.
@@ -418,7 +433,7 @@ describe('sizes', () => {
     const events: string[] = [];
     const { renderer, app } = create({
       onResize: (w, h) => events.push(`resize ${w}x${h}`),
-      onFrame: () => events.push('frame'),
+      onFrame: () => void events.push('frame'),
     });
     renderer.requestRender();
     renderer.setAnimating(true);
@@ -596,10 +611,12 @@ describe('dispose', () => {
     const onContextLost = vi.fn();
     const { renderer, app } = await started({ onContextLost });
     const { canvas } = app;
+    const desk = renderer.stage.addChild(new Container()).addChild(new Container());
     renderer.setAnimating(true);
     renderer.dispose();
     renderer.dispose();
     expect(left(app)).toEqual(NOTHING);
+    expect(desk.destroyed).toBe(true);
     expect([renderer.state, renderer.pixi]).toEqual(['disposed', null]);
     // PixiJS gives its context back on the way out: that is not a loss.
     canvas.dispatchEvent(new Event('webglcontextlost'));

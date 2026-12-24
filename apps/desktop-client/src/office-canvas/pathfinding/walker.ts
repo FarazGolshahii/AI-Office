@@ -38,11 +38,11 @@ export interface Walker {
   away: number;
   /** Stops behind them plus the share of the step they are on. */
   walked: number;
+  /** A visit without walking: with reduced motion, or for somebody who is walled in. */
+  readonly fade: boolean;
 }
 
 interface Active extends Walker {
-  /** A visit without walking. */
-  readonly fade: boolean;
   /** The target colleague's seat when this walk began, or null for escalations / raw coordinates. */
   readonly target: FloorPoint | null;
   /** Highest timestamp seen by this walker so backwards clock ticks never desync phase and position. */
@@ -210,7 +210,8 @@ export class WalkController {
   /** Ends a walk where it is. The fade never outlives the reservation on the tile under the walker. */
   private stop(agentId: string, now: number): void {
     const w = this.active.get(agentId);
-    if (!w || w.stop) return;
+    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is there again.
+    if (!w || (w.stop && w.stop.at <= now)) return;
     const away = advance(w, now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.
     if (away && w.fade && w.phase === 'home') return;

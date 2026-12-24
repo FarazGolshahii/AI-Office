@@ -1,8 +1,9 @@
-// Floors for tests and for the dev-only floor lab: the engine's layout generator
-// (crates/office-engine/src/floor.rs) in TypeScript, so both run without the office service.
-// `fixtures.test.ts` compares it with the Rust source, number by number.
+// Offices for tests and for the dev-only floor lab, without the office service: the engine's layout
+// generator (crates/office-engine/src/floor.rs) in TypeScript, and the golden project's team in the
+// five scenes of `design/Office-Iso.dc.html`. `fixtures.test.ts` holds both against their sources.
 
-import type { DeskSlot, FloorLayout, FloorPoint, Furniture, FurnitureKind, Hotspot, Zone } from '../protocol';
+import { emptyData, emptySandbox, type OfficeData } from '../data/state';
+import type { Agent, AgentState, DeskSlot, FloorLayout, FloorPoint, Furniture, FurnitureKind, Hotspot, Task, TaskStatus, Zone } from '../protocol';
 
 export const WING_CAPACITY = 8;
 const BASE_W = 18;
@@ -118,11 +119,10 @@ export function floorLayout(staff: number): FloorLayout {
 }
 
 /**
- * The base floor with its furniture where `design/Office-Iso.dc.html` draws it, to lay a picture of
+ * A base floor with its furniture where `design/Office-Iso.dc.html` draws it, to lay a picture of
  * the canvas over the drawing. Two of the plants are left out: the drawing has them in other sizes.
  */
-export function drawnLayout(): FloorLayout {
-  const layout = floorLayout(8);
+export function drawnLayout(layout = floorLayout(8)): FloorLayout {
   const moved: Readonly<Record<string, Partial<Furniture>>> = {
     'ceo-desk': { x: 15.1, y: 0.9 },
     'glass-front': { x: 14.9, w: 3.1 },
@@ -146,5 +146,135 @@ export function floorLayoutFor(seated: Readonly<Record<string, string>>): FloorL
     ...l,
     desk_slots: l.desk_slots.map((s) => ({ ...s, agent_id: seated[s.id] ?? null })),
     hotspots: l.hotspots.filter((h) => h.kind !== 'HIRE' || !taken.includes(h.id.slice(5))),
+  };
+}
+
+// ---------------------------------------------------------------- Offices with people in them
+
+export const OFFICE_SCENES = ['kickoff', 'live', 'tap', 'frozen', 'done'] as const;
+export type OfficeScene = (typeof OFFICE_SCENES)[number];
+
+/** The golden project's team: id, name, title, role, tint, sprite and desk. */
+const TEAM = [
+  ['nora', 'Nora', 'Product Analyst', 'PM_ANALYST', '#DDE7FB', 'char_long_01', 'A1'],
+  ['omar', 'Omar', 'System Architect', 'ARCHITECT', '#E6E0FA', 'char_short_02', 'A2'],
+  ['lena', 'Lena', 'UI/UX Designer', 'UI_DESIGNER', '#FADFEA', 'char_bun_03', 'A3'],
+  ['theo', 'Theo', 'Docs Writer', 'TECH_WRITER', '#E9E4D8', 'char_short_07', 'A4'],
+  ['kai', 'Kai', 'Frontend Developer', 'FRONTEND_DEV', '#D8EEF1', 'char_short_04', 'B1'],
+  ['ravi', 'Ravi', 'Backend Developer', 'BACKEND_DEV', '#E3EAD6', 'char_short_05', 'B2'],
+  ['mia', 'Mia', 'QA Tester', 'QA_TESTER', '#F6E4CF', 'char_long_06', 'B3'],
+  ['sara', 'Sara', 'Security & Auth Lead', 'SECURITY_AUDITOR', '#F6DADF', 'char_glasses_04', 'B4'],
+  ['sam', 'Sam', 'Scrum Master', 'SCRUM_MASTER', '#26304D', 'char_short_00', 'BOARD'],
+] as const;
+/** Who fills the wings. They do what the team does, in turns. */
+const NEWCOMERS = ['Ana', 'Ben', 'Chloe', 'Diego', 'Elif', 'Finn', 'Grace', 'Hugo', 'Ines', 'Jonas', 'Keiko', 'Leo', 'Maya', 'Nils', 'Olga', 'Pablo', 'Quinn', 'Rosa', 'Seb', 'Tara', 'Uma', 'Victor', 'Wendy', 'Yusuf'];
+
+/** In the order of `TEAM`. Null for somebody who is not hired yet. */
+const STATES: Readonly<Record<OfficeScene, readonly (AgentState | null)[]>> = {
+  kickoff: ['IDLE', 'IDLE', 'IDLE', null, 'IDLE', 'IDLE', 'IDLE', null, 'IDLE'],
+  live: ['IDLE', 'THINKING', 'IDLE', 'FROZEN', 'CODING', 'BLOCKED', 'MOVING', 'WAITING_FOR_PEER', 'THINKING'],
+  tap: ['IDLE', 'THINKING', 'IDLE', 'FROZEN', 'PAUSED_HITL', 'BLOCKED', 'MOVING', 'WAITING_FOR_PEER', 'THINKING'],
+  frozen: TEAM.map(() => 'FROZEN'),
+  done: ['IDLE', 'IDLE', 'IDLE', 'FROZEN', 'IDLE', 'IDLE', 'IDLE', 'IDLE', 'IDLE'],
+};
+const COLUMNS: readonly TaskStatus[] = ['BACKLOG', 'READY', 'EXECUTING', 'IN_REVIEW', 'BLOCKED', 'DONE'];
+/** Tasks in each of them. */
+const CARDS: Readonly<Record<OfficeScene, readonly number[]>> = {
+  kickoff: [0, 0, 0, 0, 0, 0],
+  live: [4, 2, 2, 2, 1, 6],
+  tap: [4, 2, 2, 2, 1, 6],
+  frozen: [1, 1, 2, 0, 0, 13],
+  done: [0, 0, 0, 0, 0, 17],
+};
+/** Whose the first tasks in a column are: what they are at, and what waits for them while the office runs. */
+const CURRENT: Partial<Record<TaskStatus, readonly string[]>> = { EXECUTING: ['kai', 'omar'], BLOCKED: ['ravi'] };
+const QUEUED: Partial<Record<TaskStatus, readonly string[]>> = { BACKLOG: ['ravi', 'ravi', 'omar'], READY: ['ravi', 'kai'] };
+
+/**
+ * The office of one of the artboard's scenes at `now`, with `desks` desks in use: those of the base
+ * room, and more people in the wings beyond them. In "live" and "tap" Mia sets out to bring Ravi a bug report.
+ */
+export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0): OfficeData {
+  const running = scene === 'live' || scene === 'tap';
+  const project_id = 'prj_floor';
+  const tasks = CARDS[scene].flatMap((count, column) => Array.from({ length: count }, (_, i) => ({ status: COLUMNS[column], i }))).map(({ status, i }, n): Task => {
+    const [current, queued] = [CURRENT[status]?.[i], running ? QUEUED[status]?.[i] : undefined];
+    return {
+      id: `tsk_${n + 1}`,
+      project_id,
+      seq: n + 1,
+      key: `TSK-${n + 1}`,
+      kind: 'WORK',
+      phase: 'BUILD',
+      title: `Task ${n + 1}`,
+      description: '',
+      assigned_role: 'CUSTOM',
+      holder_role: 'CUSTOM',
+      assigned_agent_id: current ?? queued ?? null,
+      previous_sender_id: null,
+      status,
+      priority: 2,
+      board_rank: `a${n + 1}`,
+      rework_count: 0,
+      git_branch: null,
+      acceptance_criteria: [],
+      progress: null,
+      spend_cap_usd: null,
+      spent_usd: 0,
+      depends_on: [],
+      created_at: now,
+      updated_at: now,
+      started_at: null,
+      completed_at: null,
+    };
+  });
+
+  const hired = TEAM.map((member, i) => ({ member, state: STATES[scene][i] }));
+  const wings = NEWCOMERS.slice(0, desks - WING_CAPACITY).map((name, i) => {
+    const [, , title, role, tint, sprite] = TEAM[i % WING_CAPACITY];
+    // Nobody in the wings has a walk of their own to be on.
+    const state = STATES[scene][i % WING_CAPACITY] ?? 'IDLE';
+    return { member: [name.toLowerCase(), name, title, role, tint, sprite, `E${i + 1}`] as const, state: state === 'MOVING' ? 'TESTING' : state };
+  });
+  const agents = [...hired, ...wings].flatMap(({ member: [id, name, title, role, avatar_tint, avatar_sprite, desk_slot], state }, i): Agent[] => {
+    if (!state) return [];
+    return [
+      {
+        id,
+        project_id,
+        name,
+        title,
+        role,
+        category_tag: null,
+        avatar_sprite,
+        avatar_tint,
+        desk_slot,
+        desk_x: 0,
+        desk_y: 0,
+        state,
+        frozen_reason: state !== 'FROZEN' ? null : scene === 'frozen' ? 'BUDGET_CAP' : 'BENCHED',
+        is_fixed: role === 'SCRUM_MASTER',
+        current_task_id: tasks.find((t) => CURRENT[t.status] && t.assigned_agent_id === id)?.id ?? null,
+        current_rev: 1,
+        primary_model: 'deepseek/deepseek-v4',
+        fallback_model: null,
+        allowed_tools: [],
+        status_bubble: null,
+        created_at: now + i,
+        dismissed_at: null,
+      },
+    ];
+  });
+  const layout = floorLayoutFor(Object.fromEntries(agents.filter((a) => !a.is_fixed).map((a) => [a.desk_slot, a.id])));
+  const seat = (id: string) => layout.desk_slots.find((s) => s.agent_id === id)!.seat;
+  const [mia, ravi] = [seat('mia'), seat('ravi')];
+  return {
+    ...emptyData(),
+    agents: Object.fromEntries(agents.map((a) => [a.id, a])),
+    tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
+    layout,
+    sandbox: { ...emptySandbox(), runners_busy: running ? 1 : 0 },
+    // The daemon's own end of it: 280 ms for each of three tiles, there and back, and 400 ms in between.
+    walks: running ? [{ agentId: 'mia', toAgentId: 'ravi', from: mia, to: ravi, label: 'Bug report', handoffType: 'QA_REJECT', escalation: false, startedAt: now, until: now + 2080 }] : [],
   };
 }

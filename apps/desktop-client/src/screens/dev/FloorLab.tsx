@@ -2,31 +2,43 @@
 // a daemon, in every state a real office can put it in. The browser suite takes its pictures and
 // does its measuring here.
 
-import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { LogoMark } from '../../components/shell/LogoMark';
-import { BOARD_COLUMNS, type BoardColumn } from '../../design/status';
 import type { FloorView, RendererState } from '../../office-canvas';
-import { drawnLayout, floorLayout } from '../../office-canvas/fixtures';
-import { applyTheme, theme as appTheme, type Theme } from '../../stores/ui';
+import { drawnLayout, officeScene, type OfficeScene } from '../../office-canvas/fixtures';
+import { floorModel } from '../../office-canvas/floorModel';
+import { applyTheme, reducedMotion, theme as appTheme, type Theme } from '../../stores/ui';
 import './DsGallery.css';
 import './FloorLab.css';
-
-/** Cards per column in Office-Iso's scenes. */
-const BOARDS = { Working: [4, 2, 2, 2, 1, 6], Kickoff: [0, 0, 0, 0, 0, 0], Done: [0, 0, 0, 0, 0, 17] };
-type Board = keyof typeof BOARDS;
 
 const THEMES = [
   ['day', 'Day'],
   ['night', 'Night'],
 ] as const;
+/** Office-Iso's five. */
+const SCENES: readonly (readonly [OfficeScene, string])[] = [
+  ['kickoff', 'Kickoff'],
+  ['live', 'Live'],
+  ['tap', 'Tap'],
+  ['frozen', 'Frozen'],
+  ['done', 'Done'],
+];
 /** Desks for these many people fill the base room and one, two and three wings. */
 const PEOPLE = [8, 16, 24, 32].map((n) => [n, String(n)] as const);
+const SELECTED: readonly (readonly [string | null, string])[] = [
+  [null, 'Nobody'],
+  ['kai', 'Kai'],
+  ['mia', 'Mia'],
+  ['sam', 'Sam'],
+];
 /** The furniture where the office puts it, or where Office-Iso draws it, to compare the two. */
 const PLANS = [
   ['office', 'Office'],
   ['drawing', 'Drawing'],
 ] as const;
 const BUILDS = [0, 1, 2].map((n) => [n, String(n)] as const);
+/** What they bring each other: blue packets and red ones. */
+const HANDOFFS = ['DEV_DONE', 'QA_REJECT'];
 
 function Choice<T>(props: { label: string; options: readonly (readonly [T, string])[]; value: T; onPick: (value: T) => void }) {
   return (
@@ -52,13 +64,23 @@ export default function FloorLab() {
   // Nothing until there is a canvas.
   const [state, setState] = createSignal<RendererState>();
   const [theme, setTheme] = createSignal<Theme>(appTheme());
+  const [scene, setScene] = createSignal<OfficeScene>('kickoff');
   const [people, setPeople] = createSignal(8);
+  const [selected, setSelected] = createSignal<string | null>(null);
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');
-  const [board, setBoard] = createSignal<Board>('Working');
-  const [builds, setBuilds] = createSignal(1);
+  const [builds, setBuilds] = createSignal(0);
   const [moving, setMoving] = createSignal(false);
 
-  const pick = (next: Theme) => {
+  const office = createMemo(() => officeScene(scene(), people(), Date.now()));
+  const layout = createMemo(() => (plan() === 'drawing' ? drawnLayout(office().layout) : office().layout));
+  const model = createMemo(() =>
+    floorModel(
+      { ...office(), layout: layout(), sandbox: { ...office().sandbox, runners_busy: builds() } },
+      { mode: theme(), selectedId: selected(), reducedMotion: reducedMotion() },
+    ),
+  );
+
+  const pickTheme = (next: Theme) => {
     setTheme(next);
     applyTheme(next);
   };
@@ -66,6 +88,20 @@ export default function FloorLab() {
     const next = !moving();
     setMoving(next);
     floor()?.setAnimating(next);
+  };
+  const pickScene = (next: OfficeScene) => {
+    setScene(next);
+    setBuilds(office().sandbox.runners_busy);
+  };
+  /** The first `count` people who can get up bring somebody else something, and every sixth asks you. */
+  const send = (count: number) => {
+    const able = model().people.filter((p) => p.desk && p.state !== 'paused' && p.state !== 'error');
+    const now = Date.now();
+    able.slice(0, count).forEach((from, i) => {
+      const to = able[(i + 5) % able.length];
+      const ends = { from: from.at, to: to.at, startedAt: now, until: now };
+      floor()?.walk({ ...ends, agentId: from.id, toAgentId: to.id, label: '', handoffType: HANDOFFS[i % 2], escalation: i % 6 === 5 });
+    });
   };
 
   onMount(async () => {
@@ -79,14 +115,14 @@ export default function FloorLab() {
     view.setAnimating(moving());
     setFloor(view);
   });
-  createEffect(() =>
-    floor()?.update({
-      layout: plan() === 'drawing' ? drawnLayout() : floorLayout(people()),
-      mode: theme(),
-      board: Object.fromEntries(BOARD_COLUMNS.map((c, i) => [c.key, BOARDS[board()][i]])) as Record<BoardColumn, number>,
-      runnersBusy: builds(),
-    }),
-  );
+  createEffect(() => floor()?.update(model()));
+  // Another scene is another office: whoever was on their way there is not here.
+  createEffect(() => {
+    const { walks } = office();
+    const view = floor();
+    view?.stopWalks();
+    for (const walk of walks) view?.walk(walk);
+  });
   // Leave the app in the theme the person chose.
   onCleanup(() => {
     left = true;
@@ -107,16 +143,28 @@ export default function FloorLab() {
           artboards in <span class="mono">design/</span>.
         </p>
         <div class="floor-lab__controls">
-          <Choice label="Theme" options={THEMES} value={theme()} onPick={pick} />
+          <Choice label="Theme" options={THEMES} value={theme()} onPick={pickTheme} />
+          <Choice label="Scene" options={SCENES} value={scene()} onPick={pickScene} />
           <Choice label="People" options={PEOPLE} value={people()} onPick={setPeople} />
+          <Choice label="Selected" options={SELECTED} value={selected()} onPick={setSelected} />
           <Choice label="Floor plan" options={PLANS} value={plan()} onPick={setPlan} />
-          <Choice label="Board" options={(Object.keys(BOARDS) as Board[]).map((b) => [b, b] as const)} value={board()} onPick={setBoard} />
           <Choice label="Builds running" options={BUILDS} value={builds()} onPick={setBuilds} />
           <div class="floor-lab__choice">
             <span aria-hidden="true">Motion</span>
             <div class="dsg-theme" role="group" aria-label="Motion">
               <button type="button" aria-pressed={moving()} onClick={toggleMoving}>
                 Keep drawing
+              </button>
+            </div>
+          </div>
+          <div class="floor-lab__choice">
+            <span aria-hidden="true">Send out</span>
+            <div class="dsg-theme" role="group" aria-label="Send out">
+              <button type="button" onClick={() => send(1)}>
+                One
+              </button>
+              <button type="button" onClick={() => send(12)}>
+                Twelve
               </button>
             </div>
           </div>

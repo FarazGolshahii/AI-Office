@@ -1,25 +1,25 @@
-// The room on the canvas (plan P3.3). It is baked into one texture, and baked again only when the
-// floor plan, the theme or the screen's density changes, or when the graphics context was lost.
-// Board cards and rack lights are drawn on top of it and never touch it.
+// The room on the canvas (plan P3.3), and the baked pictures everything on the floor is made of. The
+// room has a page of its own, and desks and people have another, so that they stay sharp in a large
+// office. Both are baked again only when the floor plan, the theme or the screen's density changes,
+// or when the graphics context was lost. Board cards and rack lights are drawn on top of the room
+// and never touch it.
 
-import { Container, Sprite, type Renderer } from 'pixi.js';
+import { Container, type Renderer, type Sprite } from 'pixi.js';
 import type { FloorLayout } from '../../protocol';
 import type { BoardCounts } from '../floorModel';
 import { getFloorPalette, type FloorMode } from '../palette';
 import { depthKey } from '../projection';
-import { Bake, type Baked } from './bake';
+import { avatarPictures } from './avatars';
+import { Bake } from './bake';
 import { BoardWall } from './boardWall';
+import type { Standing } from './depthLayer';
+import { deskPictures } from './desks';
 import type { SoftShape } from './glows';
 import { effectiveDensity } from './pagePlan';
+import { Prints } from './prints';
 import { RackLeds } from './racks';
 import { roomKey, scenePictures, slabShadow, slabShadowKey, slabShadowShape, type ScenePicture } from './room';
-
-/** Something in the room people can walk around. */
-export interface Standing {
-  readonly node: Container;
-  /** Painter's key: what has the greater one is nearer to the viewer. */
-  readonly k: number;
-}
+import { routePictures } from './routes';
 
 interface Scene {
   layout: FloorLayout;
@@ -34,10 +34,13 @@ interface Build {
   scene: Scene;
   pictures: ScenePicture[];
   shadow: Sprite;
-  bake: Bake;
+  /** The room, then desks and people. */
+  bakes: Bake[];
 }
 
 export class StaticScene {
+  /** Every picture that was baked. Whoever is on the floor gets their sprites here. */
+  readonly prints = new Prints();
   /** Behind everything: the slab's shadow, the room and the cards on its board. */
   readonly back = new Container();
   /** What stands in the room. A new list whenever the room was built. */
@@ -47,9 +50,7 @@ export class StaticScene {
   private wanted: Scene | null = null;
   private coming: Build | null = null;
   private shown: Build | null = null;
-  private pieces: { sprite: Sprite; baked: Baked }[] = [];
   private contexts = 0;
-  private scale = Infinity;
   private readonly board = new BoardWall();
   private racks: RackLeds[] = [];
   private counts: BoardCounts | null = null;
@@ -108,13 +109,6 @@ export class StaticScene {
     for (const rack of this.racks) rack.setBrightness(level);
   }
 
-  /** How large the floor is drawn, in screen px per world px. Small views show the pictures at half size. */
-  setScale(scale: number): void {
-    this.scale = scale;
-    const small = this.small;
-    for (const { sprite, baked } of this.pieces) if (sprite.texture !== (small ? baked.half : baked.full)) place(sprite, baked, small);
-  }
-
   /** Whether something has to be baked. Then every frame has to call `step`. */
   get pending(): boolean {
     return this.wanted !== null && this.wanted.key !== this.shown?.scene.key;
@@ -139,14 +133,18 @@ export class StaticScene {
         this.shadowMask = { key: maskKey, shape: slabShadowShape(layout) };
       }
       const shadow = slabShadow(layout, mode, this.shadowMask.shape);
-      this.coming = { scene: this.wanted, pictures, shadow, bake: new Bake(renderer, pictures, density) };
-    } else {
-      try {
-        if (this.coming.bake.step(budget)) this.show(this.coming);
-      } catch (error) {
-        this.giveUp();
-        throw error;
-      }
+      const movable = [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)];
+      const bakes = [pictures, movable].map((page) => new Bake(renderer, page, density));
+      this.coming = { scene: this.wanted, pictures, shadow, bakes };
+      return;
+    }
+    // One page after the other: `every` stops at the first that is not ready.
+    const until = performance.now() + budget;
+    try {
+      if (this.coming.bakes.every((bake) => bake.step(until - performance.now()))) this.show(this.coming);
+    } catch (error) {
+      this.giveUp();
+      throw error;
     }
   }
 
@@ -155,26 +153,32 @@ export class StaticScene {
     this.wanted = null;
     this.shadowMask = null;
     this.clear();
+    this.shown?.bakes.forEach((bake) => bake.destroy());
+    this.shown = null;
     this.board.node.destroy({ context: true });
     this.back.destroy();
   }
 
-  /** Swaps the whole room, old for new, between two frames. */
+  /** Swaps every picture, old for new, between two frames. */
   private show(build: Build): void {
+    const old = this.shown;
     this.clear();
     this.shown = build;
     this.coming = null;
     this.deferred = false;
     this.builds++;
-    const { layout } = build.scene;
-    this.back.addChild(build.shadow, ...this.sprites('room'), this.board.node);
+    this.prints.load(new Map(build.bakes.flatMap((bake) => [...bake.baked])));
+    // Nobody shows the old pictures any more.
+    old?.bakes.forEach((bake) => bake.destroy());
 
+    const { layout } = build.scene;
+    this.back.addChild(build.shadow, ...this.prints.pieces('room'), this.board.node);
     const racks = layout.furniture.filter((f) => f.kind === 'RACK');
     this.racks = racks.map((f, i) => new RackLeds(i, f.x, f.y));
     this.standing = build.pictures.flatMap(({ id, stands }) => {
       if (stands.length === 0) return [];
       const lights = this.racks[racks.findIndex((f) => f.id === id)]?.node;
-      return this.sprites(id).map((sprite, i): Standing => {
+      return this.prints.pieces(id).map((sprite, i): Standing => {
         const node = new Container();
         node.addChild(sprite);
         if (lights) node.addChild(lights);
@@ -186,19 +190,6 @@ export class StaticScene {
     this.hangCards();
   }
 
-  /** New sprites for the pieces of a picture. */
-  private sprites(id: string): Sprite[] {
-    return (this.shown?.bake.baked.get(id) ?? []).map((baked) => {
-      const sprite = place(new Sprite(), baked, this.small);
-      this.pieces.push({ sprite, baked });
-      return sprite;
-    });
-  }
-
-  private get small(): boolean {
-    return this.shown !== null && this.scale * 2 <= this.shown.bake.scale;
-  }
-
   private hangCards(): boolean {
     if (!this.shown || !this.counts) return false;
     const { layout, mode } = this.shown.scene;
@@ -207,26 +198,16 @@ export class StaticScene {
 
   private giveUp(): void {
     this.coming?.shadow.destroy();
-    this.coming?.bake.destroy();
+    this.coming?.bakes.forEach((bake) => bake.destroy());
     this.coming = null;
   }
 
+  /** Takes the room and its furniture off the floor. */
   private clear(): void {
     this.back.removeChild(this.board.node);
     for (const child of this.back.removeChildren()) child.destroy();
     for (const { node } of this.standing) node.destroy({ children: true, context: true });
     this.standing = [];
     this.racks = [];
-    this.pieces = [];
-    this.shown?.bake.destroy();
-    this.shown = null;
   }
-}
-
-/** Shows a baked piece where it belongs. */
-function place(sprite: Sprite, { full, half, bounds }: Baked, small: boolean): Sprite {
-  sprite.texture = small ? half : full;
-  sprite.position.set(bounds.x, bounds.y);
-  sprite.setSize(bounds.w, bounds.h);
-  return sprite;
 }

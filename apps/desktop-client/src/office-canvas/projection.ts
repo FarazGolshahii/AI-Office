@@ -40,6 +40,9 @@ export function unproject(wx: number, wy: number, z = 0): Pt {
   return [(across + down) / 2, (down - across) / 2];
 }
 
+/** The point of the floor that lies at world (0, 0). What is drawn there is put at any other point by moving it to `project(x, y)`. */
+export const ORIGIN = unproject(0, 0);
+
 /** Everything the floor draws: walls and wall cap at the top, slab and shadow at the bottom. */
 export function floorBounds(tilesW: number, tilesH: number, wallHeight = WALL): Bounds {
   const w = Math.max(tilesW, ROOM_W);

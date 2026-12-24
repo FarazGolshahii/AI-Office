@@ -32,8 +32,11 @@ export type RendererState = 'starting' | 'ready' | 'lost' | 'failed' | 'disposed
 export interface OfficeRendererOptions {
   /** WebGL2, unless a test asks for WebGPU. There is no silent fallback from one to the other. */
   preference?: 'webgl' | 'webgpu';
-  /** Before a frame is drawn, with the time it began (ms, never less than the last one). */
-  onFrame?: (now: number) => void;
+  /**
+   * Before a frame is drawn, with the time it began (ms, never less than the last one). `false`
+   * says that the picture is still the same: then it is not drawn again.
+   */
+  onFrame?: (now: number) => boolean | void;
   /** The container's size in CSS px and the canvas px for each of them, before the first frame and after every change. */
   onResize?: (width: number, height: number, resolution: number) => void;
   /** The graphics context is gone, and every texture with it. */
@@ -51,9 +54,9 @@ export interface OfficeRenderer {
   readonly stage: Container;
   /** PixiJS's own renderer, to bake textures with. Null unless the state is `ready`. */
   readonly pixi: Renderer | null;
-  /** Draws one frame. Calls before the next frame count as one. */
+  /** Asks for one frame. Calls before the next frame count as one. */
   requestRender(): void;
-  /** Draws frame after frame until it is switched off. */
+  /** Asks for frame after frame until it is switched off. */
   setAnimating(on: boolean): void;
   /** Gives everything back: listeners, observers, the loop, the canvas and its context. */
   dispose(): void;
@@ -240,13 +243,14 @@ class PixiHost implements OfficeRenderer {
     if (!this.animating && !this.requested) ticker.stop();
   };
 
-  private draw(now: number): void {
+  /** Draws the picture if it changed, and in any case onto a canvas that has just been emptied. */
+  private draw(now: number, emptied = false): void {
     this.now = Math.max(this.now, now);
     this.requested = false;
     this.attempt(() => {
-      this.options.onFrame?.(this.now);
+      const same = this.options.onFrame?.(this.now) === false;
       // Whoever was told about the frame may have ended all this.
-      if (this.state === 'ready') this.app.render();
+      if (this.state === 'ready' && (emptied || !same)) this.app.render();
     });
   }
 
@@ -273,7 +277,7 @@ class PixiHost implements OfficeRenderer {
     });
     // A canvas is empty after a change of size: draw before the browser shows it.
     if (this.state !== 'ready') return false;
-    this.draw(performance.now());
+    this.draw(performance.now(), true);
     if (this.state === 'ready' && this.animating) this.wake();
     return true;
   };

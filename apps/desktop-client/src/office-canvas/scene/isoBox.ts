@@ -15,6 +15,13 @@ export function drawing(): Graphics {
   return g;
 }
 
+/** One part of a picture: a drawing of its own, made when the bake asks for it. */
+export const part = (draw: (g: Graphics) => void) => (): Graphics => {
+  const g = drawing();
+  draw(g);
+  return g;
+};
+
 /** What `fill` and `stroke` take for a colour of the palette. */
 function paint(css: string, opacity = 1): { color: number; alpha: number } {
   const { hex, alpha } = parseColor(css);
@@ -27,15 +34,45 @@ export function fill(g: Graphics, outlines: readonly Outline[], css: string, opa
   g.fill(paint(css, opacity));
 }
 
-/** Draws lines of one colour and width. */
-export function lines(g: Graphics, ends: readonly (readonly [Pt, Pt])[], css: string, width: number, opacity = 1): void {
-  for (const [from, to] of ends) g.moveTo(...from).lineTo(...to);
+/** Draws lines of one colour and width, straight ones or with corners. */
+export function lines(g: Graphics, all: readonly (readonly Pt[])[], css: string, width: number, opacity = 1): void {
+  for (const [from, ...on] of all) {
+    g.moveTo(...from);
+    for (const to of on) g.lineTo(...to);
+  }
   g.stroke({ width, ...paint(css, opacity), cap: 'round', join: 'round' });
 }
 
 /** Draws an outline without filling it. */
 export function outlined(g: Graphics, outline: Outline, css: string, width: number, opacity = 1): void {
   g.poly(outline.flat()).stroke({ width, ...paint(css, opacity), cap: 'round', join: 'round' });
+}
+
+/**
+ * Cuts a path into dashes the way SVG's `stroke-dasharray` does: `on` px of line, `off` px of
+ * nothing, and so on from its first point, around its corners.
+ */
+export function dashes(path: readonly Pt[], on: number, off: number): Pt[][] {
+  const found: Pt[][] = [];
+  let dash: Pt[] | null = [path[0]];
+  let left = on;
+  for (let i = 1; i < path.length; i++) {
+    let [x, y] = path[i - 1];
+    const [toX, toY] = path[i];
+    let length = Math.hypot(toX - x, toY - y);
+    while (length > left) {
+      x += ((toX - x) * left) / length;
+      y += ((toY - y) * left) / length;
+      length -= left;
+      if (dash) found.push([...dash, [x, y]]);
+      dash = dash ? null : [[x, y]];
+      left = dash ? on : off;
+    }
+    left -= length;
+    if (length > 0) dash?.push([toX, toY]);
+  }
+  if (dash && dash.length > 1) found.push(dash);
+  return found;
 }
 
 /** Everything an iso box is: where it stands, how high it is, and the height it stands on. */
@@ -49,10 +86,10 @@ export interface Box {
 }
 
 /** A box: its left and right faces and its top. */
-export function isoBox(g: Graphics, { x, y, w, d, h, z = 0 }: Box, top: string, left: string, right: string): void {
-  fill(g, [wallAlongX(x, y + d, w, z, z + h)], left);
-  fill(g, [wallAlongY(x + w, y, d, z, z + h)], right);
-  fill(g, [rectOutline(x, y, w, d, z + h)], top);
+export function isoBox(g: Graphics, { x, y, w, d, h, z = 0 }: Box, top: string, left: string, right: string, opacity = 1): void {
+  fill(g, [wallAlongX(x, y + d, w, z, z + h)], left, opacity);
+  fill(g, [wallAlongY(x + w, y, d, z, z + h)], right, opacity);
+  fill(g, [rectOutline(x, y, w, d, z + h)], top, opacity);
 }
 
 /** An upright rectangle in the direction of the x axis, from height `z0` to `z1`. */
@@ -74,8 +111,8 @@ export function isoDisc(g: Graphics, x: number, y: number, r: number, css: strin
 }
 
 /** An ellipse that faces the viewer. */
-export function oval(g: Graphics, [x, y]: Pt, [rx, ry]: Pt, css: string): void {
-  g.ellipse(x, y, rx, ry).fill(paint(css));
+export function oval(g: Graphics, [x, y]: Pt, [rx, ry]: Pt, css: string, opacity = 1): void {
+  g.ellipse(x, y, rx, ry).fill(paint(css, opacity));
 }
 
 /** An upright rectangle with round corners that faces the viewer. */

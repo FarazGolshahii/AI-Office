@@ -1,6 +1,6 @@
-// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3): which
-// renderer runs, under which policy, when it draws, when it builds its room, and that it leaves
-// nothing behind.
+// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3, P3.4):
+// which renderer runs, under which policy, when it draws, when it builds its room, and that neither
+// it nor anybody who walks there leaves anything behind.
 
 import type { Locator } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -33,6 +33,9 @@ const MOMENTS = [
   ['[data-pending="true"]', { state: 'ready', pending: 'true', builds: '0' }],
   ['[data-builds="1"]', { state: 'ready', pending: 'false', builds: '1' }],
 ] as const;
+
+/** Chrome does not paint the gradient behind the canvas in quite the same colours every time. */
+const onWhite = (stage: Locator) => stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
 
 /** In the page: opens the floor, leaves it the moment `selector` finds it, and gives what it said then. */
 async function visit([floor, selector, elsewhere]: string[]): Promise<Record<string, string | undefined>> {
@@ -136,8 +139,10 @@ test('builds the room once for each change of it, for nothing else, and keeps no
     return (await builds(stage)) - before;
   };
   for (const [group, button] of [
-    ['Board', 'Done'],
-    ['Board', 'Kickoff'],
+    ['Scene', 'Done'],
+    ['Scene', 'Kickoff'],
+    ['Selected', 'Kai'],
+    ['Selected', 'Nobody'],
     ['Builds running', '2'],
     ['Builds running', '0'],
     ['Theme', 'Day'],
@@ -156,10 +161,45 @@ test('builds the room once for each change of it, for nothing else, and keeps no
       expect(await built(group, button), `${group}: ${button}`).toBe(1);
     }
   }
-  await choose(page, 'Board', 'Working');
-  await choose(page, 'Builds running', '1');
   expect(kept(await counts())).toEqual(kept(first));
   expect((await stage.screenshot()).equals(picture)).toBe(true);
+});
+
+// Plan P3.1: "render on demand", "zero leaked textures or listeners".
+test('people walk by the office’s clock, and are home again as if they had never left', async ({ page }) => {
+  let now = Date.UTC(2026, 0, 5, 9);
+  await page.clock.setFixedTime(now);
+  const counts = await countGpu(page);
+  const stage = await openFloor(page);
+  await onWhite(stage);
+  await choose(page, 'People', '16');
+  await choose(page, 'Scene', 'Done');
+  const picture = await stage.screenshot();
+
+  /** What the floor does by itself in a tenth of a second. */
+  const meanwhile = async () => {
+    const before = await counts();
+    await page.waitForTimeout(100);
+    const after = await counts();
+    return { frames: after.frames - before.frames, draws: after.draws - before.draws };
+  };
+  const sendTwelve = async () => {
+    await choose(page, 'Send out', 'Twelve');
+    let steps = 0;
+    for (let does = await meanwhile(); does.frames > 0; does = await meanwhile()) {
+      // The clock stands still: they are ready to go on, but there is nothing new to draw.
+      expect(does.draws).toBe(0);
+      await page.clock.setFixedTime((now += 700));
+      await frames(page);
+      if (++steps === 5) expect((await stage.screenshot()).equals(picture)).toBe(false);
+    }
+    expect(steps).toBeGreaterThan(10);
+    expect((await stage.screenshot()).equals(picture)).toBe(true);
+    return kept(await counts());
+  };
+  const first = await sendTwelve();
+  expect(await sendTwelve()).toEqual(first);
+  expect(await builds(stage)).toBe(2);
 });
 
 test('keeps to the size of its container and is never shown empty', async ({ page }) => {
@@ -191,8 +231,7 @@ test('keeps to the size of its container and is never shown empty', async ({ pag
 test('comes back as it was after the graphics context was lost', async ({ page }) => {
   const counts = await countGpu(page);
   const stage = await openFloor(page);
-  // Chrome does not paint the gradient behind the canvas in quite the same colours every time.
-  await stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
+  await onWhite(stage);
   const keepDrawing = page.getByRole('button', { name: 'Keep drawing' });
   await frames(page);
   const before = await stage.screenshot();
