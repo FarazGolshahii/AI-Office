@@ -211,7 +211,6 @@ describe('starting', () => {
     expect(onFailed).toHaveBeenCalledExactlyOnceWith(error);
     expect(log).toHaveBeenCalledOnce();
     renderer.requestRender();
-    renderer.setAnimating(true);
     renderer.dispose();
     expect([browser.frames.size, browser.observers.size, container.childElementCount, app.destroyed]).toEqual([0, 0, 0, 0]);
   });
@@ -251,27 +250,33 @@ describe('the loop', () => {
   });
 
   it('runs on while something moves, at 60 frames a second on a faster screen', async () => {
-    const { renderer, app } = await started();
-    renderer.setAnimating(true);
+    let moving = false;
+    const { renderer, app } = await started({ onFrame: () => void (moving && renderer.requestRender()) });
+    moving = true;
+    renderer.requestRender();
     for (let n = 1; n <= 144; n++) browser.frame(1000 + (n * 1000) / 144);
     expect(app.drawn).toBeGreaterThan(58);
     expect(app.drawn).toBeLessThan(64);
-    renderer.setAnimating(false);
+    moving = false;
     browser.settle(2000);
     expect(browser.frames.size).toBe(0);
   });
 
   it('leaves a picture that is still the same, but not a canvas that has just been emptied', async () => {
     let same = false;
-    const { renderer, app } = await started({ onFrame: () => !same });
+    const onFrame = vi.fn(() => !same);
+    const { renderer, app } = await started({ onFrame });
     same = true;
-    renderer.setAnimating(true);
-    for (let n = 1; n <= 10; n++) browser.frame(100 + n * 20);
-    expect(app.drawn).toBe(1);
+    for (let n = 1; n <= 10; n++) {
+      renderer.requestRender();
+      browser.frame(100 + n * 20);
+    }
+    expect([onFrame.mock.calls.length, app.drawn]).toEqual([11, 1]);
     size(800, 600);
     for (const fn of browser.observers) fn();
     expect(app.drawn).toBe(2);
     same = false;
+    renderer.requestRender();
     browser.frame(400);
     expect(app.drawn).toBe(3);
   });
@@ -309,9 +314,10 @@ describe('the loop', () => {
         if (broken) throw new Error('a scene with a mistake');
       },
     });
-    renderer.setAnimating(true);
+    renderer.requestRender();
     browser.frame(100);
     broken = true;
+    renderer.requestRender();
     browser.frame(117);
     expect([renderer.state, renderer.pixi, browser.frames.size]).toEqual(['failed', null, 0]);
     expect(onFailed).toHaveBeenCalledOnce();
@@ -380,8 +386,14 @@ describe('sizes', () => {
 describe('a lost graphics context', () => {
   it('stops the drawing until it is back, then says that everything has to be baked again', async () => {
     const calls: string[] = [];
-    const { renderer, app } = await started({ onContextLost: () => calls.push('lost'), onContextRestored: () => calls.push(`restored, ${renderer.state}`) });
-    renderer.setAnimating(true);
+    let moving = false;
+    const { renderer, app } = await started({
+      onFrame: () => void (moving && renderer.requestRender()),
+      onContextLost: () => calls.push('lost'),
+      onContextRestored: () => calls.push(`restored, ${renderer.state}`),
+    });
+    moving = true;
+    renderer.requestRender();
     // Without preventDefault the browser never gives the context back.
     expect(contextEvent(app, 'webglcontextlost').defaultPrevented).toBe(true);
     expect([renderer.state, renderer.pixi, browser.frames.size]).toEqual(['lost', null, 0]);
@@ -425,7 +437,7 @@ describe('dispose', () => {
     const { renderer, app } = await started({ onContextLost });
     const { canvas } = app;
     const desk = renderer.stage.addChild(new Container()).addChild(new Container());
-    renderer.setAnimating(true);
+    renderer.requestRender();
     renderer.dispose();
     renderer.dispose();
     expect(left(app)).toEqual(NOTHING);
@@ -434,7 +446,6 @@ describe('dispose', () => {
     // PixiJS gives its context back on the way out: that is not a loss.
     canvas.dispatchEvent(new Event('webglcontextlost'));
     renderer.requestRender();
-    renderer.setAnimating(true);
     expect(onContextLost).not.toHaveBeenCalled();
     expect(browser.frames.size).toBe(0);
   });
@@ -466,7 +477,7 @@ describe('dispose', () => {
       const { renderer, app } = await started({ [from]: () => void (armed && renderer.dispose()) });
       armed = true;
       if (from === 'onFrame') {
-        renderer.setAnimating(true);
+        renderer.requestRender();
         browser.frame(100);
       } else if (from === 'onResize') {
         size(700, 500);

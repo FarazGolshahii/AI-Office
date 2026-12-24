@@ -75,12 +75,7 @@ export class StaticScene {
     for (const rack of this.racks) rack.setRunners(busy);
   }
 
-  /** Whether any light blinks. */
-  get blinks(): boolean {
-    return this.racks.some((rack) => rack.blinks);
-  }
-
-  /** How bright the blinking lights are right now, 0 … 1. */
+  /** How bright the lights of running builds are right now, 0 … 1. */
   setBrightness(level: number): void {
     for (const rack of this.racks) rack.setBrightness(level);
   }

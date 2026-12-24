@@ -31,11 +31,6 @@ export class RackLeds {
     private readonly y: number,
   ) {}
 
-  /** Whether some of its lights blink. */
-  get blinks(): boolean {
-    return this.busy === true;
-  }
-
   setRunners(runnersBusy: number): void {
     const busy = this.index < runnersBusy;
     if (busy === this.busy) return;
@@ -53,7 +48,7 @@ export class RackLeds {
     if (amber.length) fill(this.blinking, amber, LED_BUSY);
   }
 
-  /** How bright the blinking lights are right now, 0 … 1. */
+  /** How bright the amber lights are right now, 0 … 1. */
   setBrightness(level: number): void {
     this.blinking.alpha = level;
   }

@@ -16,9 +16,9 @@ function simulate(c: WalkController, frames: number, eachFrame: (now: number, fr
   let now = 0;
   for (let frame = 0; ; frame++, now = frame * FRAME) {
     if (frame < frames) eachFrame(now, frame);
-    const more = c.update(now);
+    const due = c.update(now);
     for (const w of c.walkers) trips.set(w.trip, { id: w.walk.agentId, trip: w.trip });
-    if (!more && frame >= frames) break;
+    if (due === Infinity && frame >= frames) break;
     if (frame > frames + 20_000) throw new Error('somebody never came home');
   }
   expect(c.holds).toBe(0);

@@ -64,7 +64,8 @@ export default function FloorLab() {
   // Nothing until there is a canvas.
   const [state, setState] = createSignal<RendererState>();
   const [theme, setTheme] = createSignal<Theme>(appTheme());
-  const [scene, setScene] = createSignal<OfficeScene>('kickoff');
+  // The button of a scene that is on starts its walks once more.
+  const [scene, setScene] = createSignal<OfficeScene>('kickoff', { equals: false });
   const [people, setPeople] = createSignal(8);
   const [selected, setSelected] = createSignal<string | null>(null);
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');

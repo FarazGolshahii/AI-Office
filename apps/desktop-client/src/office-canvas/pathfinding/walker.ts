@@ -40,6 +40,8 @@ export interface Walker {
   walked: number;
   /** A visit without walking: with reduced motion, or for somebody who is walled in. */
   readonly fade: boolean;
+  /** Until when they look just as they do now. That is now while they move. */
+  due: number;
 }
 
 interface Active extends Walker {
@@ -123,12 +125,16 @@ export class WalkController {
     for (const id of [...this.active.keys()]) this.stop(id, now);
   }
 
-  /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
-  update(now: number): boolean {
+  /** Moves everyone to where they are at `now` and lets the next person start. Gives when somebody looks different next: `now` while anyone moves, `Infinity` once nobody is on their way. */
+  update(now: number): number {
     for (const w of this.active.values()) if (!advance(w, now)) this.active.delete(w.walk.agentId);
     if (!this.active.size) this.table.clear();
     this.startNext(now);
-    return this.active.size > 0 || this.queue.length > 0;
+    // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
+    if (this.grid && this.queue.some((w) => !this.active.has(w.agentId))) return now;
+    let due = Infinity;
+    for (const w of this.active.values()) due = Math.min(due, w.due);
+    return due;
   }
 
   /** Plans the first walk in the queue whose walker is free, if it is still worth making. */
@@ -156,7 +162,7 @@ export class WalkController {
     const trip = walked ?? planVisit({ ...request, stepMs: VISIT_FADE_MS });
     if (!trip) return;
     holdTrip(this.table, trip, walk.agentId);
-    const w: Active = { walk, trip, phase: 'waiting', since: 0, x: from.x, y: from.y, away: 0, walked: 0, fade: !walked, stop: null };
+    const w: Active = { walk, trip, phase: 'waiting', since: 0, x: from.x, y: from.y, away: 0, walked: 0, fade: !walked, due: now, stop: null };
     this.active.set(walk.agentId, w);
     advance(w, now);
   }
@@ -197,6 +203,7 @@ export class WalkController {
 
 /** Puts a walker where they are at `now`. False once they are home. */
 function advance(w: Active, now: number): boolean {
+  w.due = now;
   if (w.stop) {
     w.since = Math.max(0, now - w.stop.at);
     w.away = w.stop.away * Math.max(0, 1 - w.since / STOP_FADE_MS);
@@ -224,5 +231,7 @@ function advance(w: Active, now: number): boolean {
     now <= stops[0].leave ? ['waiting', stops[0].arrive] : now < at.arrive ? ['out', stops[0].leave] : now < at.arrive + BURST_MS ? ['burst', at.arrive] : now <= at.leave ? ['pause', at.arrive + BURST_MS] : ['home', at.leave];
   w.phase = phase;
   w.since = Math.max(0, now - began);
+  // They stand still until they leave the place they are at, but the burst has specks that fly.
+  if (now < a.leave && (phase !== 'burst' || w.fade)) w.due = a.leave;
   return true;
 }

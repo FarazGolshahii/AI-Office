@@ -1,6 +1,6 @@
-// Everything on the floor that changes while people work (plan P3.4, P3.7): desks, people at their
-// places and on their way, and who stands in front of whom. What was made once is used again, so
-// that nothing is created while people walk.
+// Everything on the floor that changes while people work (plan P3.4, P3.7, P3.9): desks, people at
+// their places and on their way, their signals, and who stands in front of whom. What was made once
+// is used again, so that nothing is created while people walk.
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../../data/state';
@@ -8,9 +8,10 @@ import type { FloorPoint } from '../../protocol';
 import type { FloorModel, PersonModel } from '../floorModel';
 import type { Pose } from '../hitTest';
 import type { FloorMode } from '../palette';
-import { packetColour, WalkController, type Walker } from '../pathfinding/walker';
+import { BURST_MS, packetColour, WalkController, type Walker } from '../pathfinding/walker';
 import { depthKey, project } from '../projection';
-import { Figure, Halo, StandingFigure } from './avatars';
+import type { Signals } from '../signals';
+import { Figure, Halo, pulseOutline, StandingFigure } from './avatars';
 import { DepthLayer, type Standing } from './depthLayer';
 import { Workplace } from './desks';
 import type { Prints } from './prints';
@@ -46,6 +47,7 @@ export class DynamicScene {
   /** A render group of its own: it changes when somebody sets out or arrives, not while they walk. */
   private readonly routes = this.marks.addChild(new Container({ isRenderGroup: true, visible: false }));
   private readonly layer = new DepthLayer();
+  private readonly pulses = { seated: pulseOutline('seated'), standing: pulseOutline('standing') };
   private furniture: readonly Standing[] = [];
   private readonly workplaces = new Map<string, Workplace>();
   private readonly people = new Map<string, Person>();
@@ -54,7 +56,10 @@ export class DynamicScene {
   private readonly spare: Traveller[] = [];
   private mode: FloorMode = 'day';
 
-  constructor(private readonly prints: Prints) {
+  constructor(
+    private readonly prints: Prints,
+    private readonly signals: Signals,
+  ) {
     this.standing = this.layer.node;
   }
 
@@ -92,17 +97,21 @@ export class DynamicScene {
     this.walks.reset(now);
   }
 
-  /** Puts everyone where they are at `now`, on the office's clock. True while somebody is on their way. */
-  update(now: number): boolean {
-    const going = this.walks.update(now);
+  /** Puts everyone where they are at `now`, on the office's clock, and shows the signals as they are. Gives when somebody on their way looks different next. */
+  update(now: number): number {
+    const due = this.walks.update(now);
+    const { width } = this.signals.ring;
+    this.pulses.seated.grow(width);
+    this.pulses.standing.grow(width);
     let routes = false;
     for (const person of this.people.values()) {
       this.follow(person, this.walks.walker(person.model.id));
+      this.signal(person);
       routes ||= person.away !== null && person.away.route.node.visible;
     }
     this.routes.visible = routes;
     this.layer.sort();
-    return going;
+    return due;
   }
 
   private workplace(id: string): Workplace {
@@ -169,7 +178,7 @@ export class DynamicScene {
   }
 
   private halo(pose: Pose): Halo {
-    const halo = new Halo(this.prints, pose);
+    const halo = new Halo(this.prints, pose, this.pulses[pose]);
     this.marks.addChild(halo.node);
     return halo;
   }
@@ -188,11 +197,22 @@ export class DynamicScene {
     halo.node.position.copyFrom(figure.node.position);
     appear(figure.node, share);
     appear(halo.node, share);
-    const { walk, phase, trip, fade, walked } = walker;
+    const { walk, phase, since, trip, fade, walked } = walker;
     figure.step(fade ? 0 : walked);
-    // The packet stays beside the colleague. Without a walk to see, it is what shows the handoff.
-    if (phase !== 'stopped') figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null);
+    if (phase !== 'stopped') {
+      // Without a walk to see, the packet itself shows the handoff: it stays beside the colleague and does not burst.
+      figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null);
+      figure.burst(phase === 'burst' && !fade ? since / BURST_MS : null);
+    }
     route.show(phase === 'out' && !fade ? trip : null, this.mode);
+  }
+
+  /** The pulse of somebody who is working, wherever they are, and the beacon over the desk of somebody who is stuck. */
+  private signal({ model, halo, away }: Person): void {
+    const { opacity } = this.signals.ring;
+    halo.setPulse(opacity);
+    away?.halo.setPulse(opacity);
+    if (model.desk !== null) this.workplace(model.desk).setBeacon(this.signals.beacon(model.id));
   }
 
   private setOut({ look, state, selected }: PersonModel): Traveller {

@@ -37,10 +37,8 @@ export interface OfficeRenderer {
   readonly stage: Container;
   /** PixiJS's own renderer, to bake textures with. Null unless the state is `ready`. */
   readonly pixi: Renderer | null;
-  /** Asks for one frame. Calls before the next frame count as one. */
+  /** Asks for one frame. Calls before the next frame count as one, and one during a frame asks for another. */
   requestRender(): void;
-  /** Asks for frame after frame until it is switched off. */
-  setAnimating(on: boolean): void;
   /** Gives everything back: listeners, observers, the loop, the canvas and its context. */
   dispose(): void;
 }
@@ -60,7 +58,6 @@ class PixiHost implements OfficeRenderer {
   private density: { ratio: number; query: MediaQueryList } | null = null;
   /** PixiJS runs and has to be taken down again. */
   private up = false;
-  private animating = false;
   private requested = false;
   private now = 0;
   private size = '';
@@ -80,11 +77,6 @@ class PixiHost implements OfficeRenderer {
   requestRender(): void {
     this.requested = true;
     this.wake();
-  }
-
-  setAnimating(on: boolean): void {
-    this.animating = on;
-    if (on) this.wake();
   }
 
   dispose(): void {
@@ -152,7 +144,7 @@ class PixiHost implements OfficeRenderer {
   /** Runs the loop if there is anything to draw and a context to draw it with. */
   private wake(): void {
     const { ticker } = this.app;
-    if (this.state !== 'ready' || !(this.animating || this.requested) || ticker.started) return;
+    if (this.state !== 'ready' || !this.requested || ticker.started) return;
     ticker.start();
     // PixiJS skips the first tick when the frame had begun before the call, as it has in every
     // pointer event: a drag would be drawn at 30 FPS.
@@ -163,7 +155,7 @@ class PixiHost implements OfficeRenderer {
     // `lastTime` is still the one before: PixiJS moves it on after the listeners.
     const now = ticker.lastTime + ticker.elapsedMS;
     if (this.gate.pass(now)) this.draw(now);
-    if (!this.animating && !this.requested) ticker.stop();
+    if (!this.requested) ticker.stop();
   };
 
   /** Draws the picture if it changed, and in any case onto a canvas that has just been emptied. */

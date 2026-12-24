@@ -1,9 +1,10 @@
-// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3, P3.4):
+// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3, P3.4, P3.9):
 // which renderer runs, under which policy, when it draws, when it builds its room, and that neither
 // it nor anybody who walks there leaves anything behind.
 
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { PULSE_MS } from '../../src/office-canvas/signals';
 import { frames, goTo } from '../support/app';
 import { ANY_GRAPHICS, choose, FLOOR, openFloor, settled, stageOf } from '../support/floor';
 import { countGpu, type GpuCounts } from '../support/gpu';
@@ -91,13 +92,74 @@ test('runs on WebGL2 under the content policy of the packaged app', async ({ pag
   await expect.poll(violations).toEqual(['script-src eval']);
 });
 
-test('draws nothing while nothing moves', async ({ page }) => {
+// Plan P3.9: "Ticker sleeps (0 frames rendered) when the office is completely idle, and wakes
+// immediately on state changes."
+test('asks for no frame while nothing moves, and draws a change in the very next one', async ({ page }) => {
   const counts = await countGpu(page);
   await openFloor(page);
   const before = await counts();
   expect(before.draws).toBeGreaterThan(0);
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(2000);
   expect(await counts()).toEqual(before);
+  const live = page.getByRole('group', { name: 'Scene' }).getByRole('button', { name: 'Live' });
+  const waited = await live.evaluate(async (button: HTMLButtonElement) => {
+    const { draws } = window.__gpu();
+    button.click();
+    let n = 0;
+    do {
+      await new Promise((r) => requestAnimationFrame(r));
+      n++;
+    } while (window.__gpu().draws === draws);
+    return n;
+  });
+  expect(waited).toBe(1);
+});
+
+/** How many animation frames the page asks for during the next `n`. */
+const framesAskedFor = (page: Page, n: number) =>
+  page.evaluate(async (n) => {
+    const { frames } = window.__gpu();
+    for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+    // Without the ones this itself has asked for.
+    return window.__gpu().frames - frames - n;
+  }, n);
+
+/** In which frames of the next `ms` the floor is drawn, by their times. */
+const drawnDuring = (page: Page, ms: number) =>
+  page.evaluate(async (ms) => {
+    const times: number[] = [];
+    let { draws } = window.__gpu();
+    for (const end = performance.now() + ms; performance.now() < end; ) {
+      const now = await new Promise<number>((r) => requestAnimationFrame(r));
+      if (window.__gpu().draws > draws) times.push(now);
+      ({ draws } = window.__gpu());
+    }
+    return times;
+  }, ms);
+
+// Plan P3.9: "One shared scheduler drives all animations (zero scattered `setInterval` or multiple
+// `requestAnimationFrame` loops)."
+test('runs one loop for everything that moves, and none between two pulses', async ({ page }) => {
+  await countGpu(page);
+  await openFloor(page);
+  await choose(page, 'Scene', 'Live');
+  await choose(page, 'Builds running', '2');
+  await choose(page, 'Send out', 'Twelve');
+  await choose(page, 'Zoom', 'In');
+  const busy = await framesAskedFor(page, 60);
+  expect(busy).toBeGreaterThan(55);
+  expect(busy).toBeLessThanOrEqual(61);
+  // Omar and three others go on working. After a while everybody is home and Ravi's beacon has blinked.
+  await choose(page, 'Scene', 'Live');
+  await choose(page, 'Builds running', '0');
+  await page.waitForTimeout(3500);
+  const drawn = await drawnDuring(page, 3 * PULSE_MS);
+  const rests = drawn.slice(1).filter((time, i) => time - drawn[i] > 0.2 * PULSE_MS);
+  expect(drawn.length).toBeGreaterThan(20);
+  expect(rests.length).toBeGreaterThanOrEqual(2);
+  expect(rests.length).toBeLessThanOrEqual(3);
+  await choose(page, 'Scene', 'Done');
+  expect(await framesAskedFor(page, 60)).toBe(0);
 });
 
 // Plan P3.3: "Static geometry is cached and NOT redrawn every animation frame."
@@ -167,21 +229,29 @@ test('people walk by the office’s clock, and are home again as if they had nev
   await choose(page, 'Scene', 'Done');
   const picture = await stage.screenshot();
 
-  /** What the floor does by itself in a tenth of a second. */
-  const meanwhile = async () => {
-    const before = await counts();
+  /** How much the floor draws by itself in a tenth of a second. */
+  const drawnMeanwhile = async () => {
+    const { draws } = await counts();
     await page.waitForTimeout(100);
-    const after = await counts();
-    return { frames: after.frames - before.frames, draws: after.draws - before.draws };
+    return (await counts()).draws - draws;
+  };
+  /** Moves the clock on, and waits until the floor has noticed. While they all stand still it does so a little later, and once they are home never. */
+  const goOn = async () => {
+    const before = await counts();
+    await page.clock.setFixedTime((now += 700));
+    for (let i = 0; i < 30; i++) {
+      if ((await counts()).frames > before.frames) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
   };
   const sendTwelve = async () => {
     await choose(page, 'Send out', 'Twelve');
     let steps = 0;
-    for (let does = await meanwhile(); does.frames > 0; does = await meanwhile()) {
-      // The clock stands still: they are ready to go on, but there is nothing new to draw.
-      expect(does.draws).toBe(0);
-      await page.clock.setFixedTime((now += 700));
+    while (await goOn()) {
       await frames(page);
+      // The clock stands still: they are ready to go on, but there is nothing new to draw.
+      expect(await drawnMeanwhile()).toBe(0);
       if (++steps === 5) expect((await stage.screenshot()).equals(picture)).toBe(false);
     }
     expect(steps).toBeGreaterThan(10);

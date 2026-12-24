@@ -9,10 +9,11 @@ import type { FloorLayout } from '../../protocol';
 import { SCALE_MAX } from '../camera';
 import { floorLayout, floorLayoutFor } from '../fixtures';
 import type { BoardCounts } from '../floorModel';
-import type { FloorMode } from '../palette';
+import { parseColor, type FloorMode } from '../palette';
 import { project } from '../projection';
 import { avatarPictures } from './avatars';
 import { deskPictures } from './desks';
+import { LED_BUSY } from './racks';
 import { routePictures } from './routes';
 import { StaticScene } from './staticScene';
 import { drawnBy, RecordingRenderer } from './testing';
@@ -54,6 +55,9 @@ const page = (scene: StaticScene) => (scene.back.children[1] as Sprite).texture.
 /** Where a sprite is drawn: its left and top edge, width and height. */
 const place = (s: Sprite) => [s.x - s.anchor.x * s.width, s.y - s.anchor.y * s.height, s.width, s.height];
 const cards = (scene: StaticScene) => drawnBy(scene.back.children[scene.back.children.length - 1] as Graphics).length;
+/** The amber lights of each busy rack, by how bright they are. */
+const amber = (scene: StaticScene) =>
+  scene.standing.flatMap(({ node }) => node.children.flatMap((part) => part.children.filter((light) => drawnBy(light).some((s) => s.colour === parseColor(LED_BUSY).hex)).map((light) => light.alpha)));
 
 describe('the room', () => {
   it('is baked once and then left alone', () => {
@@ -172,8 +176,8 @@ describe('the room', () => {
     expect(scene.standing).toEqual([]);
     scene.setBoard(COUNTS);
     scene.setRunners(2);
-    expect(cards(scene)).toBe(0);
-    expect(scene.blinks).toBe(false);
+    scene.setBrightness(0.5);
+    expect([cards(scene), amber(scene)]).toEqual([0, []]);
   });
 });
 
@@ -205,13 +209,16 @@ describe('on top of the room', () => {
     scene.setScene(floorLayout(8), 'day', 1);
     settle(scene, renderer);
     expect(cards(scene)).toBe(4 + 2 + 2 + 2 + 1 + 5);
-    expect(scene.blinks).toBe(true);
+    expect(amber(scene)).toEqual([1]);
     scene.setScene(floorLayout(8), 'night', 1);
     settle(scene, renderer);
     expect(cards(scene)).toBe(16);
-    expect(scene.blinks).toBe(true);
+    expect(amber(scene)).toEqual([1]);
+    scene.setRunners(2);
+    scene.setBrightness(0.3);
+    expect(amber(scene)).toEqual([0.3, 0.3]);
     scene.setRunners(0);
-    expect(scene.blinks).toBe(false);
+    expect(amber(scene)).toEqual([]);
   });
 
   it('cards keep the theme of the room until the room changes', () => {
