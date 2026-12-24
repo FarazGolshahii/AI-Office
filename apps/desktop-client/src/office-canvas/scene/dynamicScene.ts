@@ -92,6 +92,11 @@ export class DynamicScene {
     this.walks.add(walk);
   }
 
+  /** Somebody who is on their way. Everybody else is at their own place. */
+  walker(agentId: string): Walker | undefined {
+    return this.walks.walker(agentId);
+  }
+
   /** The office's clock was set back: nobody can go on from where they are. */
   stopWalks(now: number): void {
     this.walks.reset(now);

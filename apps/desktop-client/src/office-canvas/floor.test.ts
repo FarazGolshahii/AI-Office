@@ -6,6 +6,7 @@
 import { Container, Mesh, Sprite, type MeshGeometry } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisibleState } from '../design/status';
+import { Camera } from './camera';
 import { floorLayout, officeScene, type OfficeScene } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
 import { floorModel, type FloorModel, type FloorSettings } from './floorModel';
@@ -98,8 +99,8 @@ const model = (over: Partial<FloorModel> = {}): FloorModel => ({
 const SETTINGS: FloorSettings = { mode: 'day', selectedId: null, reducedMotion: false };
 
 /** A floor in a stage of the reference window's size, whose renderer has started. */
-async function open(options: FloorOptions = {}): Promise<FloorView> {
-  const floor = createFloor({} as HTMLElement, options);
+async function open(options: Partial<FloorOptions> = {}): Promise<FloorView> {
+  const floor = createFloor({} as HTMLElement, { camera: new Camera(), ...options });
   renderer.settle('ready');
   await renderer.ready;
   renderer.options.onResize?.(934, 624, 1);
@@ -141,7 +142,7 @@ describe('the floor', () => {
   });
 
   it('takes a model before the renderer has started', async () => {
-    const floor = createFloor({} as HTMLElement);
+    const floor = createFloor({} as HTMLElement, { camera: new Camera() });
     floor.update(model());
     expect(floor.state).toBe('starting');
     renderer.settle('ready');
@@ -231,13 +232,36 @@ describe('the floor', () => {
     expect(states).toEqual(['ready', 'lost', 'ready']);
   });
 
-  it('tells its host when it cannot draw', async () => {
+  it('tells its host when it cannot draw, and leaves the camera and the walks alone from then on', async () => {
     const states: RendererState[] = [];
-    createFloor({} as HTMLElement, { onState: (state) => states.push(state) });
+    const camera = new Camera();
+    const floor = createFloor({} as HTMLElement, { camera, onState: (state) => states.push(state) });
     renderer.settle('failed');
     renderer.options.onFailed?.(new Error('no WebGL'));
     await renderer.ready;
     expect(states).toEqual(['failed']);
+    floor.update(model());
+    floor.walk({ ...officeScene('live').walks[0], startedAt: Date.now() });
+    floor.stopWalks();
+    const { version } = camera;
+    expect(floor.look((camera) => camera.step(1))).toBe(false);
+    expect([camera.version, floor.walker('mia'), floor.pending, renderer.wanted]).toEqual([version, undefined, false, false]);
+  });
+
+  it('uses the camera of its host, and tells it the size of the stage and of the office', async () => {
+    const camera = new Camera();
+    const floor = await open({ camera });
+    floor.update(model());
+    renderer.run();
+    expect([camera.base, camera.zoom]).toEqual([Math.min(934 / floorBounds(18, 13).w, 624 / floorBounds(18, 13).h), 1]);
+    camera.zoomTo(1.2);
+    renderer.requestRender();
+    renderer.run();
+    const { x, y, scale } = world();
+    expect([x, y, scale.x, scale.y]).toEqual([camera.x, camera.y, camera.scale, camera.scale]);
+    floor.dispose();
+    // It is the host's: what lies over the canvas goes on with it.
+    expect(camera.step(-1)).toBe(true);
   });
 
   it('moves its camera for the host and draws until it has arrived', async () => {
@@ -325,11 +349,18 @@ describe('people on the floor', () => {
     const [from, drawn] = [Date.now(), renderer.drawn];
     floor.walk({ ...walk, startedAt: from });
     let [last, steps, at] = [0, 0, places()];
+    const seen: (string | undefined)[] = [];
     while (Date.now() < from + 2 * ROUND) {
       if (renderer.wait(FRAME)) last = Date.now() - from;
       if (places() !== at) steps++;
       at = places();
+      // Her name goes with her: whoever puts it there asks where she is.
+      const mia = floor.walker('mia');
+      if (seen[seen.length - 1] !== mia?.phase) seen.push(mia?.phase);
+      if (mia?.away === 1) expect(at.split(',').map(Number)).toContain(project(mia.x, mia.y)[0]);
     }
+    expect(seen).toEqual(['waiting', 'out', 'burst', 'pause', 'home', undefined]);
+    expect(floor.walker('kai')).toBeUndefined();
     expect(last).toBeGreaterThanOrEqual(ROUND);
     expect(last).toBeLessThan(ROUND + 2 * FRAME);
     // She is somewhere else in every frame that she walks.
@@ -440,7 +471,7 @@ describe('sleep', () => {
     return { ...office, people: office.people.map((p) => ({ ...p, state: states[p.id] ?? p.state })), ...over };
   };
   /** A floor that shows this and has built its room. */
-  async function show(shown: FloorModel, options?: FloorOptions): Promise<FloorView> {
+  async function show(shown: FloorModel, options?: Partial<FloorOptions>): Promise<FloorView> {
     const floor = await open(options);
     floor.update(shown);
     for (let i = 0; floor.pending && i < 300; i++) renderer.run(1);
@@ -648,7 +679,7 @@ describe('the end of the floor', () => {
 
   it('may come before the renderer has started', async () => {
     const states: RendererState[] = [];
-    const floor = createFloor({} as HTMLElement, { onState: (state) => states.push(state) });
+    const floor = createFloor({} as HTMLElement, { camera: new Camera(), onState: (state) => states.push(state) });
     floor.update(model());
     floor.dispose();
     await renderer.ready;

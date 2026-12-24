@@ -23,9 +23,9 @@ const builds = async (stage: Locator) => Number(await stage.getAttribute('data-b
 
 /** Moments of the floor's life, and what its page says in each: PixiJS starts, the room is being built, all is there. */
 const MOMENTS = [
-  ['[data-state="starting"]', { state: 'starting' }],
-  ['[data-pending="true"]', { state: 'ready', pending: 'true', builds: '0' }],
-  ['[data-builds="1"]', { state: 'ready', pending: 'false', builds: '1' }],
+  ['[data-state="starting"]', { names: 'shown', state: 'starting' }],
+  ['[data-pending="true"]', { names: 'shown', state: 'ready', pending: 'true', builds: '0' }],
+  ['[data-builds="1"]', { names: 'shown', state: 'ready', pending: 'false', builds: '1' }],
 ] as const;
 
 /** Chrome does not paint the gradient behind the canvas in quite the same colours every time. */

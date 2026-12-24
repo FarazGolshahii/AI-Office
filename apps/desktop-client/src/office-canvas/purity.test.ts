@@ -20,6 +20,7 @@ const PURE = [
   'floorModel.ts',
   'frameGate.ts',
   'hitTest.ts',
+  'overlayModel.ts',
   'palette.ts',
   'pathfinding/astar.ts',
   'pathfinding/grid.ts',

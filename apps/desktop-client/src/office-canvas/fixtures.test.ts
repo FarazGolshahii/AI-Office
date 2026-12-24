@@ -114,6 +114,25 @@ describe('the scenes', () => {
     expect([office.sandbox.runners_busy, office.walks.length]).toEqual(scene === 'live' || scene === 'tap' ? [1, 1] : [0, 0]);
   });
 
+  it('say over people’s heads what the engine says there', () => {
+    const engine = ['commands', 'ops', 'routing', 'worker'].map((file) => repoFile(`crates/office-engine/src/${file}.rs`)).join('');
+    const golden = repoFile('crates/office-testkit/fixtures/saas_mvp/scenario.json');
+    const bubbles = new Set(OFFICE_SCENES.flatMap((scene) => Object.values(officeScene(scene).agents).map((a) => a.status_bubble)));
+    // Without the task and the colleague, which the engine fills in.
+    const wordings = [...bubbles].map((text) => text?.replace(/TSK-\d+/, '{}').replace('→ Ravi', '→ {}'));
+    expect(wordings.sort()).toEqual([
+      ...['Benched', 'Bug report · {} → {}', 'Paused for you', 'Paused · budget cap', 'Waiting on {}', 'Watching the board', 'Working on {}', 'Working on {}', '{} needs you'],
+      undefined,
+    ]);
+    // These two are only in the golden project’s script.
+    const scripted = ['Waiting on {}', 'Watching the board'];
+    for (const words of wordings) {
+      if (!words) continue;
+      const source = scripted.includes(words) ? golden : engine;
+      expect(source).toContain(`"${scripted.includes(words) ? words.replace('{}', 'TSK-108') : words}"`);
+    }
+  });
+
   it('fill as many desks as they are asked to, all with different people', () => {
     for (const desks of [8, 16, 24, 32]) {
       const { agents, layout } = officeScene('live', desks);

@@ -2,12 +2,15 @@
 // a daemon, in every state a real office can put it in. The browser suite takes its pictures and
 // does its measuring here.
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup } from 'solid-js';
 import { LogoMark } from '../../components/shell/LogoMark';
-import type { FloorView, RendererState } from '../../office-canvas';
+import type { OfficeData, WalkInfo } from '../../data/state';
+import type { RendererState } from '../../office-canvas';
 import { drawnLayout, officeScene, type OfficeScene } from '../../office-canvas/fixtures';
 import { floorModel } from '../../office-canvas/floorModel';
-import { applyTheme, reducedMotion, theme as appTheme, type Theme } from '../../stores/ui';
+import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
+import { now } from '../../stores/office';
+import { applyTheme, theme as appTheme, type Theme } from '../../stores/ui';
 import './DsGallery.css';
 import './FloorLab.css';
 
@@ -37,8 +40,15 @@ const PLANS = [
   ['drawing', 'Drawing'],
 ] as const;
 const BUILDS = [0, 1, 2].map((n) => [n, String(n)] as const);
+/** Names, chips and questions, or the canvas alone. */
+const NAMES = [
+  [true, 'Shown'],
+  [false, 'Hidden'],
+] as const;
 /** What they bring each other: blue packets and red ones. */
 const HANDOFFS = ['DEV_DONE', 'QA_REJECT'];
+/** Everybody is home again by then, wherever they went. */
+const WALK_MS = 30_000;
 
 function Choice<T>(props: { label: string; options: readonly (readonly [T, string])[]; value: T; onPick: (value: T) => void }) {
   return (
@@ -58,9 +68,8 @@ function Choice<T>(props: { label: string; options: readonly (readonly [T, strin
 }
 
 export default function FloorLab() {
-  let stage!: HTMLDivElement;
-  let left = false;
-  const [floor, setFloor] = createSignal<FloorView>();
+  let stage!: HTMLElement;
+  let floor!: OfficeCanvasHandle;
   // Nothing until there is a canvas.
   const [state, setState] = createSignal<RendererState>();
   const [theme, setTheme] = createSignal<Theme>(appTheme());
@@ -70,59 +79,44 @@ export default function FloorLab() {
   const [selected, setSelected] = createSignal<string | null>(null);
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');
   const [builds, setBuilds] = createSignal(0);
+  const [names, setNames] = createSignal(true);
+  const [walks, setWalks] = createSignal<WalkInfo[]>([]);
+  /** What the floor last asked its host for. */
+  const [asked, setAsked] = createSignal('');
 
   const office = createMemo(() => officeScene(scene(), people(), Date.now()));
   const layout = createMemo(() => (plan() === 'drawing' ? drawnLayout(office().layout) : office().layout));
-  const model = createMemo(() =>
-    floorModel(
-      { ...office(), layout: layout(), sandbox: { ...office().sandbox, runners_busy: builds() } },
-      { mode: theme(), selectedId: selected(), reducedMotion: reducedMotion() },
-    ),
-  );
+  const data = createMemo<OfficeData>(() => ({ ...office(), layout: layout(), sandbox: { ...office().sandbox, runners_busy: builds() }, walks: walks() }));
 
   const pickTheme = (next: Theme) => {
     setTheme(next);
     applyTheme(next);
   };
-  const pickScene = (next: OfficeScene) => {
-    setScene(next);
-    setBuilds(office().sandbox.runners_busy);
+  /** Another office: whoever was on their way in the old one is not in the new one. */
+  const open = (change: () => void) => {
+    setWalks([]);
+    change();
+    setWalks(office().walks);
   };
+  const pickScene = (next: OfficeScene) =>
+    open(() => {
+      setScene(next);
+      setBuilds(office().sandbox.runners_busy);
+    });
   /** The first `count` people who can get up bring somebody else something, and every sixth asks you. */
   const send = (count: number) => {
-    const able = model().people.filter((p) => p.desk && p.state !== 'paused' && p.state !== 'error');
-    const now = Date.now();
-    able.slice(0, count).forEach((from, i) => {
+    const { people } = floorModel(office(), { mode: theme(), selectedId: null, reducedMotion: false });
+    const able = people.filter((p) => p.desk && p.state !== 'paused' && p.state !== 'error');
+    const startedAt = Date.now();
+    const sent = able.slice(0, count).map((from, i): WalkInfo => {
       const to = able[(i + 5) % able.length];
-      const ends = { from: from.at, to: to.at, startedAt: now, until: now };
-      floor()?.walk({ ...ends, agentId: from.id, toAgentId: to.id, label: '', handoffType: HANDOFFS[i % 2], escalation: i % 6 === 5 });
+      const trip = { from: from.at, to: to.at, startedAt, until: startedAt + WALK_MS };
+      return { ...trip, agentId: from.id, toAgentId: to.id, label: '', handoffType: HANDOFFS[i % 2], escalation: i % 6 === 5 };
     });
+    setWalks((all) => [...all, ...sent]);
   };
-
-  onMount(async () => {
-    const { createFloor } = await import('../../office-canvas');
-    if (left) return;
-    const view = createFloor(stage, {
-      onState: setState,
-      onFrame: ({ builds, pending }) => Object.assign(stage.dataset, { builds, pending }),
-    });
-    setState(view.state);
-    setFloor(view);
-  });
-  createEffect(() => floor()?.update(model()));
-  // Another scene is another office: whoever was on their way there is not here.
-  createEffect(() => {
-    const { walks } = office();
-    const view = floor();
-    view?.stopWalks();
-    for (const walk of walks) view?.walk(walk);
-  });
   // Leave the app in the theme the person chose.
-  onCleanup(() => {
-    left = true;
-    floor()?.dispose();
-    applyTheme();
-  });
+  onCleanup(() => applyTheme());
 
   return (
     <div class="dsg">
@@ -139,10 +133,11 @@ export default function FloorLab() {
         <div class="floor-lab__controls">
           <Choice label="Theme" options={THEMES} value={theme()} onPick={pickTheme} />
           <Choice label="Scene" options={SCENES} value={scene()} onPick={pickScene} />
-          <Choice label="People" options={PEOPLE} value={people()} onPick={setPeople} />
+          <Choice label="People" options={PEOPLE} value={people()} onPick={(n) => open(() => setPeople(n))} />
           <Choice label="Selected" options={SELECTED} value={selected()} onPick={setSelected} />
           <Choice label="Floor plan" options={PLANS} value={plan()} onPick={setPlan} />
           <Choice label="Builds running" options={BUILDS} value={builds()} onPick={setBuilds} />
+          <Choice label="Names" options={NAMES} value={names()} onPick={setNames} />
           <div class="floor-lab__choice">
             <span aria-hidden="true">Send out</span>
             <div class="dsg-theme" role="group" aria-label="Send out">
@@ -157,17 +152,33 @@ export default function FloorLab() {
           <div class="floor-lab__choice">
             <span aria-hidden="true">Zoom</span>
             <div class="dsg-theme" role="group" aria-label="Zoom">
-              <button type="button" onClick={() => floor()?.look((camera) => camera.step(-1))}>
+              <button type="button" onClick={() => floor.look((camera) => camera.step(-1))}>
                 Out
               </button>
-              <button type="button" onClick={() => floor()?.look((camera) => camera.step(1))}>
+              <button type="button" onClick={() => floor.look((camera) => camera.step(1))}>
                 In
               </button>
             </div>
           </div>
         </div>
       </header>
-      <section class="floor-lab__stage" aria-label="Office floor" data-state={state()} ref={stage} />
+      <section class="floor-lab__stage" aria-label="Office floor" data-state={state()} data-names={names() ? 'shown' : 'hidden'} ref={stage}>
+        <OfficeCanvas
+          data={data()}
+          mode={theme()}
+          now={now()}
+          selectedId={selected()}
+          onPick={setSelected}
+          onHire={(desk) => setAsked(`Hire for ${desk}`)}
+          onHotspot={(spot) => setAsked(`Open ${spot.route}`)}
+          onState={setState}
+          onFrame={({ builds, pending }) => Object.assign(stage.dataset, { builds, pending })}
+          ref={(handle) => (floor = handle)}
+        />
+      </section>
+      <p class="floor-lab__asked" role="status">
+        {asked()}
+      </p>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 // The office floor on its own (`/__ds/floor`, plan P3).
 
 import type { Locator, Page } from '@playwright/test';
+import type { OfficeScene } from '../../src/office-canvas/fixtures';
 import { frames } from './app';
 import { expect } from './test';
 
@@ -13,9 +14,10 @@ export const FLOOR = '/__ds/floor';
 
 export const stageOf = (page: Page): Locator => page.getByRole('region', { name: 'Office floor' });
 
-/** Opens the page and waits until the room is on the floor. */
-export async function openFloor(page: Page, theme: 'day' | 'night' = 'day'): Promise<Locator> {
+/** Opens the page and waits until the room is on the floor. What lies over the canvas is out of sight, unless a test asks for it. */
+export async function openFloor(page: Page, theme: 'day' | 'night' = 'day', names: 'Shown' | 'Hidden' = 'Hidden'): Promise<Locator> {
   await page.goto(`/#${FLOOR}`);
+  await choose(page, 'Names', names);
   await choose(page, 'Theme', theme === 'day' ? 'Day' : 'Night');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   await page.waitForFunction(() => document.fonts.status === 'loaded');
@@ -37,3 +39,40 @@ export async function settled(page: Page): Promise<void> {
   await expect(stage).toHaveAttribute('data-pending', 'false');
   await frames(page);
 }
+
+/** Every so many ms all pulses and rack lights begin afresh together: then no ring is to be seen and every light is full on. */
+const ROUND = 11_200;
+/** In "live" and "tap" Mia has been on her way for this long, in ms: she takes her first step. */
+export const WALKED = 108;
+
+/** An office whose clock stands still, so that it always looks the same. */
+export class StillOffice {
+  private now = ROUND * Math.ceil(Date.UTC(2026, 0, 5, 9) / ROUND);
+
+  private constructor(private readonly page: Page) {}
+
+  /** Stops the clock. Before the page is open: one that gets this clock later sees the times of its frames run back. */
+  static async of(page: Page): Promise<StillOffice> {
+    const office = new StillOffice(page);
+    await office.wait(0);
+    return office;
+  }
+
+  /** Lets this many ms go by on the office's clock. */
+  async wait(ms: number): Promise<void> {
+    await this.page.clock.setFixedTime((this.now += ms));
+  }
+
+  /** Shows a scene `walked` ms after its walks began, with all its signals at rest. */
+  async show(scene: OfficeScene, selected: string, walked = WALKED): Promise<void> {
+    await choose(this.page, 'Selected', capitalised(selected || 'nobody'));
+    await choose(this.page, 'Scene', capitalised(scene));
+    // Whoever is stuck has blinked by the time the walks begin again.
+    await this.wait(ROUND - walked);
+    await choose(this.page, 'Scene', capitalised(scene));
+    await this.wait(walked);
+    await settled(this.page);
+  }
+}
+
+const capitalised = (word: string) => word[0].toUpperCase() + word.slice(1);

@@ -24,6 +24,12 @@
   background: var(--stage-bg);
 }
 
-.floor-lab__stage canvas {
-  display: block;
+.floor-lab__stage[data-names='hidden'] .floor-overlay {
+  visibility: hidden;
+}
+
+.floor-lab__asked {
+  min-height: 20px;
+  margin: 0;
+  color: var(--ink-secondary);
 }

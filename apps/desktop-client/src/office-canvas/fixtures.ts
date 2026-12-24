@@ -190,9 +190,30 @@ const CARDS: Readonly<Record<OfficeScene, readonly number[]>> = {
 const CURRENT: Partial<Record<TaskStatus, readonly string[]>> = { EXECUTING: ['kai', 'omar'], BLOCKED: ['ravi'] };
 const QUEUED: Partial<Record<TaskStatus, readonly string[]>> = { BACKLOG: ['ravi', 'ravi', 'omar'], READY: ['ravi', 'kai'] };
 
+/** The few words over somebody's head, as the engine writes them. `stuck` is the task that holds others up. */
+function bubbleOf(state: AgentState, reason: Agent['frozen_reason'], role: string, task: string, stuck: string): string | null {
+  switch (state) {
+    case 'IDLE':
+      return null;
+    case 'MOVING':
+      return `Bug report · ${stuck} → Ravi`;
+    case 'BLOCKED':
+      return `${stuck} needs you`;
+    case 'WAITING_FOR_PEER':
+      return `Waiting on ${stuck}`;
+    case 'PAUSED_HITL':
+      return 'Paused for you';
+    case 'FROZEN':
+      return reason === 'BENCHED' ? 'Benched' : 'Paused · budget cap';
+    default:
+      return role === 'SCRUM_MASTER' ? 'Watching the board' : `Working on ${task}`;
+  }
+}
+
 /**
  * The office of one of the artboard's scenes at `now`, with `desks` desks in use: those of the base
- * room, and more people in the wings beyond them. In "live" and "tap" Mia sets out to bring Ravi a bug report.
+ * room, and more people in the wings beyond them. In "live" and "tap" Mia sets out to bring Ravi a
+ * bug report, and in "live" Kai has a question for Omar.
  */
 export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0): OfficeData {
   const running = scene === 'live' || scene === 'tap';
@@ -236,8 +257,11 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0):
     const state = STATES[scene][i % WING_CAPACITY] ?? 'IDLE';
     return { member: [name.toLowerCase(), name, title, role, tint, sprite, `E${i + 1}`] as const, state: state === 'MOVING' ? 'TESTING' : state };
   });
+  const stuck = tasks.find((t) => t.status === 'BLOCKED')?.key ?? '';
   const agents = [...hired, ...wings].flatMap(({ member: [id, name, title, role, avatar_tint, avatar_sprite, desk_slot], state }, i): Agent[] => {
     if (!state) return [];
+    const frozen_reason = state !== 'FROZEN' ? null : scene === 'frozen' ? 'BUDGET_CAP' : 'BENCHED';
+    const current = tasks.find((t) => CURRENT[t.status] && t.assigned_agent_id === id);
     return [
       {
         id,
@@ -252,14 +276,14 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0):
         desk_x: 0,
         desk_y: 0,
         state,
-        frozen_reason: state !== 'FROZEN' ? null : scene === 'frozen' ? 'BUDGET_CAP' : 'BENCHED',
+        frozen_reason,
         is_fixed: role === 'SCRUM_MASTER',
-        current_task_id: tasks.find((t) => CURRENT[t.status] && t.assigned_agent_id === id)?.id ?? null,
+        current_task_id: current?.id ?? null,
         current_rev: 1,
         primary_model: 'deepseek/deepseek-v4',
         fallback_model: null,
         allowed_tools: [],
-        status_bubble: null,
+        status_bubble: bubbleOf(state, frozen_reason, role, (current ?? tasks[i % tasks.length])?.key ?? '', stuck),
         created_at: now + i,
         dismissed_at: null,
       },
@@ -274,6 +298,10 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0):
     tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
     layout,
     sandbox: { ...emptySandbox(), runners_busy: running ? 1 : 0 },
+    consults:
+      scene === 'live'
+        ? { cns_1: { id: 'cns_1', project_id, from_agent_id: 'kai', to_agent_id: 'omar', task_id: null, question: 'is task.status an enum?', answer: null, asked_at: now, answered_at: null, cost_usd: 0 } }
+        : {},
     // The daemon's own end of it: 280 ms for each of three tiles, there and back, and 400 ms in between.
     walks: running ? [{ agentId: 'mia', toAgentId: 'ravi', from: mia, to: ravi, label: 'Bug report', handoffType: 'QA_REJECT', escalation: false, startedAt: now, until: now + 2080 }] : [],
   };

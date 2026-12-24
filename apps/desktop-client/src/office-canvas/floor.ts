@@ -4,8 +4,9 @@
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../data/state';
-import { Camera } from './camera';
+import type { Camera } from './camera';
 import type { FloorModel } from './floorModel';
+import type { Walker } from './pathfinding/walker';
 import { floorBounds } from './projection';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions, type RendererState } from './renderer';
 import { BAKE_MS } from './scene/bake';
@@ -17,6 +18,8 @@ import { Signals, SignalTicker } from './signals';
 const CLOCK_SET = 1000;
 
 export interface FloorOptions extends Pick<OfficeRendererOptions, 'preference'> {
+  /** Where the floor is on the screen. What lies over the canvas follows the same camera. */
+  camera: Camera;
   /** The canvas started, lost its graphics context, got it back or failed. */
   onState?: (state: RendererState) => void;
   /** At the end of each frame's work. Then the frame is drawn, if anything on the floor has changed. */
@@ -37,6 +40,8 @@ export interface FloorView {
   walk(walk: WalkInfo): void;
   /** The office was read afresh, and that knows of no walks: whoever is on their way goes home. */
   stopWalks(): void;
+  /** Somebody who is on their way. Everybody else is at their own place. */
+  walker(agentId: string): Walker | undefined;
   /** Moves the camera, and draws if that changed anything. Passes on what the camera answered. */
   look(move: (camera: Camera) => boolean): boolean;
   /** Gives everything back. Calls after it do nothing. */
@@ -44,13 +49,13 @@ export interface FloorView {
 }
 
 /** Puts the floor into `container`. It appears with the first `update`. */
-export function createFloor(container: HTMLElement, options: FloorOptions = {}): FloorView {
+export function createFloor(container: HTMLElement, options: FloorOptions): FloorView {
   return new Floor(container, options);
 }
 
 class Floor implements FloorView {
   private readonly renderer: OfficeRenderer;
-  private readonly camera = new Camera();
+  private readonly camera: Camera;
   /** A render group: when only the camera moves, nothing on the floor is sent to the graphics card again. */
   private readonly world = new Container({ isRenderGroup: true });
   private readonly scene = new StaticScene();
@@ -75,7 +80,8 @@ class Floor implements FloorView {
     container: HTMLElement,
     private readonly options: FloorOptions,
   ) {
-    const { preference, onState, clock } = options;
+    const { preference, onState, clock, camera } = options;
+    this.camera = camera;
     this.clock = clock ?? Date.now;
     const changed = () => onState?.(this.state);
     this.renderer = createOfficeRenderer(container, {
@@ -110,8 +116,13 @@ class Floor implements FloorView {
     return this.scene.pending;
   }
 
+  /** Nothing will ever be drawn again. */
+  private get over(): boolean {
+    return this.state === 'disposed' || this.state === 'failed';
+  }
+
   update(model: FloorModel): void {
-    if (this.state === 'disposed') return;
+    if (this.over) return;
     this.model = model;
     this.news = true;
     this.setScene();
@@ -121,7 +132,7 @@ class Floor implements FloorView {
   }
 
   walk(walk: WalkInfo): void {
-    if (this.state === 'disposed') return;
+    if (this.over) return;
     this.people.walk(walk);
     // Looks at everyone again before they set out: whoever is paused or stuck stays where they are.
     this.news = true;
@@ -129,13 +140,17 @@ class Floor implements FloorView {
   }
 
   stopWalks(): void {
-    if (this.state === 'disposed') return;
+    if (this.over) return;
     this.people.stopWalks(this.tell());
     this.redraw();
   }
 
+  walker(agentId: string): Walker | undefined {
+    return this.people.walker(agentId);
+  }
+
   look(move: (camera: Camera) => boolean): boolean {
-    if (this.state === 'disposed' || !move(this.camera)) return false;
+    if (this.over || !move(this.camera)) return false;
     this.redraw();
     return true;
   }
