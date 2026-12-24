@@ -47,8 +47,7 @@ export class Camera {
   base = 1;
   /** Bumped on every change of the view, so a frame can skip what already matches it. */
   version = 0;
-  /** Reduced motion: every move lands at once. */
-  instant = false;
+  private lands = false;
   private view: View = { zoom: 1, x: 0, y: 0 };
   private motion: Motion | null = null;
   /** Nobody has moved the view since it was last fitted, so it stays fitted. */
@@ -74,6 +73,16 @@ export class Camera {
   /** CSS px per world px right now. */
   get scale(): number {
     return this.base * this.view.zoom;
+  }
+
+  /** With reduced motion, and while nothing is drawn: every move lands at once, and so does one under way. */
+  get instant(): boolean {
+    return this.lands;
+  }
+
+  set instant(instant: boolean) {
+    this.lands = instant;
+    if (instant && this.motion) this.land(this.motion.to);
   }
 
   get fitted(): boolean {
@@ -264,7 +273,7 @@ export class Camera {
   private go(to: View, ms: number, ease: Easing): boolean {
     const at = this.target;
     if (to.zoom === at.zoom && to.x === at.x && to.y === at.y) return false;
-    if (ms > 0 && !this.instant) {
+    if (ms > 0 && !this.lands) {
       this.motion = { from: this.view, to, ms, ease, start: null };
     } else {
       this.land(to);

@@ -2,8 +2,10 @@
 // Clicking the floor (plan P3.2): desks, open desks and people, on the engine's own layouts.
 
 import { describe, expect, it } from 'vitest';
-import { floorLayoutFor } from './fixtures';
-import { deskTarget, DESK_TOP, hitTest, personTarget, type HitTarget } from './hitTest';
+import { floorLayoutFor, officeScene } from './fixtures';
+import { floorModel } from './floorModel';
+import { deskTarget, DESK_TOP, hitTest, personTarget, targetsOf, whereabouts, type HitTarget } from './hitTest';
+import type { Walker } from './pathfinding/walker';
 import { floorBounds, project, type Pt } from './projection';
 import { random } from './testing';
 
@@ -63,6 +65,39 @@ describe('hitTest', () => {
     const behind = [personTarget('mia', 7, 4.4, 'standing'), deskTarget('agent', 'omar', 6, 5)];
     expect(hitTest(behind, ...project(7, 4.4, 4))?.id).toBe('omar');
     expect(hitTest(behind, ...project(7, 4.4, 95))?.id).toBe('mia');
+  });
+
+  it('finds people where they are, and their desk or an open one where it stands', () => {
+    const model = floorModel(officeScene('live'), { mode: 'day', selectedId: null, reducedMotion: false });
+    const { at } = model.people.find((p) => p.id === 'mia')!;
+    const away = { x: 4.5, y: 7.6 };
+    const hitAt = (walker: Partial<Walker> | null, point: Pt) => {
+      const targets = targetsOf(model, (id) => (id === 'mia' && walker ? (walker as Walker) : undefined));
+      expect(targets).toHaveLength(model.desks.length + model.people.length);
+      const hit = hitTest(targets, ...point);
+      return hit && `${hit.kind} ${hit.id}`;
+    };
+    // Heads: hers in her chair, and hers on the way.
+    const [seated, walking] = [project(at.x, at.y, 74), project(away.x, away.y, 95)];
+    expect([hitAt(null, seated), hitAt(null, walking)]).toEqual(['agent mia', null]);
+    expect(hitAt({ ...away, away: 1 }, walking)).toBe('agent mia');
+    expect(hitAt({ ...away, away: 1 }, project(away.x, away.y, 20))).toBe('agent mia');
+    // Nobody sits in her chair now, but the desk is still hers.
+    const chair = project(at.x, at.y, 12);
+    expect([hitAt(null, chair), hitAt({ ...away, away: 1 }, chair)]).toEqual(['agent mia', null]);
+    expect(hitAt({ ...away, away: 1 }, project(9.2, 9.6, 10))).toBe('agent mia');
+    // Sam has no desk, and E1 has nobody.
+    expect(hitAt(null, project(1.35, 3.85, 60))).toBe('agent sam');
+    expect(hitAt(null, project(16.2, 5.5, DESK_TOP))).toBe('open-desk E1');
+  });
+
+  it('takes people who fade for where the larger half of them is', () => {
+    const [mia, sam] = [{ at: { x: 10, y: 10.15 }, desk: 'B3' }, { at: { x: 1.35, y: 3.85 }, desk: null }];
+    const walker = (away: number) => ({ x: 4.5, y: 7.6, away }) as Walker;
+    expect(whereabouts(mia, undefined)).toEqual({ x: 10, y: 10.15, pose: 'seated' });
+    expect(whereabouts(mia, walker(0.49))).toEqual({ x: 10, y: 10.15, pose: 'seated' });
+    expect(whereabouts(mia, walker(0.5))).toEqual({ x: 4.5, y: 7.6, pose: 'standing' });
+    expect(whereabouts(sam, undefined)).toEqual({ x: 1.35, y: 3.85, pose: 'standing' });
   });
 
   it('answers the same as the painter: the last outline drawn over a point', () => {

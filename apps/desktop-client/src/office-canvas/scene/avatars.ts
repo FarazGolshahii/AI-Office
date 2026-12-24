@@ -5,7 +5,7 @@
 import { Container, type Graphics, type Mesh, type Sprite } from 'pixi.js';
 import type { VisibleState } from '../../design/status';
 import type { Look } from '../floorModel';
-import type { Pose } from '../hitTest';
+import { SITS_BACK, type Pose } from '../hitTest';
 import { getFloorPalette, parseColor, STATE_COLORS, type FloorMode, type FloorPalette, type HairStyle } from '../palette';
 import { TH, TW, type Pt } from '../projection';
 import { burstAt } from '../signals';
@@ -41,8 +41,7 @@ interface Layer {
   readonly draw: (g: Graphics) => void;
 }
 
-/** People sit a little back on their chairs. */
-const [SX, SY] = [0.08 * TW, -0.08 * TH];
+const [SX, SY] = [SITS_BACK * TW, -SITS_BACK * TH];
 
 /** From behind: they look at their screens. */
 const SEATED: readonly Layer[] = [

@@ -345,4 +345,21 @@ describe('the overlay’s transform', () => {
     c.fit(360);
     expect([c.moving, c.zoom]).toEqual([false, 1]);
   });
+
+  it('ends a move under way at its goal when it is to land at once', () => {
+    const c = camera();
+    c.step(1);
+    c.tick(0);
+    c.tick(100);
+    expect(c.zoom).toBeLessThan(1.12);
+    const { version } = c;
+    c.instant = true;
+    expect([c.moving, c.zoom, c.version, c.instant]).toEqual([false, 1.12, version + 1, true]);
+    // Without a move there is nothing to end, and afterwards moves take their time again.
+    c.instant = true;
+    expect(c.version).toBe(version + 1);
+    c.instant = false;
+    c.step(1);
+    expect([c.moving, c.zoom, c.instant]).toEqual([true, 1.12, false]);
+  });
 });

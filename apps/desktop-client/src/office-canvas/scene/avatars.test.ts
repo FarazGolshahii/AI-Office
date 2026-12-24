@@ -7,9 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES } from '../../design/status';
 import { floorLayout } from '../fixtures';
 import type { Look } from '../floorModel';
-import { personOutline, type Pose } from '../hitTest';
+import { hitTest, personTarget, type Pose } from '../hitTest';
 import { parseColor, STATE_COLORS, type FloorMode, type HairStyle } from '../palette';
-import { contains, project } from '../projection';
+import { project } from '../projection';
 import { artboardParts, artboardTables, random, repoFile, ROOM_THINGS } from '../testing';
 import { avatarPictures, Figure, Halo, pulseOutline, SPECKS, StandingFigure } from './avatars';
 import { deskPictures, Workplace } from './desks';
@@ -219,13 +219,13 @@ describe.each(MODES)('people by %s', (mode) => {
     // The shade on the floor is not part of anybody.
     const [, ...body] = draw();
     const { x, y } = SLOTS[0].seat;
-    const outline = personOutline(x, y, pose);
+    const target = [personTarget('lena', x, y, pose)];
     const [px, py] = project(x, y);
     const rnd = random(4);
     const count = { both: 0, drawing: 0, outline: 0 };
     for (let i = 0; i < 40_000; i++) {
       const at = [px - 30 + rnd() * 60, py - 110 + rnd() * 120] as const;
-      const [drawn, found] = [body.some((s) => covers(s, ...at)), contains(outline, ...at)];
+      const [drawn, found] = [body.some((s) => covers(s, ...at)), hitTest(target, ...at) !== null];
       if (drawn && found) count.both++;
       else if (drawn) count.drawing++;
       else if (found) count.outline++;
