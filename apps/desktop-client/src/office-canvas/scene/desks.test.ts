@@ -2,14 +2,16 @@
 // Desks and chairs of plan P3.4 against `design/Office-Iso.dc.html`: every state by day and by night,
 // shape by shape and in the same order of painting.
 
+import type { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES, type VisibleState } from '../../design/status';
 import { floorLayout } from '../fixtures';
 import { PAPERS_MAX, type DeskModel } from '../floorModel';
 import type { FloorMode } from '../palette';
+import { project } from '../projection';
 import { artboardParts, ROOM_THINGS, type ArtboardParts } from '../testing';
 import { Workplace, deskPictures } from './desks';
-import { difference, NONE, paintedBy, printsOf, shapesOf, shownBy } from './testing';
+import { difference, moved, NONE, paintedBy, printsOf, shapesOf, shownBy, type Shape } from './testing';
 
 const MODES: readonly FloorMode[] = ['day', 'night'];
 /** The desks in the order the artboard's script draws them, a desk and then its chair. */
@@ -75,6 +77,26 @@ describe.each(MODES)('a workplace by %s', (mode) => {
     expect(prints.pieces(`papers-${PAPERS_MAX + 1}`)).toEqual([]);
   });
 
+  // Acceptance of #9: "animates desk + avatar entry cleanly".
+  it('comes in over the outline of the open desk, from where it stands', () => {
+    const [taken, open] = [place(deskOf(3, 'idle', 2)), place(deskOf(3, null))];
+    const { x, y, seat } = SLOTS[3];
+    /** As much of these shapes, grown from a point of the floor. */
+    const grown = (shapes: Shape[], [px, py]: readonly [number, number], size: number, share: number) =>
+      shapes.map((s) => ({ ...moved(s, px * (1 - size), py * (1 - size), size), opacity: s.opacity * share }));
+    const [desk, chair, outline] = [taken.desk, taken.chair, open.desk].map(({ node }) => shownBy(node, shapes));
+    /** Something nobody can see would still be sent to the graphics card. */
+    const unseen = (node: Container): boolean => node.visible && (node.alpha === 0 || node.children.some(unseen));
+    for (const share of [0, 0.25, 0.5, 1]) {
+      taken.enter(share);
+      expect([taken.desk, taken.chair].some(({ node }) => unseen(node))).toBe(false);
+      const size = 0.9 + share / 10;
+      const [there, gone] = [share > 0, share < 1];
+      expect(difference(shownBy(taken.desk.node, shapes), [...(gone ? grown(outline, [0, 0], 1, 1 - share) : []), ...(there ? grown(desk, project(x + 1, y + 0.5), size, share) : [])])).toEqual(NONE);
+      expect(difference(shownBy(taken.chair.node, shapes), there ? grown(chair, project(seat.x, seat.y), size, share) : [])).toEqual(NONE);
+    }
+  });
+
   it('looks the same whatever was there before', () => {
     const looks = [null, ...VISIBLE_STATES].flatMap((state) => [0, 2].map((papers) => deskOf(0, state, state ? papers : 0)));
     const fresh = looks.map((desk) => place(desk));
@@ -83,6 +105,8 @@ describe.each(MODES)('a workplace by %s', (mode) => {
     for (const from of looks) {
       looks.forEach((to, i) => {
         used.show(from);
+        // It may have been on its way in.
+        if (from.state) used.enter(0.4);
         used.show(to);
         for (const part of ['desk', 'chair'] as const) {
           const { extra, missing, swapped } = difference(shownBy(used[part].node, shapes), shownBy(fresh[i][part].node, shapes));

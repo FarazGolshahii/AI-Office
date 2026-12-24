@@ -1,11 +1,12 @@
-// Everything on the floor that changes while people work (plan P3.4, P3.7, P3.9): desks, people at
-// their places and on their way, their signals, and who stands in front of whom. What was made once
-// is used again, so that nothing is created while people walk.
+// Everything on the floor that changes while people work (plan P3.4, P3.7 – P3.9): desks, people at
+// their places and on their way, new ones, their signals, and who stands in front of whom. What was
+// made once is used again, so that nothing is created while people walk.
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../../data/state';
 import type { FloorPoint } from '../../protocol';
 import type { FloorModel, PersonModel } from '../floorModel';
+import { entryAt, justHired, type LayoutChange } from '../growth';
 import type { Pose } from '../hitTest';
 import type { FloorMode } from '../palette';
 import { BURST_MS, packetColour, WalkController, type Walker } from '../pathfinding/walker';
@@ -13,7 +14,7 @@ import { depthKey, project } from '../projection';
 import type { Signals } from '../signals';
 import { Figure, Halo, pulseOutline, StandingFigure } from './avatars';
 import { DepthLayer, type Standing } from './depthLayer';
-import { Workplace } from './desks';
+import { appear, Workplace } from './desks';
 import type { Prints } from './prints';
 import { Route } from './routes';
 
@@ -52,6 +53,8 @@ export class DynamicScene {
   private readonly workplaces = new Map<string, Workplace>();
   private readonly people = new Map<string, Person>();
   private readonly walks = new WalkController();
+  /** Desks that are coming in, and since when. */
+  private readonly entries = new Map<string, number>();
   /** Travellers who are back. The next one to set out takes over from them. */
   private readonly spare: Traveller[] = [];
   private mode: FloorMode = 'day';
@@ -70,8 +73,11 @@ export class DynamicScene {
     this.furniture = furniture;
   }
 
-  /** Shows these desks and people from now on. */
-  show({ layout, mode, reducedMotion, desks, people }: FloorModel, now: number): void {
+  /**
+   * Shows these desks and people from now on. With a `change` of the floor plan, whoever was just
+   * hired comes in.
+   */
+  show({ layout, mode, reducedMotion, desks, people }: FloorModel, now: number, change?: LayoutChange): void {
     this.mode = mode;
     for (const desk of desks) this.workplace(desk.id).show(desk);
     const places = new Map<string, FloorPoint>();
@@ -81,6 +87,10 @@ export class DynamicScene {
     }
     for (const [id, person] of this.people) if (!places.has(id)) this.dismiss(person);
     for (const [id, place] of this.workplaces) if (!desks.some((desk) => desk.id === id)) this.clear(id, place);
+
+    for (const id of change?.freed ?? []) this.entries.delete(id);
+    for (const { desk, hired } of people) if (desk !== null && change?.taken.includes(desk) && justHired(hired, now)) this.entries.set(desk, now);
+    if (reducedMotion) this.finishEntries();
 
     this.walks.setReducedMotion(reducedMotion, now);
     this.walks.setFloor(layout, places, now);
@@ -97,12 +107,16 @@ export class DynamicScene {
     return this.walks.walker(agentId);
   }
 
-  /** The office's clock was set back: nobody can go on from where they are. */
+  /** The office was read afresh, or its clock was set back: nobody can go on from where they are. */
   stopWalks(now: number): void {
     this.walks.reset(now);
+    this.finishEntries();
   }
 
-  /** Puts everyone where they are at `now`, on the office's clock, and shows the signals as they are. Gives when somebody on their way looks different next. */
+  /**
+   * Puts everyone where they are at `now`, on the office's clock, and shows the signals as they
+   * are. Gives when somebody looks different next.
+   */
   update(now: number): number {
     const due = this.walks.update(now);
     const { width } = this.signals.ring;
@@ -110,13 +124,28 @@ export class DynamicScene {
     this.pulses.standing.grow(width);
     let routes = false;
     for (const person of this.people.values()) {
-      this.follow(person, this.walks.walker(person.model.id));
+      this.follow(person, this.walks.walker(person.model.id), this.enter(person.model.desk, now));
       this.signal(person);
       routes ||= person.away !== null && person.away.route.node.visible;
     }
     this.routes.visible = routes;
     this.layer.sort();
-    return due;
+    return this.entries.size > 0 ? now : due;
+  }
+
+  /** Shows as much of a desk that is coming in as there is by now. Gives how much that is. */
+  private enter(desk: string | null, now: number): number {
+    const since = desk === null ? undefined : this.entries.get(desk);
+    if (desk === null || since === undefined) return 1;
+    const share = entryAt(now - since);
+    this.workplace(desk).enter(share);
+    if (share === 1) this.entries.delete(desk);
+    return share;
+  }
+
+  private finishEntries(): void {
+    for (const desk of this.entries.keys()) this.workplace(desk).enter(1);
+    this.entries.clear();
   }
 
   private workplace(id: string): Workplace {
@@ -188,11 +217,14 @@ export class DynamicScene {
     return halo;
   }
 
-  /** Draws somebody where the walk has them: at their own place, on their way, or fading from one to the other. */
-  private follow(person: Person, walker: Walker | undefined): void {
+  /**
+   * Draws somebody where the walk has them: at their own place, on their way, or fading from one to
+   * the other. `there` is how much of their desk has come in.
+   */
+  private follow(person: Person, walker: Walker | undefined, there: number): void {
     const share = walker?.away ?? 0;
     appear(person.figure.node, 1 - share);
-    appear(person.halo.node, 1 - share);
+    appear(person.halo.node, (1 - share) * there);
     if (!walker || share === 0) {
       this.comeBack(person);
       return;
@@ -248,10 +280,4 @@ function stand(thing: Standing, x: number, y: number): void {
   const [px, py] = project(x, y);
   thing.node.position.set(px, py);
   thing.k = depthKey(x, y);
-}
-
-/** Shows as much of something as there is, 0 … 1. */
-function appear(node: Container, share: number): void {
-  node.alpha = share;
-  node.visible = share > 0;
 }

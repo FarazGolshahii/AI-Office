@@ -7,6 +7,7 @@ import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfficeData, WalkInfo } from '../data/state';
+import type { FloorLayout } from '../protocol';
 import type { Camera } from './camera';
 import { officeScene } from './fixtures';
 import type { FloorOptions, FloorView } from './floor';
@@ -23,12 +24,18 @@ class FakeFloor implements FloorView {
   state: RendererState = 'starting';
   readonly builds = 0;
   readonly pending = false;
+  layout: FloorLayout | null = null;
   readonly walkers = new Map<string, Walker>();
   readonly models: FloorModel[] = [];
   /** What it was told, apart from models. */
   readonly told: string[] = [];
   /** Whether it was asked for a frame. */
   wanted = false;
+  /**
+   * Whether a room of another size is still being baked: until then the canvas shows the floor plan
+   * it has.
+   */
+  baking = false;
 
   constructor(
     readonly container: HTMLElement,
@@ -62,6 +69,7 @@ class FakeFloor implements FloorView {
   }
   frame(now: number) {
     this.wanted = false;
+    if (!this.baking) this.layout = this.models[this.models.length - 1].layout;
     this.options.camera.tick(now);
     this.options.onFrame?.(this);
   }
@@ -229,6 +237,57 @@ describe('with the canvas', () => {
     expect([camera.version, camera.fitZoom]).toEqual([version, 1]);
   });
 
+  // Plan P3.8. Names and chips over a wing that is not there would hang in the air beside the office.
+  it('names and chips of a new wing come with the frame that shows it', async () => {
+    const [office, setOffice] = createSignal(officeScene('live', 8, NOW));
+    const { stage, camera, look, button, click, at, asked } = show(office);
+    const floor = await start();
+    floor.frame(0);
+    const all = () => [stage.querySelector('[role="img"]')!.getAttribute('aria-label'), stage.querySelectorAll('.floor-name').length, stage.querySelectorAll('.floor-chip--hire').length];
+    const [before, desk] = [all(), at(16.2, 5.5)];
+    expect(before).toEqual(['Office floor with 9 people at 10 desks', 9, 2]);
+    const grown = officeScene('live', 8, NOW, [NOW + 900]);
+    floor.baking = true;
+    setOffice(grown);
+    floor.frame(16);
+    expect(all()).toEqual(before);
+    // The first open desk is still one. Beyond the second there is nothing yet.
+    click(desk);
+    button('for open desk E1').click();
+    look((c) => c.setFloor(floorBounds(30, 13)));
+    click(at(22.2, 5.5));
+    expect(asked).toEqual(['hire E1', 'hire E1']);
+    // What people do there does not show before the wing either.
+    setOffice({ ...grown, agents: { ...grown.agents, kai: { ...grown.agents.kai, state: 'IDLE' } } });
+    expect(all()).toEqual(before);
+    floor.baking = false;
+    floor.frame(32);
+    expect(all()).toEqual(['Office floor with 10 people at 18 desks', 10, 9]);
+    expect(button('Ana').style.translate).not.toBe('');
+    click(at(22.2, 5.5));
+    expect(asked.pop()).toBe('hire E5');
+    expect(camera.moving).toBe(false);
+  });
+
+  it('names stay on a wing until it is taken down, except of whoever the office does not know any more', async () => {
+    const [office, setOffice] = createSignal(officeScene('live', 10, NOW));
+    const { stage } = show(office);
+    const floor = await start();
+    floor.frame(0);
+    const names = () => [...stage.querySelectorAll('.floor-name__text')].map((el) => el.firstChild!.textContent);
+    const before = names();
+    expect(before).toHaveLength(11);
+    const smaller = officeScene('live', 8, NOW);
+    const [ana, ben] = Object.values(office().agents).filter((a) => a.desk_slot?.startsWith('E'));
+    expect([ana.name, ben.name]).toEqual(['Ana', 'Ben']);
+    floor.baking = true;
+    setOffice({ ...smaller, agents: { ...smaller.agents, [ana.id]: { ...ana, dismissed_at: NOW } } });
+    expect(names()).toEqual(before.filter((name) => name !== 'Ben'));
+    floor.baking = false;
+    floor.frame(16);
+    expect(names()).toEqual(before.filter((name) => name !== 'Ana' && name !== 'Ben'));
+  });
+
   it('it hears of each walk once, and that a fresh snapshot knows of none', async () => {
     const [office, setOffice] = createStore(officeScene('live', 8, NOW));
     const mia = office.walks[0];
@@ -296,6 +355,20 @@ describe('without a canvas', () => {
     await import('./index');
     await new Promise((r) => setTimeout(r));
     expect([told.mock.calls, states]).toEqual([[], []]);
+  });
+
+  it('shows a new wing at once, also one that was being built', async () => {
+    const [office, setOffice] = createSignal(officeScene('live', 8, NOW));
+    const { stage, camera, together } = show(office);
+    const floor = await start();
+    floor.frame(0);
+    floor.baking = true;
+    setOffice(officeScene('live', 16, NOW));
+    expect(stage.querySelectorAll('.floor-name')).toHaveLength(9);
+    floor.become('lost');
+    expect([stage.querySelectorAll('.floor-name').length, camera.zoom === camera.fitZoom, camera.fitZoom < 0.8, together()]).toEqual([17, true, true, true]);
+    setOffice(officeScene('live', 24, NOW));
+    expect(stage.querySelectorAll('.floor-name')).toHaveLength(25);
   });
 
   it('goes on with names and chips, and ends a move where it was going', async () => {

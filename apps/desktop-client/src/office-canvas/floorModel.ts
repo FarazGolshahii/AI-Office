@@ -42,6 +42,8 @@ export interface PersonModel {
   readonly id: string;
   readonly state: VisibleState;
   readonly look: Look;
+  /** When that was, on the office's clock, in ms. */
+  readonly hired: number;
   /** The desk they sit at. The Scrum Master has none and stands at the board. */
   readonly desk: string | null;
   /** Their own place on the floor. */
@@ -77,7 +79,7 @@ export function floorModel(d: OfficeData, { mode, selectedId, reducedMotion }: F
       const slot = slots.get(a.id);
       // Whoever has no desk yet gets one with the next floor plan.
       if (!slot && !isScrumMaster(a)) return [];
-      return [{ id: a.id, state: visibleState(a), look: lookOf(a), desk: slot?.id ?? null, at: slot?.seat ?? layout.board_station, selected: a.id === selectedId }];
+      return [{ id: a.id, state: visibleState(a), look: lookOf(a), hired: a.created_at, desk: slot?.id ?? null, at: slot?.seat ?? layout.board_station, selected: a.id === selectedId }];
     }),
   };
 }

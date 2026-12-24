@@ -4,8 +4,10 @@
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../data/state';
+import type { FloorLayout } from '../protocol';
 import type { Camera } from './camera';
 import type { FloorModel } from './floorModel';
+import { diffLayout, REFIT_MS } from './growth';
 import type { Walker } from './pathfinding/walker';
 import { floorBounds } from './projection';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions, type RendererState } from './renderer';
@@ -34,6 +36,8 @@ export interface FloorView {
   readonly builds: number;
   /** Whether a change of the room is still being baked. Until it is ready the old one is shown. */
   readonly pending: boolean;
+  /** The floor plan that is on the canvas, with its desks and people. Null before there is any. */
+  readonly layout: FloorLayout | null;
   /** Shows this from now on. */
   update(model: FloorModel): void;
   /** Somebody brings a colleague something: they walk there and back. */
@@ -64,6 +68,10 @@ class Floor implements FloorView {
   /** Asks for every frame there is. */
   private readonly ticker = new SignalTicker(() => this.renderer.requestRender());
   private model: FloorModel | null = null;
+  /**
+   * What desks and people show. The model may be ahead of it, by a wing that is still to be built.
+   */
+  private shown: FloorModel | null = null;
   /** Whether desks and people have yet to hear of a change. */
   private news = false;
   /** Whether the next frame has something new to show, whatever the time is. */
@@ -114,6 +122,10 @@ class Floor implements FloorView {
 
   get pending(): boolean {
     return this.scene.pending;
+  }
+
+  get layout(): FloorLayout | null {
+    return this.shown?.layout ?? null;
   }
 
   /** Nothing will ever be drawn again. */
@@ -174,12 +186,14 @@ class Floor implements FloorView {
 
   /** Works out what the floor looks like now. False if that is what it looked like before. */
   private frame(now: number): boolean {
-    let changed = this.camera.tick(now) || this.changed;
+    let { changed } = this;
     this.changed = false;
     const { pixi } = this.renderer;
     if (pixi) this.scene.step(pixi, BAKE_MS);
     if (this.arranged !== this.scene.builds) {
-      this.arrange();
+      // The room was built: its furniture takes its place.
+      this.arranged = this.scene.builds;
+      this.people.furnish(this.scene.standing);
       changed = true;
     }
     const before = this.time;
@@ -189,9 +203,9 @@ class Floor implements FloorView {
     if (this.news && this.model && !this.scene.pending) {
       // Not before their room is there: a new wing comes with its desks.
       this.news = false;
-      this.signals.show(this.model, time);
-      this.people.show(this.model, time);
+      this.show(this.model, time);
     }
+    changed = this.camera.tick(now) || changed;
     this.due = Math.min(this.signals.update(time), this.people.update(time));
     this.scene.setBrightness(this.signals.leds);
     this.scene.prints.setScale(this.camera.scale * this.density);
@@ -214,10 +228,16 @@ class Floor implements FloorView {
     return this.time;
   }
 
-  /** The room was built: its furniture takes its place, and the view fits the floor's new size. */
-  private arrange(): void {
-    this.arranged = this.scene.builds;
-    this.people.furnish(this.scene.standing);
-    if (this.model) this.camera.setFloor(floorBounds(this.model.layout.tiles_w, this.model.layout.tiles_h));
+  /**
+   * Desks and people as they are now. What came since the last time comes in, and the view fits a
+   * new wing. The first floor plan is simply there.
+   */
+  private show(model: FloorModel, time: number): void {
+    const { layout } = model;
+    const change = this.shown ? diffLayout(this.shown.layout, layout) : undefined;
+    this.shown = model;
+    this.signals.show(model, time);
+    this.people.show(model, time, change);
+    this.camera.setFloor(floorBounds(layout.tiles_w, layout.tiles_h), change?.resized ? REFIT_MS : 0);
   }
 }

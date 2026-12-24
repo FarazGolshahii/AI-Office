@@ -96,6 +96,53 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(least).toBeGreaterThan(0.6);
   });
 
+  // Plan P3.8: "Hiring agents past 8 and 16 seats expands wings cleanly, updates A* walkable grid".
+  it('stays clean while offices grow from 7 people into their third wing, and everybody walks', () => {
+    const problems = new Set<string>();
+    let [least, furthest, stopped, trips] = [Infinity, 0, 0, 0];
+    for (let seed = 1; seed <= 8; seed++) {
+      const rnd = random(seed);
+      const any = (people: readonly string[]) => people[Math.floor(rnd() * people.length)];
+      let floor = office(7);
+      const c = controller(floor);
+      trips += simulate(c, 3600, (now, frame) => {
+        const people = [...floor.places.keys()];
+        if (frame % 12 === 0) for (const id of people) if (!c.walker(id)) c.add(walkTo(id, any(people), now));
+        if (frame % 60 === 37) {
+          const { layout } = floor;
+          const places = new Map(floor.places);
+          const free = layout.desk_slots.findIndex(({ id }) => !places.has(id));
+          if (people.length > 8 && rnd() < 0.3) {
+            // Somebody leaves the office. The next one who is hired sits there.
+            places.delete(any(people.slice(1).filter((id) => id !== 'sam')));
+            c.setFloor((floor = { layout: { ...layout }, places }).layout, places, now);
+          } else {
+            const { id, seat } = layout.desk_slots[free];
+            const grown = office(Math.max(free + 1, layout.desk_slots.length - 2)).layout;
+            c.setFloor((floor = { layout: grown, places: places.set(id, seat) }).layout, places, now);
+            // Whoever is just walking there is home before the new colleague gets up for the first
+            // time.
+            stopped += [...c.walkers].filter((w) => w.phase === 'stopped').length;
+            c.add(walkTo('sam', id, now));
+          }
+        }
+        const seen = [...c.walkers].filter((w) => w.away > 0);
+        for (const w of seen) {
+          furthest = Math.max(furthest, w.x);
+          if (w.phase === 'stopped' || w.walked < 1 || w.walked > w.trip.stops.length - 2) continue;
+          if (!floor.layout.walkable[Math.floor(w.y) * floor.layout.tiles_w + Math.floor(w.x)]) problems.add(`${w.walk.agentId} walks where nobody can at ${now}`);
+          for (const [other, at] of floor.places) if (other !== w.walk.agentId && Math.abs(at.x - w.x) < 0.85 && Math.abs(at.y - w.y) < 0.85) problems.add(`${w.walk.agentId} walks over the place of ${other} at ${now}`);
+        }
+        for (let i = 0; i < seen.length; i++) for (let j = i + 1; j < seen.length; j++) least = Math.min(least, Math.hypot(seen[i].x - seen[j].x, seen[i].y - seen[j].y));
+      }).length;
+    }
+    expect([...problems]).toEqual([]);
+    expect(least).toBeGreaterThan(0.6);
+    // Busy offices: people get as far as the third wing, and some are on what is somebody's place
+    // all at once.
+    expect([furthest > 42, stopped > 20, trips > 500]).toEqual([true, true, true]);
+  });
+
   it.each([8, 16, 24])('an office of %i walks back and forth for a minute, escalations included', (staff) => {
     const rnd = random(staff);
     const floor = office(staff);

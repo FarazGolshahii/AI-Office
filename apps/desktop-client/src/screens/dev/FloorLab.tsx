@@ -2,10 +2,10 @@
 // a daemon, in every state a real office can put it in. The browser suite takes its pictures and
 // does its measuring here.
 
-import { createMemo, createSignal, For, onCleanup } from 'solid-js';
+import { batch, createMemo, createSignal, For, onCleanup } from 'solid-js';
 import { LogoMark } from '../../components/shell/LogoMark';
 import type { OfficeData, WalkInfo } from '../../data/state';
-import type { RendererState } from '../../office-canvas';
+import type { FloorView, RendererState } from '../../office-canvas';
 import { drawnLayout, officeScene, type OfficeScene } from '../../office-canvas/fixtures';
 import { floorModel } from '../../office-canvas/floorModel';
 import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
@@ -26,8 +26,10 @@ const SCENES: readonly (readonly [OfficeScene, string])[] = [
   ['frozen', 'Frozen'],
   ['done', 'Done'],
 ];
+/** The test office has names for so many. */
+const MOST_PEOPLE = 32;
 /** Desks for these many people fill the base room and one, two and three wings. */
-const PEOPLE = [8, 16, 24, 32].map((n) => [n, String(n)] as const);
+const PEOPLE = [8, 16, 24, MOST_PEOPLE].map((n) => [n, String(n)] as const);
 const SELECTED: readonly (readonly [string | null, string])[] = [
   [null, 'Nobody'],
   ['kai', 'Kai'],
@@ -76,6 +78,9 @@ export default function FloorLab() {
   // The button of a scene that is on starts its walks once more.
   const [scene, setScene] = createSignal<OfficeScene>('kickoff', { equals: false });
   const [people, setPeople] = createSignal(8);
+  /** When this office was opened, and when somebody was hired since. */
+  const [opened, setOpened] = createSignal(Date.now());
+  const [hires, setHires] = createSignal<readonly number[]>([]);
   const [selected, setSelected] = createSignal<string | null>(null);
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');
   const [builds, setBuilds] = createSignal(0);
@@ -84,7 +89,7 @@ export default function FloorLab() {
   /** What the floor last asked its host for. */
   const [asked, setAsked] = createSignal('');
 
-  const office = createMemo(() => officeScene(scene(), people(), Date.now()));
+  const office = createMemo(() => officeScene(scene(), people(), opened(), hires()));
   const layout = createMemo(() => (plan() === 'drawing' ? drawnLayout(office().layout) : office().layout));
   const data = createMemo<OfficeData>(() => ({ ...office(), layout: layout(), sandbox: { ...office().sandbox, runners_busy: builds() }, walks: walks() }));
 
@@ -92,10 +97,14 @@ export default function FloorLab() {
     setTheme(next);
     applyTheme(next);
   };
-  /** Another office: whoever was on their way in the old one is not in the new one. */
+  /** Another office: whoever was hired or on their way in the old one is not in the new one. */
   const open = (change: () => void) => {
-    setWalks([]);
-    change();
+    batch(() => {
+      setWalks([]);
+      setHires([]);
+      setOpened(Date.now());
+      change();
+    });
     setWalks(office().walks);
   };
   const pickScene = (next: OfficeScene) =>
@@ -115,6 +124,12 @@ export default function FloorLab() {
     });
     setWalks((all) => [...all, ...sent]);
   };
+  /** What the browser suite waits for. */
+  const tell = ({ builds, pending }: FloorView) =>
+    floor.look(({ moving }) => {
+      Object.assign(stage.dataset, { builds, pending, moving });
+      return false;
+    });
   // Leave the app in the theme the person chose.
   onCleanup(() => applyTheme());
 
@@ -134,6 +149,17 @@ export default function FloorLab() {
           <Choice label="Theme" options={THEMES} value={theme()} onPick={pickTheme} />
           <Choice label="Scene" options={SCENES} value={scene()} onPick={pickScene} />
           <Choice label="People" options={PEOPLE} value={people()} onPick={(n) => open(() => setPeople(n))} />
+          <div class="floor-lab__choice">
+            <span aria-hidden="true">Team</span>
+            <div class="dsg-theme" role="group" aria-label="Team">
+              <button type="button" disabled={people() + hires().length >= MOST_PEOPLE} onClick={() => setHires((all) => [...all, Date.now()])}>
+                Hire
+              </button>
+              <button type="button" disabled={!hires().length} onClick={() => setHires((all) => all.slice(0, -1))}>
+                Undo
+              </button>
+            </div>
+          </div>
           <Choice label="Selected" options={SELECTED} value={selected()} onPick={setSelected} />
           <Choice label="Floor plan" options={PLANS} value={plan()} onPick={setPlan} />
           <Choice label="Builds running" options={BUILDS} value={builds()} onPick={setBuilds} />
@@ -172,7 +198,7 @@ export default function FloorLab() {
           onHire={(desk) => setAsked(`Hire for ${desk}`)}
           onHotspot={(spot) => setAsked(`Open ${spot.route}`)}
           onState={setState}
-          onFrame={({ builds, pending }) => Object.assign(stage.dataset, { builds, pending })}
+          onFrame={tell}
           ref={(handle) => (floor = handle)}
         />
       </section>

@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { PULSE_MS } from '../../src/office-canvas/signals';
 import { frames, goTo } from '../support/app';
-import { ANY_GRAPHICS, choose, FLOOR, openFloor, settled, stageOf } from '../support/floor';
+import { ANY_GRAPHICS, choose, FLOOR, onWhite, openFloor, settled, stageOf } from '../support/floor';
 import { countGpu, type GpuCounts } from '../support/gpu';
 import { expect, test } from '../support/test';
 
@@ -24,12 +24,9 @@ const builds = async (stage: Locator) => Number(await stage.getAttribute('data-b
 /** Moments of the floor's life, and what its page says in each: PixiJS starts, the room is being built, all is there. */
 const MOMENTS = [
   ['[data-state="starting"]', { names: 'shown', state: 'starting' }],
-  ['[data-pending="true"]', { names: 'shown', state: 'ready', pending: 'true', builds: '0' }],
-  ['[data-builds="1"]', { names: 'shown', state: 'ready', pending: 'false', builds: '1' }],
+  ['[data-pending="true"]', { names: 'shown', state: 'ready', pending: 'true', moving: 'false', builds: '0' }],
+  ['[data-builds="1"]', { names: 'shown', state: 'ready', pending: 'false', moving: 'false', builds: '1' }],
 ] as const;
-
-/** Chrome does not paint the gradient behind the canvas in quite the same colours every time. */
-const onWhite = (stage: Locator) => stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
 
 /** In the page: opens the floor, leaves it the moment `selector` finds it, and gives what it said then. */
 async function visit([floor, selector, elsewhere]: string[]): Promise<Record<string, string | undefined>> {
@@ -200,6 +197,9 @@ test('builds the room once for each change of it, for nothing else, and keeps no
     ['Builds running', '0'],
     ['Theme', 'Day'],
     ['People', '8'],
+    // At a desk of the room that is there.
+    ['Team', 'Hire'],
+    ['Team', 'Undo'],
   ]) {
     expect(await built(group, button), `${group}: ${button}`).toBe(0);
   }
@@ -207,6 +207,8 @@ test('builds the room once for each change of it, for nothing else, and keeps no
     for (const [group, button] of [
       ['Theme', 'Night'],
       ['People', '16'],
+      ['Team', 'Hire'],
+      ['Team', 'Undo'],
       ['Theme', 'Day'],
       ['People', '32'],
       ['People', '8'],

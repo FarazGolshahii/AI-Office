@@ -2,7 +2,7 @@
 // Desks, people and walks together (plan P3.4, P3.7): the whole floor of each of the artboard's
 // scenes, and that nothing of an earlier moment is left on it.
 
-import { Sprite, type Container } from 'pixi.js';
+import type { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
@@ -10,6 +10,7 @@ import { floorLayoutFor, OFFICE_SCENES, officeScene, type OfficeScene } from '..
 import { floorModel, PAPERS_MAX, type FloorModel, type Look, type PersonModel } from '../floorModel';
 import { getFloorPalette, parseColor, type FloorMode, type HairStyle } from '../palette';
 import { BURST_MS, PAUSE_MS, STOP_FADE_MS, VISIT_FADE_MS, WALK_MS_PER_TILE } from '../pathfinding/walker';
+import { diffLayout, ENTRY_MS, entryAt } from '../growth';
 import { depthKey, project, TH } from '../projection';
 import { BLINK_MS, Signals } from '../signals';
 import { artboardParts, artboardTables, artboardWalk, random, ROOM_THINGS, WALKING_MIA, type ArtboardShape } from '../testing';
@@ -112,11 +113,11 @@ describe('what changes', () => {
     const seated = Object.fromEntries(ids.filter(() => next() < 0.7).map((id) => [id, `at-${pick(['x', 'y'])}-${id}`]));
     const layout = floorLayoutFor(seated);
     const people: PersonModel[] = layout.desk_slots.flatMap(({ id: desk, seat, agent_id }) =>
-      agent_id ? [{ id: agent_id, state: pick(VISIBLE_STATES), look: pick(LOOKS), desk, at: seat, selected: next() < 0.1 }] : [],
+      agent_id ? [{ id: agent_id, state: pick(VISIBLE_STATES), look: pick(LOOKS), hired: 0, desk, at: seat, selected: next() < 0.1 }] : [],
     );
     // Now and then the Scrum Master is somebody who had a desk before.
     const master = pick(['sam', 'max', 'at-x-A1', 'at-y-B2']);
-    if (!people.some((p) => p.id === master)) people.push({ id: master, state: pick(VISIBLE_STATES), look: pick(LOOKS), desk: null, at: layout.board_station, selected: next() < 0.2 });
+    if (!people.some((p) => p.id === master)) people.push({ id: master, state: pick(VISIBLE_STATES), look: pick(LOOKS), hired: 0, desk: null, at: layout.board_station, selected: next() < 0.2 });
     const states = new Map(people.map((p) => [p.desk, p.state]));
     const desks = layout.desk_slots.map(({ id, x, y, seat }) => ({ id, x, y, seat, state: states.get(id) ?? null, papers: states.has(id) ? Math.floor(next() * (PAPERS_MAX + 1)) : 0 }));
     return { ...drawnModel('done'), layout, desks, people };
@@ -170,6 +171,101 @@ describe('what changes', () => {
     scene.update(0);
     expect(difference(shown(scene).standing, shown(open(swapped)).standing)).toEqual(NONE);
     expect(difference(shown(scene).standing, shown(open(model)).standing)).not.toEqual(NONE);
+  });
+});
+
+// Acceptance of #9: "Hiring into an existing open desk animates desk + avatar entry cleanly."
+describe('a new colleague', () => {
+  const NOW = Date.UTC(2026, 0, 5, 9);
+  /** An office with nine people at desks, and one more for each of `hires`. The next one is Ben. */
+  const staff = (hires: number[] = [], over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('done', 9, NOW, hires), { mode: 'day', selectedId: 'ben', reducedMotion: false }), ...over });
+  /** Shows `next` in a scene that has shown `last`, as the floor does. */
+  const change = (scene: DynamicScene, last: FloorModel, next: FloorModel, now = NOW) => scene.show(next, now, diffLayout(last.layout, next.layout));
+  /** The office has just heard of Ben. */
+  function hire(next = staff([NOW])): DynamicScene {
+    const scene = open(staff(), NOW);
+    change(scene, staff(), next);
+    return scene;
+  }
+  /** What is wrong with a scene that should look as if this had been there for long. */
+  const wrong = (scene: DynamicScene, model = staff([NOW])) => {
+    const [ours, fresh] = [shown(scene), shown(open(model, NOW))];
+    return [difference(ours.marks, fresh.marks), difference(ours.standing, fresh.standing)].filter((d) => Object.values(d).some((shapes) => shapes.length > 0));
+  };
+  /** How much there is of everything that is not all there. */
+  const fading = (...nodes: Container[]): number[] => nodes.flatMap((n) => (n.visible ? [...(n.alpha < 1 ? [n.alpha] : []), ...fading(...n.children)] : []));
+
+  it('comes in with desk, chair and halo in 220 ms while the outline of the open desk goes, and nobody else is touched', () => {
+    const scene = hire();
+    expect(scene.update(NOW)).toBe(NOW);
+    // The desk is still an open one.
+    expect(wrong(scene, staff())).toEqual([]);
+    for (let ms = 20; ms < ENTRY_MS; ms += 20) {
+      expect(scene.update(NOW + ms)).toBe(NOW + ms);
+      const share = entryAt(ms);
+      expect(fading(scene.marks, scene.standing)).toEqual([share, 1 - share, share, share]);
+    }
+    expect(scene.update(NOW + ENTRY_MS)).toBe(Infinity);
+    expect(wrong(scene)).toEqual([]);
+    expect(fading(scene.marks, scene.standing)).toEqual([]);
+  });
+
+  it('is simply there on the first floor plan, after a while out of touch, and with reduced motion', () => {
+    const [before, still] = [staff([NOW - 5000]), staff([NOW], { reducedMotion: true })];
+    for (const [scene, model] of [
+      [open(staff([NOW]), NOW), staff([NOW])],
+      [hire(before), before],
+      [hire(still), still],
+    ] as const) {
+      expect(scene.update(NOW)).toBe(Infinity);
+      expect(wrong(scene, model)).toEqual([]);
+    }
+  });
+
+  it('goes on coming in whatever else changes', () => {
+    const scene = hire();
+    scene.update(NOW + 100);
+    const next = staff([NOW], { mode: 'night', runnersBusy: 2 });
+    change(scene, staff([NOW]), { ...next, people: next.people.map((p) => ({ ...p, state: 'working', selected: false })) }, NOW + 100);
+    scene.update(NOW + 100);
+    expect(fading(scene.standing)).toEqual([1 - entryAt(100), entryAt(100), entryAt(100)]);
+    change(scene, next, staff([NOW]), NOW + 150);
+    expect(scene.update(NOW + ENTRY_MS)).toBe(Infinity);
+    expect(wrong(scene)).toEqual([]);
+  });
+
+  it('is there at once when motion is reduced on the way, when the clock is set back and when the office is read afresh', () => {
+    const [cut, reset] = [hire(), hire()];
+    for (const scene of [cut, reset]) scene.update(NOW + 100);
+    change(cut, staff([NOW]), staff([NOW], { reducedMotion: true }), NOW + 100);
+    reset.stopWalks(NOW - 3_600_000);
+    for (const scene of [cut, reset]) {
+      expect(scene.update(NOW - 3_600_000)).toBe(Infinity);
+      expect(wrong(scene)).toEqual([]);
+    }
+  });
+
+  it('leaves an open desk when the hire is undone on the way, and the next one begins at the beginning', () => {
+    const scene = hire();
+    scene.update(NOW + 100);
+    change(scene, staff([NOW]), staff(), NOW + 100);
+    expect(scene.update(NOW + 100)).toBe(Infinity);
+    expect(wrong(scene, staff())).toEqual([]);
+    change(scene, staff(), staff([NOW + 150]), NOW + 150);
+    scene.update(NOW + 250);
+    expect(fading(scene.standing)).toEqual([1 - entryAt(100), entryAt(100), entryAt(100)]);
+    // And when its whole wing goes with it.
+    const small = floorModel(officeScene('done', 8, NOW), { mode: 'day', selectedId: null, reducedMotion: false });
+    change(scene, staff([NOW + 150]), small, NOW + 260);
+    expect(scene.update(NOW + 260)).toBe(Infinity);
+    expect(wrong(scene, small)).toEqual([]);
+  });
+
+  it('may set out at once, and comes back to a desk that is all there', () => {
+    const scene = hire();
+    scene.walk(walk('ben', 'nora', NOW));
+    run(scene, NOW);
+    expect(wrong(scene)).toEqual([]);
   });
 });
 
@@ -231,7 +327,7 @@ describe('walks', () => {
     run(scene, 0, (now) => {
       // Nodes are where people and chairs touch the floor. Desks are drawn from their far corner, 1.5 tiles behind their middle.
       const seen = scene.standing.children.filter((c) => c.visible);
-      const keys = seen.map((c) => c.y + (c.children.length === 3 && c.children[1] instanceof Sprite ? 1.5 * TH : 0));
+      const keys = seen.map((c) => c.y + (c.children.length === 2 ? 1.5 * TH : 0));
       if (keys.some((k, i) => k < keys[i - 1] - 1e-9)) wrong.push(now);
       const order = seen.map((c) => c.uid).join();
       if (order !== last) changes++;

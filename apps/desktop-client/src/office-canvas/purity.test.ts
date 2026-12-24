@@ -19,6 +19,7 @@ const PURE = [
   'fixtures.ts',
   'floorModel.ts',
   'frameGate.ts',
+  'growth.ts',
   'hitTest.ts',
   'overlayModel.ts',
   'palette.ts',

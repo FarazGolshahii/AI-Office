@@ -34,6 +34,8 @@ interface Build {
   shadow: Sprite;
   /** The room, then desks and people. */
   bakes: Bake[];
+  /** Whether all of it is baked. */
+  ready: boolean;
 }
 
 export class StaticScene {
@@ -85,7 +87,10 @@ export class StaticScene {
     return this.wanted !== null && this.wanted.key !== this.shown?.scene.key;
   }
 
-  /** Bakes for about `budget` ms. What is shown stays until everything new is ready. */
+  /**
+   * Bakes for about `budget` ms. What is shown stays until everything new is ready, and the frame
+   * that swaps it bakes nothing: desks, people and their names are all drawn anew in it.
+   */
   step(renderer: Renderer, budget: number): void {
     if (this.coming && this.coming.scene.key !== this.wanted?.key) {
       // The newest wish wins: what was half done for an older one is thrown away.
@@ -97,12 +102,14 @@ export class StaticScene {
       const pictures = scenePictures(layout, mode);
       const movable = [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)];
       const bakes = [pictures, movable].map((page) => new Bake(renderer, page, density));
-      this.coming = { scene: this.wanted, pictures, shadow: slabShadow(layout, mode), bakes };
-      return;
+      this.coming = { scene: this.wanted, pictures, shadow: slabShadow(layout, mode), bakes, ready: false };
+    } else if (this.coming.ready) {
+      this.show(this.coming);
+    } else {
+      // One page after the other: `every` stops at the first that is not ready.
+      const until = performance.now() + budget;
+      this.coming.ready = this.coming.bakes.every((bake) => bake.step(until - performance.now()));
     }
-    // One page after the other: `every` stops at the first that is not ready.
-    const until = performance.now() + budget;
-    if (this.coming.bakes.every((bake) => bake.step(until - performance.now()))) this.show(this.coming);
   }
 
   destroy(): void {

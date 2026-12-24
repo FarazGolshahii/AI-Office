@@ -4,6 +4,7 @@
 
 import { emptyData, emptySandbox, type OfficeData } from '../data/state';
 import type { Agent, AgentState, DeskSlot, FloorLayout, FloorPoint, Furniture, FurnitureKind, Hotspot, Task, TaskStatus, Zone } from '../protocol';
+import { JUST_HIRED_MS } from './growth';
 
 export const WING_CAPACITY = 8;
 const BASE_W = 18;
@@ -169,6 +170,9 @@ const TEAM = [
 /** Who fills the wings. They do what the team does, in turns. */
 const NEWCOMERS = ['Ana', 'Ben', 'Chloe', 'Diego', 'Elif', 'Finn', 'Grace', 'Hugo', 'Ines', 'Jonas', 'Keiko', 'Leo', 'Maya', 'Nils', 'Olga', 'Pablo', 'Quinn', 'Rosa', 'Seb', 'Tara', 'Uma', 'Victor', 'Wendy', 'Yusuf'];
 
+/** So long ago the team was hired: nobody of them is new, and nobody has been idle for minutes. */
+const HERE_MS = 2 * JUST_HIRED_MS;
+
 /** In the order of `TEAM`. Null for somebody who is not hired yet. */
 const STATES: Readonly<Record<OfficeScene, readonly (AgentState | null)[]>> = {
   kickoff: ['IDLE', 'IDLE', 'IDLE', null, 'IDLE', 'IDLE', 'IDLE', null, 'IDLE'],
@@ -212,10 +216,11 @@ function bubbleOf(state: AgentState, reason: Agent['frozen_reason'], role: strin
 
 /**
  * The office of one of the artboard's scenes at `now`, with `desks` desks in use: those of the base
- * room, and more people in the wings beyond them. In "live" and "tap" Mia sets out to bring Ravi a
- * bug report, and in "live" Kai has a question for Omar.
+ * room, and more people in the wings beyond them. After them somebody was hired at each of the times
+ * in `hires`. In "live" and "tap" Mia sets out to bring Ravi a bug report, and in "live" Kai has a
+ * question for Omar.
  */
-export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0): OfficeData {
+export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0, hires: readonly number[] = []): OfficeData {
   const running = scene === 'live' || scene === 'tap';
   const project_id = 'prj_floor';
   const tasks = CARDS[scene].flatMap((count, column) => Array.from({ length: count }, (_, i) => ({ status: COLUMNS[column], i }))).map(({ status, i }, n): Task => {
@@ -250,15 +255,21 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0):
     };
   });
 
-  const hired = TEAM.map((member, i) => ({ member, state: STATES[scene][i] }));
-  const wings = NEWCOMERS.slice(0, desks - WING_CAPACITY).map((name, i) => {
+  const team = TEAM.map((member, i) => ({ member, state: STATES[scene][i], created_at: now - HERE_MS + i }));
+  const wings = NEWCOMERS.slice(0, desks - WING_CAPACITY + hires.length).map((name, i) => {
     const [, , title, role, tint, sprite] = TEAM[i % WING_CAPACITY];
-    // Nobody in the wings has a walk of their own to be on.
-    const state = STATES[scene][i % WING_CAPACITY] ?? 'IDLE';
-    return { member: [name.toLowerCase(), name, title, role, tint, sprite, `E${i + 1}`] as const, state: state === 'MOVING' ? 'TESTING' : state };
+    const hired = hires[i - (desks - WING_CAPACITY)];
+    // Nobody in the wings has a walk of their own to be on, and a new colleague has nothing to do
+    // yet.
+    const state = hired === undefined ? (STATES[scene][i % WING_CAPACITY] ?? 'IDLE') : 'IDLE';
+    return {
+      member: [name.toLowerCase(), name, title, role, tint, sprite, `E${i + 1}`] as const,
+      state: state === 'MOVING' ? 'TESTING' : state,
+      created_at: hired ?? now - HERE_MS + TEAM.length + i,
+    };
   });
   const stuck = tasks.find((t) => t.status === 'BLOCKED')?.key ?? '';
-  const agents = [...hired, ...wings].flatMap(({ member: [id, name, title, role, avatar_tint, avatar_sprite, desk_slot], state }, i): Agent[] => {
+  const agents = [...team, ...wings].flatMap(({ member: [id, name, title, role, avatar_tint, avatar_sprite, desk_slot], state, created_at }, i): Agent[] => {
     if (!state) return [];
     const frozen_reason = state !== 'FROZEN' ? null : scene === 'frozen' ? 'BUDGET_CAP' : 'BENCHED';
     const current = tasks.find((t) => CURRENT[t.status] && t.assigned_agent_id === id);
@@ -284,7 +295,7 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0):
         fallback_model: null,
         allowed_tools: [],
         status_bubble: bubbleOf(state, frozen_reason, role, (current ?? tasks[i % tasks.length])?.key ?? '', stuck),
-        created_at: now + i,
+        created_at,
         dismissed_at: null,
       },
     ];

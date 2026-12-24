@@ -4,11 +4,12 @@
 
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { OfficeData } from '../data/state';
-import type { Hotspot } from '../protocol';
+import type { FloorLayout, Hotspot } from '../protocol';
 import { reducedMotion } from '../stores/ui';
 import { Camera, ZOOM_STEP_MS } from './camera';
-import { floorModel } from './floorModel';
+import { floorModel, type FloorModel } from './floorModel';
 import { watchGestures } from './gestures';
+import { diffLayout } from './growth';
 import { hitTest, targetsOf } from './hitTest';
 import type { FloorView, RendererState } from './index';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
@@ -51,8 +52,20 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   const [state, setState] = createSignal<RendererState>('starting');
   /** Only then there are frames that take names and chips along. */
   const drawing = () => state() === 'ready';
+  /** The floor plan that is on the canvas. */
+  const [plan, setPlan] = createSignal<FloorLayout | null>(null);
 
   const model = createMemo(() => floorModel(props.data, { mode: props.mode, selectedId: props.selectedId, reducedMotion: reducedMotion() }));
+  /**
+   * The model as far as the canvas shows it: a new wing is not there before it is built, and then
+   * with everybody in it.
+   */
+  const shown = createMemo<FloorModel>((before) => {
+    const [next, there] = [model(), drawing() ? plan() : null];
+    if (!before || !there || !diffLayout(there, next.layout).resized) return next;
+    // The office may not know all of them any more.
+    return { ...before, people: before.people.filter((p) => props.data.agents[p.id]) };
+  });
   const bounds = createMemo(() => floorBounds(model().layout.tiles_w, model().layout.tiles_h));
   const walker = (agentId: string) => floor()?.walker(agentId);
 
@@ -66,7 +79,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
 
   props.ref?.({ look });
 
-  const under = (x: number, y: number) => hitTest(targetsOf(model(), walker), ...camera.screenToWorld(x, y));
+  const under = (x: number, y: number) => hitTest(targetsOf(shown(), walker), ...camera.screenToWorld(x, y));
   const click = (x: number, y: number) => {
     const hit = under(x, y);
     if (hit?.kind === 'agent') props.onPick(hit.id);
@@ -112,6 +125,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
       camera,
       onState: tell,
       onFrame: (view) => {
+        setPlan(view.layout);
         overlay.follow();
         props.onFrame?.(view);
       },
@@ -146,10 +160,10 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
 
   return (
     <div class="office-canvas" ref={stage} onFocusIn={onFocusIn}>
-      <div class="office-canvas__picture" role="img" aria-label={floorSummary(model())} ref={picture} />
+      <div class="office-canvas__picture" role="img" aria-label={floorSummary(shown())} ref={picture} />
       <OverlayLayer
         data={props.data}
-        model={model()}
+        model={shown()}
         camera={camera}
         walker={walker}
         now={props.now}

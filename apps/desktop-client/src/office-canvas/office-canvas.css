@@ -97,6 +97,15 @@
 .floor-chip:focus-visible {
   z-index: 4;
 }
+/* Somebody who was just hired comes in with their desk (plan P3.8). */
+.floor-name[data-new] {
+  animation: floor-name-in var(--motion-base) var(--ease-standard);
+}
+@keyframes floor-name-in {
+  from {
+    opacity: 0;
+  }
+}
 .floor-name__bubble {
   max-width: 120px;
   overflow: hidden;

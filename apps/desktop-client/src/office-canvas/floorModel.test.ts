@@ -91,6 +91,11 @@ describe('the people', () => {
     expect(people.map((p) => p.at)).toEqual([...floorLayout(8).desk_slots.slice(0, 8).map((s) => s.seat), floorLayout(8).board_station]);
   });
 
+  it('are known by when they were hired, the Scrum Master, too', () => {
+    const { people } = floorModel(live({ kai: { created_at: 4711 } }), SETTINGS);
+    expect(people.map((p) => p.hired)).toEqual(people.map((p) => (p.id === 'kai' ? 4711 : officeScene('live').agents[p.id].created_at)));
+  });
+
   it('look like on the Phase 2 floor: a shirt in their tint, and skin and hair of their own', () => {
     const { kai } = officeScene('live').agents;
     const shirt = shirtColour(kai.avatar_tint);

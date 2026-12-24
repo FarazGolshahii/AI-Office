@@ -112,15 +112,18 @@ export function shownBy(node: Container, pictures: ReadonlyMap<string, readonly 
     // Only what is white can take any colour.
     if (tint !== 0xffffff && picture.some((s) => s.colour !== 0xffffff)) throw new Error(`"${texture.label}" has colours of its own`);
     own = picture.map((s) => (tint === 0xffffff ? s : { ...s, colour: tint }));
-  } else if (node.scale.x !== 1 || node.scale.y !== 1 || node.rotation !== 0) throw new Error('nothing on the floor is turned or stretched');
-  const { x, y, alpha } = node;
-  return [...own, ...node.children.flatMap((child) => shownBy(child, pictures))].map((s) => ({ ...moved(s, x, y), opacity: s.opacity * alpha }));
+  } else if (node.scale.x !== node.scale.y || node.rotation !== 0) throw new Error('nothing on the floor is turned or stretched');
+  const { position, pivot, scale, alpha } = node;
+  // A sprite is as large as its picture.
+  const size = node instanceof Sprite ? 1 : scale.x;
+  const [x, y] = [position.x - pivot.x * size, position.y - pivot.y * size];
+  return [...own, ...node.children.flatMap((child) => shownBy(child, pictures))].map((s) => ({ ...moved(s, x, y, size), opacity: s.opacity * alpha }));
 }
 
-/** The same shape somewhere else. */
-export function moved(shape: Shape, dx: number, dy: number): Shape {
+/** The same shape somewhere else, and maybe in another size. */
+export function moved(shape: Shape, dx: number, dy: number, size = 1): Shape {
   const corners = shape.kind === 'polygon' || shape.kind === 'line' ? shape.at.length : 2;
-  return { ...shape, at: shape.at.map((v, i) => (i >= corners ? v : v + (i % 2 ? dy : dx))) };
+  return { ...shape, at: shape.at.map((v, i) => v * size + (i >= corners ? 0 : i % 2 ? dy : dx)), width: shape.width * size };
 }
 
 /** What the artboard paints. A path with several lines gives a shape for each. */

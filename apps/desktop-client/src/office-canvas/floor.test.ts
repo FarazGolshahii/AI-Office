@@ -10,6 +10,7 @@ import { Camera } from './camera';
 import { floorLayout, officeScene, type OfficeScene } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
 import { floorModel, type FloorModel, type FloorSettings } from './floorModel';
+import { ENTRY_MS, REFIT_MS } from './growth';
 import { parseColor } from './palette';
 import { PAUSE_MS, STOP_FADE_MS } from './pathfinding/walker';
 import { depthKey, floorBounds, project } from './projection';
@@ -426,10 +427,11 @@ describe('people on the floor', () => {
     floor.update(done());
     renderer.run();
     const { drawn } = renderer;
-    // Another room is baked. Only the frames with the news and with the new room differ from the one before.
+    // The room is baked again. Only the frames with the news and with the new room differ from the
+    // one before.
     let ms = 0;
     const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
-    floor.update(done(16));
+    floor.update({ ...done(), mode: 'night' });
     expect(renderer.run()).toBeGreaterThan(10);
     watch.mockRestore();
     expect(renderer.drawn).toBe(drawn + 2);
@@ -458,6 +460,153 @@ describe('people on the floor', () => {
     // By the new time they have not even left: the very next picture has them at home.
     expect(renderer.drawn - drawn).toBe(1);
   });
+});
+
+// Board, #9: "Hiring agents past 8 and 16 seats expands wings cleanly, updates A* walkable grid, and
+// refits camera smoothly."
+describe('an office that grows', () => {
+  /** So many people at desks, and more who were hired just now. */
+  const staff = (desks: number, hires = 0, over: Partial<FloorSettings> = {}) => floorModel(officeScene('done', desks, Date.now(), Array.from({ length: hires }, () => Date.now())), { ...SETTINGS, ...over });
+  /** How much there is of each desk that is coming in. */
+  const comingIn = () => standing().children.flatMap(({ children }) => (children.length === 2 && children[1].alpha > 0 && children[1].alpha < 1 ? [children[1].alpha] : []));
+  const view = () => [world().x, world().y, world().scale.x];
+  /** Runs frames until none is asked for, and gives what `see` finds in each. */
+  function each<T>(see: () => T): T[] {
+    const seen: T[] = [];
+    while (renderer.wanted && seen.length < 300) {
+      renderer.wait(FRAME);
+      seen.push(see());
+    }
+    return seen;
+  }
+  /** A floor that has shown this for a while. */
+  async function settled(first: FloorModel) {
+    const camera = new Camera();
+    const floor = await open({ camera });
+    floor.update(first);
+    renderer.run();
+    return { floor, camera };
+  }
+
+  it('lets a new desk come in, in the room that is there', async () => {
+    const { floor } = await settled(staff(9));
+    const [before, draws] = [view(), renderer.recording.draws.length];
+    floor.update(staff(9, 1));
+    const shares = each(() => comingIn());
+    // It is all there with the first frame after 220 ms, and then the floor rests.
+    expect(shares.length).toBe(Math.ceil(ENTRY_MS / FRAME) + 1);
+    const steps = shares.slice(1, -1).flat();
+    expect(steps).toHaveLength(shares.length - 2);
+    expect(steps.every((share, i) => i === 0 || share > steps[i - 1])).toBe(true);
+    expect([floor.builds, renderer.recording.draws.length, view()]).toEqual([1, draws, before]);
+  });
+
+  // "Rebuild cached static scene layer once when wing count increases."
+  it('opens a wing with the ninth desk: one new room, and from the frame it is there the desk comes in and the view goes to fit it', async () => {
+    const { floor, camera } = await settled(staff(8));
+    const [before, old] = [view(), floor.layout];
+    // Every step of the bake takes a ms.
+    let ms = 0;
+    const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    floor.update(staff(8, 1));
+    const frames = each(() => ({ at: Date.now(), wings: floor.layout?.wings, builds: floor.builds, desks: comingIn().length, moving: camera.moving, view: view() }));
+    watch.mockRestore();
+    const built = frames.findIndex((f) => f.builds === 2);
+    expect(built).toBeGreaterThan(5);
+    expect(frames.slice(0, built).every((f) => f.wings === 0 && f.desks === 0 && !f.moving && f.view.join() === before.join())).toBe(true);
+    expect(old?.desk_slots).toHaveLength(10);
+    expect(floor.layout?.desk_slots.filter((s) => !s.agent_id).map((s) => s.id)).toEqual(Array.from({ length: 9 }, (_, i) => `E${i + 2}`));
+    // The first frame with the new room still has the old view, then there is no jump.
+    expect(frames[built]).toMatchObject({ wings: 1, moving: true, view: before });
+    expect(frames[built + 1].desks).toBe(1);
+    const scales = frames.slice(built).map((f) => f.view[2]);
+    expect(scales.every((s, i) => i === 0 || s < scales[i - 1])).toBe(true);
+    expect(frames[frames.length - 1].at - frames[built].at).toBe(Math.ceil(REFIT_MS / FRAME) * FRAME);
+    expect([camera.fitted, camera.zoom]).toEqual([true, camera.fitZoom]);
+    expect(camera.zoom).toBeLessThan(0.75);
+    expect(floor.builds).toBe(2);
+  });
+
+  // "respecting user zoom if unchanged"
+  it('leaves a view alone that somebody has moved', async () => {
+    const { floor, camera } = await settled(staff(8));
+    floor.look((c) => c.zoomTo(1.25));
+    renderer.run();
+    const before = view();
+    floor.update(staff(8, 1));
+    renderer.run();
+    expect([floor.builds, view(), camera.fitted]).toEqual([2, before, false]);
+  });
+
+  // "Reduced motion skips scale/pan animations and settles immediately."
+  it('is there at once with reduced motion: the frame with the new room is the last one', async () => {
+    const { floor, camera } = await settled(staff(8, 0, { reducedMotion: true }));
+    // Its host says so to the camera.
+    camera.instant = true;
+    floor.update(staff(8, 1, { reducedMotion: true }));
+    const frames = each(() => ({ builds: floor.builds, desks: comingIn().length, moving: camera.moving, zoom: camera.zoom }));
+    expect(frames.filter((f) => f.builds === 2)).toEqual([{ builds: 2, desks: 0, moving: false, zoom: camera.fitZoom }]);
+  });
+
+  it('shows the first floor plan at once, with a wing and somebody who was just hired', async () => {
+    const camera = new Camera();
+    const floor = await open({ camera });
+    floor.update(staff(8, 1));
+    const frames = each(() => ({ builds: floor.builds, desks: comingIn().length, moving: camera.moving, fits: camera.zoom === camera.fitZoom }));
+    expect(frames.filter((f) => f.builds > 0)).toEqual([{ builds: 1, desks: 0, moving: false, fits: true }]);
+  });
+
+  it('shows people at once who were hired while it was out of touch', async () => {
+    const { floor } = await settled(floorModel(officeScene('done', 9, Date.now()), SETTINGS));
+    floor.update(floorModel(officeScene('done', 9, Date.now(), [Date.now() - 60_000]), SETTINGS));
+    expect(renderer.run()).toBe(1);
+    expect(comingIn()).toEqual([]);
+  });
+
+  it('forgets nobody when much happens between two frames', async () => {
+    const { floor } = await settled(staff(9));
+    floor.update(staff(9, 1));
+    floor.update(staff(9, 3));
+    floor.update(staff(9, 3, { selectedId: 'ben' }));
+    renderer.run(3);
+    expect(comingIn()).toHaveLength(3);
+  });
+
+  it('fits the view again when a wing is taken down', async () => {
+    const { floor, camera } = await settled(staff(9));
+    floor.update(staff(8));
+    renderer.run();
+    expect([floor.builds, camera.zoom, camera.moving, floor.layout?.wings]).toEqual([2, 1, false, 0]);
+  });
+
+  it('grows from 8 to 9, 17 and 25 people while everybody walks', { timeout: 30_000 }, async () => {
+    const { floor } = await settled(staff(8));
+    const ids = () => floor.layout!.desk_slots.flatMap((s) => (s.agent_id && s.agent_id !== 'theo' ? [s.agent_id] : []));
+    let most = 0;
+    for (const desks of [9, 17, 25]) {
+      const everybody = ids();
+      for (const [i, agentId] of everybody.entries()) floor.walk({ ...walkBetween(agentId, everybody[(i + 5) % everybody.length]), startedAt: Date.now() });
+      renderer.wait(400);
+      most = Math.max(most, standing().children.filter((c) => c.visible && c.children.length > 8).length);
+      floor.update(staff(desks - 1, 1));
+      renderer.wait(600);
+      expect([floor.pending, floor.layout?.wings]).toEqual([false, (desks - 1) / 8]);
+      // Somebody goes to see the new colleague, in the wing that was not there a moment ago.
+      const [newest] = ids().slice(-1);
+      floor.walk({ ...walkBetween('sam', newest), startedAt: Date.now() });
+      renderer.wait(3 * FRAME);
+      const { goal, stops } = floor.walker('sam')!.trip;
+      const { seat } = floor.layout!.desk_slots.find((s) => s.agent_id === newest)!;
+      // The tile beside the chair. Desks in the wings stand a little off the tiles.
+      expect(Math.hypot(stops[goal].x - seat.x, stops[goal].y - seat.y)).toBeLessThan(1.75);
+      renderer.run(20_000);
+      expect([...everybody, 'sam'].filter((id) => floor.walker(id))).toEqual([]);
+    }
+    expect([floor.builds, most > 8]).toEqual([4, true]);
+    expect(standing().children.filter((c) => c.visible && c.children.length > 8)).toHaveLength(1);
+  });
+
+  const walkBetween = (agentId: string, toAgentId: string) => ({ ...officeScene('live').walks[0], agentId, toAgentId });
 });
 
 // Plan P3.9: "One ticker drives them all, and the canvas renders on demand when nothing animates."

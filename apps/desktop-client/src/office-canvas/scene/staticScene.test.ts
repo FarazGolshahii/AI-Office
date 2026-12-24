@@ -135,10 +135,37 @@ describe('the room', () => {
     expect(standing.every((s) => s.node.destroyed)).toBe(true);
   });
 
-  it('follows the last wish: what was half done for an older one is thrown away', () => {
+  // Desks, people and names are drawn anew in the same frame. Together with a bake that was the
+  // longest of all.
+  it('changes in a frame that bakes nothing, however much time a frame has', () => {
+    const { scene, renderer } = open();
+    scene.setScene(floorLayout(9), 'day', 1);
+    const frames: [builds: number, baked: boolean][] = [];
+    while (scene.pending) {
+      const { length } = renderer.draws;
+      scene.step(renderer.pixi, 10_000);
+      frames.push([scene.builds, renderer.draws.length > length]);
+    }
+    expect(frames).toEqual([
+      [1, false],
+      [1, true],
+      [2, false],
+    ]);
+  });
+
+  /**
+   * How much time each frame has until something happens in the middle of a bake, or between it and
+   * the swap.
+   */
+  const SO_FAR = [
+    ['is half done', Array.from({ length: 30 }, () => 0)],
+    ['is all baked and not yet shown', [0, 10_000]],
+  ] as const;
+
+  it.each(SO_FAR)('follows the last wish: what %s for an older one is thrown away', (_, budgets) => {
     const { scene, renderer } = open();
     scene.setScene(floorLayout(8), 'night', 1);
-    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    for (const budget of budgets) scene.step(renderer.pixi, budget);
     const half = renderer.used.targets.filter((t) => !t.destroyed);
     expect(half.length).toBeGreaterThan(4);
     scene.setScene(floorLayout(16), 'night', 1);
@@ -148,11 +175,11 @@ describe('the room', () => {
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
-  it('bakes nothing when the last wish is what is there already', () => {
+  it.each(SO_FAR)('bakes nothing when the last wish is what is there already, although another %s', (_, budgets) => {
     const { scene, renderer } = open();
     const before = page(scene);
     scene.setScene(floorLayout(8), 'night', 1);
-    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    for (const budget of budgets) scene.step(renderer.pixi, budget);
     scene.setScene(floorLayout(8), 'day', 1);
     expect(scene.pending).toBe(false);
     scene.step(renderer.pixi, 0);
@@ -160,10 +187,10 @@ describe('the room', () => {
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
-  it('starts over when the graphics context is lost during a bake', () => {
+  it.each(SO_FAR)('starts over when the graphics context is lost while the room %s', (_, budgets) => {
     const { scene, renderer } = open();
     scene.setScene(floorLayout(8), 'night', 1);
-    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    for (const budget of budgets) scene.step(renderer.pixi, budget);
     scene.contextRestored();
     const drawn = renderer.draws.length;
     settle(scene, renderer);

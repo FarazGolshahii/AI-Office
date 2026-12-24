@@ -5,9 +5,10 @@
 import { Container, type Graphics, type Sprite } from 'pixi.js';
 import { VISIBLE_STATES, type VisibleState } from '../../design/status';
 import { PAPERS_MAX, type DeskModel } from '../floorModel';
+import { entryScale } from '../growth';
 import { DESK_TOP, MONITOR_TOP } from '../hitTest';
 import { getFloorPalette, getStateColors, type FloorMode, type FloorPalette } from '../palette';
-import { depthKey, ORIGIN, project, rectOutline, type Pt } from '../projection';
+import { depthKey, ORIGIN, project, rectOutline, TH, TW, type Pt } from '../projection';
 import type { Picture } from './bake';
 import type { Standing } from './depthLayer';
 import { blur, ellipse, softSprite } from './glows';
@@ -118,12 +119,25 @@ export function deskPictures(mode: FloorMode): Picture[] {
   ];
 }
 
+/** Shows as much of something as there is, 0 … 1. */
+export function appear(node: Container, share: number): void {
+  node.alpha = share;
+  node.visible = share > 0;
+}
+
+/** From a desk's far corner to the middle of where it stands, in px. */
+const MIDDLE: Pt = [0.5 * TW, 1.5 * TH];
+
 /** A desk and its chair on the floor. */
 export class Workplace {
   readonly desk: Standing = { node: new Container(), k: 0 };
   readonly chair: Standing = { node: new Container(), k: 0 };
   /** Whoever works here sits between the seat of the chair and its back. */
   readonly seat = new Container();
+  /** All there is of an open desk. */
+  private readonly outline: Sprite;
+  /** A desk with everything on it and over it. */
+  private readonly set = new Container();
   private readonly table: Sprite;
   private readonly papers: Sprite;
   /** Over a desk that needs you. */
@@ -132,11 +146,16 @@ export class Workplace {
   private readonly light = this.beacon.addChild(new Container());
 
   constructor(private readonly prints: Prints) {
-    this.table = prints.sprite('desk-open');
+    this.outline = prints.sprite('desk-open');
+    this.table = prints.sprite('desk-idle');
     this.papers = prints.sprite('papers-1');
     this.light.addChild(prints.sprite('beacon-glow'), prints.sprite('beacon'));
     this.beacon.addChild(prints.sprite('beacon-shine'));
-    this.desk.node.addChild(this.table, this.papers, this.beacon);
+    this.set.addChild(this.table, this.papers, this.beacon);
+    // It grows from where it stands, as the chair does.
+    this.set.pivot.set(...MIDDLE);
+    this.set.position.set(...MIDDLE);
+    this.desk.node.addChild(this.outline, this.set);
     this.chair.node.addChild(prints.sprite('chair-seat'), this.seat, prints.sprite('chair-back'));
   }
 
@@ -145,11 +164,23 @@ export class Workplace {
     this.desk.k = depthKey(x + 1, y + 0.5);
     this.chair.node.position.set(...project(seat.x, seat.y));
     this.chair.k = depthKey(seat.x, seat.y);
-    this.prints.show(this.table, `desk-${state ?? 'open'}`);
+    if (state) this.prints.show(this.table, `desk-${state}`);
     if (papers > 0) this.prints.show(this.papers, `papers-${papers}`);
     this.papers.visible = papers > 0;
     this.beacon.visible = state === 'error';
-    this.chair.node.visible = state !== null;
+    this.enter(state ? 1 : 0);
+  }
+
+  /**
+   * Shows this much of the desk and of whoever works here, 0 … 1. The rest is the outline of an
+   * open desk.
+   */
+  enter(share: number): void {
+    appear(this.outline, 1 - share);
+    for (const node of [this.set, this.chair.node]) {
+      appear(node, share);
+      node.scale.set(entryScale(share));
+    }
   }
 
   /** How bright the beacon is right now, 0 … 1. */

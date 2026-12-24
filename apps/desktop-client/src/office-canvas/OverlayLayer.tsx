@@ -11,6 +11,7 @@ import type { Hotspot } from '../protocol';
 import { tintInk } from '../stores/selectors';
 import type { Camera } from './camera';
 import type { FloorModel, PersonModel } from './floorModel';
+import { justHired } from './growth';
 import {
   CHIPS_TOUCH_BELOW,
   consultLine,
@@ -85,6 +86,9 @@ export function OverlayLayer(props: OverlayLayerProps) {
 
   const followers = new Set<() => void>();
   let version = -1;
+  /** Whoever was here when the layer came is simply there. */
+  let opened = false;
+  onMount(() => (opened = true));
 
   const follow = () => {
     const { camera } = props;
@@ -124,6 +128,8 @@ export function OverlayLayer(props: OverlayLayerProps) {
     const agent = kept(() => props.data.agents[row.id]);
     const person = kept(() => people().get(row.id));
     const [errand, setErrand] = createSignal<Errand>();
+    /** Somebody who was just hired comes in, as their desk does. */
+    const comesIn = opened && justHired(person().hired, Date.now());
     const text = createMemo(() => nameText(props.data, agent(), person().selected, errand()));
 
     onMount(() => {
@@ -152,6 +158,7 @@ export function OverlayLayer(props: OverlayLayerProps) {
           row.ref?.(button);
         }}
         style={{ '--floor-ring': statusVar(person().state) }}
+        data-new={comesIn ? 'true' : undefined}
         aria-pressed={person().selected}
         onClick={() => props.onPick(row.id)}
         onMouseEnter={() => setHushed(false)}

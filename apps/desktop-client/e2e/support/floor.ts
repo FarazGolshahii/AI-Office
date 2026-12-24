@@ -14,6 +14,12 @@ export const FLOOR = '/__ds/floor';
 
 export const stageOf = (page: Page): Locator => page.getByRole('region', { name: 'Office floor' });
 
+/**
+ * To compare two pictures byte by byte: Chrome does not paint the gradient behind the canvas in
+ * quite the same colours every time.
+ */
+export const onWhite = (stage: Locator) => stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
+
 /** Opens the page and waits until the room is on the floor. What lies over the canvas is out of sight, unless a test asks for it. */
 export async function openFloor(page: Page, theme: 'day' | 'night' = 'day', names: 'Shown' | 'Hidden' = 'Hidden'): Promise<Locator> {
   await page.goto(`/#${FLOOR}`);
@@ -30,13 +36,14 @@ export async function choose(page: Page, group: string, button: string): Promise
   await settled(page);
 }
 
-/** Waits until the canvas shows the room as it was last asked for. */
+/** Waits until the canvas shows the room as it was last asked for, and the view is at rest. */
 export async function settled(page: Page): Promise<void> {
   // The page learns of a change in the frame after it.
   await frames(page);
   const stage = stageOf(page);
   await expect(stage).toHaveAttribute('data-state', 'ready');
   await expect(stage).toHaveAttribute('data-pending', 'false');
+  await expect(stage).toHaveAttribute('data-moving', 'false');
   await frames(page);
 }
 
@@ -61,6 +68,12 @@ export class StillOffice {
   /** Lets this many ms go by on the office's clock. */
   async wait(ms: number): Promise<void> {
     await this.page.clock.setFixedTime((this.now += ms));
+  }
+
+  /** Lets a round go by: whoever came in is there, and every pulse and light is where it began. */
+  async rest(): Promise<void> {
+    await this.wait(ROUND);
+    await settled(this.page);
   }
 
   /** Shows a scene `walked` ms after its walks began, with all its signals at rest. */

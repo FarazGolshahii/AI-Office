@@ -122,6 +122,24 @@ describe('names and chips', () => {
     expect(buttons().filter((b) => b.tabIndex !== 0 || b.type !== 'button')).toEqual([]);
   });
 
+  // Plan P3.8: the desk of a new colleague fades in, and so does their name.
+  it('come in with somebody who was just hired, and with nobody else', () => {
+    vi.spyOn(Date, 'now').mockImplementation(() => NOW);
+    const team = (...hires: number[]) => officeScene('done', 8, NOW, hires);
+    const [office, setOffice] = createSignal(team(NOW));
+    const { layer, button } = show(office);
+    const comingIn = () => [...layer.querySelectorAll('[data-new]')].map(nameOf).map((name) => name.split(',')[0]);
+    // Whoever is there when the layer comes, is there.
+    expect([comingIn(), button('Ana').isConnected]).toEqual([[], true]);
+    // Out of touch for a minute: Ben was hired in the meantime, and Chloe only now.
+    setOffice(team(NOW, NOW - 60_000, NOW - 40));
+    expect([comingIn(), button('Ben').isConnected]).toEqual([['Chloe'], true]);
+    // Her name comes in once, whatever changes later.
+    const before = button('Chloe');
+    setOffice(team(NOW, NOW - 60_000, NOW - 40, NOW));
+    expect([button('Chloe'), comingIn()]).toEqual([before, ['Chloe', 'Diego']]);
+  });
+
   it('pick, hire and open', () => {
     const { button, asked } = show(() => officeScene('kickoff', 8, NOW));
     for (const name of ['Kai', 'Hire someone for open desk B4', 'Sandbox', 'Your desk', 'Sprint board', 'Library']) button(name).click();

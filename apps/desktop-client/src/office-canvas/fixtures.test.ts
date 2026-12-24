@@ -4,9 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { AGENT_STATE_TO_VISIBLE } from '../design/status';
-import { agentsInOrder } from '../stores/selectors';
+import { agentActivity, agentsInOrder } from '../stores/selectors';
 import { BASE_COLUMNS, BOARD_STATION, CEO_DESK, floorLayout, floorLayoutFor, OFFICE_SCENES, officeScene, ROWS, WINDOWS, WING_CAPACITY, WING_START_X, WING_WIDTH } from './fixtures';
 import { floorModel } from './floorModel';
+import { justHired } from './growth';
 import { artboardParts, repoFile } from './testing';
 
 /** The generator without its own unit tests. */
@@ -131,6 +132,14 @@ describe('the scenes', () => {
       const source = scripted.includes(words) ? golden : engine;
       expect(source).toContain(`"${scripted.includes(words) ? words.replace('{}', 'TSK-108') : words}"`);
     }
+  });
+
+  it('have a team that has been there for a moment: only who was just hired is new, and nobody has been idle for minutes', () => {
+    const now = Date.UTC(2026, 0, 5, 9);
+    const office = officeScene('kickoff', 9, now, [now - 100]);
+    const people = Object.values(office.agents);
+    expect(people.filter((a) => justHired(a.created_at, now)).map((a) => a.name)).toEqual(['Ben']);
+    expect([...new Set(people.map((a) => agentActivity(office, a, now)))]).toEqual(['Free', 'Watching 0 tasks']);
   });
 
   it('fill as many desks as they are asked to, all with different people', () => {
