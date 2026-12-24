@@ -17,6 +17,8 @@ export const ZOOM_STEP_MS = 240;
 const ROOM = floorBounds(ROOM_W, ROOM_H);
 /** Main never draws the base room wider than this, in CSS px. */
 const ROOM_MAX_WIDTH = 1080;
+/** The largest size anything is ever drawn at, in CSS px per world px. */
+export const SCALE_MAX = (ROOM_MAX_WIDTH / ROOM.w) * ZOOM_MAX;
 /** How far the floor may be dragged past its resting place, as a share of the smaller of floor and stage. */
 const PAN_SLACK = 0.12;
 /** Two zoom levels closer than this are the same step. */

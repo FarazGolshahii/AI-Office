@@ -3,7 +3,7 @@
 // cannot lose the floor, and the one transform the HTML overlay follows.
 
 import { describe, expect, it } from 'vitest';
-import { Camera, wheelFactor, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, ZOOM_STEP_MS } from './camera';
+import { Camera, SCALE_MAX, wheelFactor, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, ZOOM_STEP_MS } from './camera';
 import { floorBounds, project, type Bounds } from './projection';
 import { random } from './testing';
 
@@ -49,6 +49,14 @@ describe('fitting', () => {
     const c = camera(ROOM, [1900, 1200]);
     expect(ROOM.w * c.scale).toBeCloseTo(1080, 9);
     expect(c.zoom).toBe(1);
+  });
+
+  it('never draws anything larger than the baked pictures are made for', () => {
+    for (const floor of [ROOM, ...WINGS]) {
+      const c = camera(floor, [3000, 2000]);
+      c.zoomTo(9);
+      expect(c.scale).toBeCloseTo(SCALE_MAX, 9);
+    }
   });
 
   it('opens a larger office below zoom 1, so that all of it shows', () => {

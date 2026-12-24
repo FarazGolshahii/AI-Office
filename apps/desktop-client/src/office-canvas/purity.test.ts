@@ -17,6 +17,7 @@ const PURE = [
   'camera.ts',
   'easing.ts',
   'fixtures.ts',
+  'floorModel.ts',
   'frameGate.ts',
   'hitTest.ts',
   'palette.ts',
@@ -25,6 +26,7 @@ const PURE = [
   'pathfinding/reservations.ts',
   'pathfinding/walker.ts',
   'projection.ts',
+  'scene/pagePlan.ts',
 ];
 
 const read = (file: string) => readFileSync(join(DIR, file), 'utf8');
