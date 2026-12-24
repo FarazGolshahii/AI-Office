@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES } from '../design/status';
-import { avatarAppearance, DAY_PALETTE, getFloorPalette, getStateColors, NIGHT_PALETTE, NIGHT_STATE_COLORS, parseColor, shirtColour, shirtShades, STATE_COLORS } from './palette';
+import { avatarAppearance, DAY_PALETTE, getFloorPalette, getStateColors, NIGHT_PALETTE, NIGHT_STATE_COLORS, opaqueOn, parseColor, shirtColour, shirtShades, STATE_COLORS } from './palette';
 import { artboardTables, random } from './testing';
 
 /** The artboard's colours for its HTML labels, which are not painted on the canvas. */
@@ -42,6 +42,15 @@ describe('floor palettes', () => {
     expect(Object.isFrozen(STATE_COLORS.idle)).toBe(true);
     expect(Object.isFrozen(NIGHT_STATE_COLORS)).toBe(true);
     expect(Object.isFrozen(getStateColors('night').paused)).toBe(true);
+  });
+});
+
+describe('opaqueOn', () => {
+  it('gives the colour a translucent one has on its ground', () => {
+    expect(opaqueOn('rgba(0,0,0,0.5)', '#FFFFFF')).toBe('#808080');
+    expect(opaqueOn('rgba(255,0,0,0.25)', '#0000FF')).toBe('#4000bf');
+    expect(opaqueOn('#123456', '#FFFFFF')).toBe('#123456');
+    expect(opaqueOn('rgba(9,9,9,0)', '#0A0B0C')).toBe('#0a0b0c');
   });
 });
 

@@ -32,6 +32,18 @@ export interface Artboard {
   bubbleTop: string;
 }
 
+/** The same shapes, sorted by what they show. */
+export interface ArtboardParts {
+  /** The slab and its shadow, the floor and its grid. */
+  base: ArtboardShape[];
+  /** On the floor: light from the windows, your office, the rug, then halos and routes. */
+  dec: ArtboardShape[];
+  /** Walls, windows and the sprint board with its cards. */
+  wl: ArtboardShape[];
+  /** What stands on the floor, with its painter's key, in the order the script makes it. */
+  objs: { k: number; sh: ArtboardShape[] }[];
+}
+
 /** The tables and constants inside the artboard's script. */
 export interface ArtboardTables {
   C: Record<string, string | number | string[]>;
@@ -53,10 +65,16 @@ interface Component {
 
 function loadComponent(): new () => Component {
   const script = /<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/.exec(repoFile('design/Office-Iso.dc.html'))?.[1];
-  // The tables are locals of `renderVals`; this hands them out just before it starts drawing.
-  const start = 'const base = [], dec = []';
-  if (!script?.includes(start)) throw new Error('Office-Iso.dc.html no longer has the script these tests read');
-  const code = script.replace(start, `if (this.props.tables) return { C, ST, PPL, P, FW, FD, HW }; ${start}`);
+  // The tables and lists are locals of `renderVals`; this hands them out just before it starts
+  // drawing, and just before it sorts what it has drawn.
+  let code = script ?? '';
+  for (const [at, wanted, names] of [
+    ['const base = [], dec = []', 'tables', 'C, ST, PPL, P, FW, FD, HW'],
+    ['objs.sort(', 'parts', 'base, dec, wl, objs'],
+  ]) {
+    if (code.split(at).length !== 2) throw new Error('Office-Iso.dc.html no longer has the script these tests read');
+    code = code.replace(at, `if (this.props.${wanted}) return { ${names} }; ${at}`);
+  }
   return new Function('DCLogic', `${code}; return Component;`)(class {}) as new () => Component;
 }
 
@@ -71,6 +89,10 @@ function run(props: Record<string, unknown>): unknown {
 /** Everything the artboard paints for one scene. */
 export function artboard(scene: ArtboardScene, theme: ArtboardTheme, selected = ''): Artboard {
   return run({ scene, theme, selected }) as Artboard;
+}
+
+export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme): ArtboardParts {
+  return run({ scene, theme, parts: true }) as ArtboardParts;
 }
 
 export function artboardTables(theme: ArtboardTheme): ArtboardTables {

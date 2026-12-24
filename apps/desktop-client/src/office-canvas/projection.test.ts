@@ -2,7 +2,7 @@
 // The projection of plan P3.2, checked against the artboard it comes from (Office-Iso).
 
 import { describe, expect, it } from 'vitest';
-import { boxOutline, contains, depthKey, floorBounds, project, rectOutline, ROOM_H, ROOM_W, unproject, WALL, type Outline } from './projection';
+import { boxOutline, contains, depthKey, floorBounds, project, reach, rectOutline, ROOM_H, ROOM_W, unproject, WALL, type Outline } from './projection';
 import { artboardTables, random } from './testing';
 
 /** The room with zero to three wings (ADR-0008). */
@@ -123,6 +123,36 @@ describe('outlines', () => {
     }
     expect(wrong).toEqual([]);
     expect(inside).toBeGreaterThan(2000);
+  });
+
+  it('knows how far an outline reaches across a band, in either direction', () => {
+    const rnd = random(7);
+    const wrong: unknown[] = [];
+    let beside = 0;
+    for (let i = 0; i < 300; i++) {
+      const box = boxOutline(rnd() * 20, rnd() * 12, 0.1 + rnd() * 6, 0.1 + rnd() * 6, rnd() * 150, rnd() * 20);
+      const along = i % 2 === 0 ? 0 : 1;
+      const from = project(rnd() * 22, rnd() * 14)[along];
+      const to = i % 5 === 0 ? from : from + rnd() * 90;
+      // Every point of the outline, a hundredth of an edge at a time, and those on the band's edges.
+      const seen: number[] = [];
+      box.forEach((a, n) => {
+        const b = box[(n + 1) % box.length];
+        const steps = Array.from({ length: 101 }, (_, k) => k / 100);
+        for (const limit of [from, to]) steps.push((limit - a[along]) / (b[along] - a[along]));
+        for (const t of steps.filter((v) => v >= 0 && v <= 1)) {
+          const at = a[along] + (b[along] - a[along]) * t;
+          if (at >= from - 1e-9 && at <= to + 1e-9) seen.push(a[1 - along] + (b[1 - along] - a[1 - along]) * t);
+        }
+      });
+      const [least, greatest] = reach(box, along, from, to);
+      if (seen.length === 0) beside++;
+      const right = seen.length === 0 ? least > greatest : Math.abs(least - Math.min(...seen)) < 1e-6 && Math.abs(greatest - Math.max(...seen)) < 1e-6;
+      if (!right) wrong.push({ box, along, from, to, least, greatest });
+    }
+    expect(wrong).toEqual([]);
+    expect(beside).toBeGreaterThan(30);
+    expect(beside).toBeLessThan(200);
   });
 
   it('works for outlines with a notch, whichever way round they are given', () => {

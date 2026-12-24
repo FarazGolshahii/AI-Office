@@ -3,7 +3,16 @@
 
 .floor-lab__controls {
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+}
+
+.floor-lab__choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-secondary);
+  font: 500 12.5px/1 var(--font-ui);
 }
 
 .floor-lab__stage {
