@@ -1,10 +1,12 @@
-// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1): which renderer
-// runs, under which policy, when it draws, and that it leaves nothing behind.
+// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3): which
+// renderer runs, under which policy, when it draws, when it builds its room, and that it leaves
+// nothing behind.
 
+import type { Locator } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { frames, goTo } from '../support/app';
-import { ANY_GRAPHICS, FLOOR, openFloor, stageOf } from '../support/floor';
-import { countGpu } from '../support/gpu';
+import { ANY_GRAPHICS, choose, FLOOR, openFloor, settled, stageOf } from '../support/floor';
+import { countGpu, type GpuCounts } from '../support/gpu';
 import { expect, test } from '../support/test';
 
 test.use({ launchOptions: ANY_GRAPHICS });
@@ -12,8 +14,28 @@ test.use({ launchOptions: ANY_GRAPHICS });
 /** Another page of the same app. */
 const ELSEWHERE = '/__ds/foundations';
 
-/** In the page: opens the floor, leaves it the moment its renderer gets to `state`, and gives the state it was left in. */
-async function visit([floor, state, elsewhere]: string[]): Promise<string | undefined> {
+/** What a page keeps, without the counts that only ever grow. */
+const kept = ({ contexts, webgl1Contexts, objects, memory, listeners, observers }: GpuCounts) => ({
+  contexts,
+  webgl1Contexts,
+  objects,
+  memory,
+  listeners,
+  observers,
+});
+
+/** How often the floor has built its room. */
+const builds = async (stage: Locator) => Number(await stage.getAttribute('data-builds'));
+
+/** Moments of the floor's life, and what its page says in each: PixiJS starts, the room is being built, all is there. */
+const MOMENTS = [
+  ['[data-state="starting"]', { state: 'starting' }],
+  ['[data-pending="true"]', { state: 'ready', pending: 'true', builds: '0' }],
+  ['[data-builds="1"]', { state: 'ready', pending: 'false', builds: '1' }],
+] as const;
+
+/** In the page: opens the floor, leaves it the moment `selector` finds it, and gives what it said then. */
+async function visit([floor, selector, elsewhere]: string[]): Promise<Record<string, string | undefined>> {
   const go = (route: string) => {
     location.hash = route;
     // The browser reports the change a little later. PixiJS could be ready by then.
@@ -22,17 +44,17 @@ async function visit([floor, state, elsewhere]: string[]): Promise<string | unde
   go(floor);
   const stage = await new Promise<HTMLElement>((found) => {
     const look = () => {
-      const el = document.querySelector<HTMLElement>(`[data-state="${state}"]`);
+      const el = document.querySelector<HTMLElement>(selector);
       if (!el) return;
       observer.disconnect();
       found(el);
     };
     const observer = new MutationObserver(look);
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'data-pending', 'data-builds'] });
   });
   go(elsewhere);
   while (stage.isConnected) await new Promise((r) => setTimeout(r));
-  return stage.dataset.state;
+  return { ...stage.dataset };
 }
 
 test('runs on WebGL2 under the content policy of the packaged app', async ({ page }) => {
@@ -81,17 +103,72 @@ test('draws nothing while nothing moves', async ({ page }) => {
   const before = await counts();
   expect(before.draws).toBeGreaterThan(0);
   await page.waitForTimeout(1000);
-  const idle = await counts();
-  expect([idle.draws - before.draws, idle.frames - before.frames]).toEqual([0, 0]);
+  expect(await counts()).toEqual(before);
 
   const keepDrawing = page.getByRole('button', { name: 'Keep drawing' });
   await keepDrawing.click();
-  await expect.poll(async () => (await counts()).draws - idle.draws).toBeGreaterThan(20);
+  await expect.poll(async () => (await counts()).draws - before.draws).toBeGreaterThan(20);
   await keepDrawing.click();
   await frames(page);
   const after = await counts();
   await page.waitForTimeout(500);
   expect(await counts()).toEqual(after);
+});
+
+// Plan P3.3: "Static geometry is cached and NOT redrawn every animation frame."
+test('draws the room from one texture: a move of the camera sends nothing to the graphics card', async ({ page }) => {
+  const counts = await countGpu(page);
+  const stage = await openFloor(page);
+  const before = await counts();
+  await choose(page, 'Zoom', 'In');
+  await page.waitForTimeout(400);
+  const after = await counts();
+  // One draw call for each frame of the 240 ms it takes.
+  expect(after.draws - before.draws).toBeGreaterThan(3);
+  expect(after.draws - before.draws).toBeLessThanOrEqual(17);
+  expect(after.uploads - before.uploads).toBe(0);
+  expect(await builds(stage)).toBe(1);
+  // And then it rests.
+  await page.waitForTimeout(500);
+  expect(await counts()).toEqual(after);
+});
+
+// Plan P3.3: "rebuilt only when layout or theme changes", "Rack LEDs reflect `runners_busy` without
+// rebuilding the static wall/floor cache", "Rebuilds cleanly on theme toggle (…), wing expansion".
+test('builds the room once for each change of it, for nothing else, and keeps nothing of the old one', async ({ page }) => {
+  const counts = await countGpu(page);
+  const stage = await openFloor(page);
+  const [first, picture] = [await counts(), await stage.screenshot()];
+  const built = async (group: string, button: string) => {
+    const before = await builds(stage);
+    await choose(page, group, button);
+    return (await builds(stage)) - before;
+  };
+  for (const [group, button] of [
+    ['Board', 'Done'],
+    ['Board', 'Kickoff'],
+    ['Builds running', '2'],
+    ['Builds running', '0'],
+    ['Theme', 'Day'],
+    ['People', '8'],
+  ]) {
+    expect(await built(group, button), `${group}: ${button}`).toBe(0);
+  }
+  for (let round = 0; round < 3; round++) {
+    for (const [group, button] of [
+      ['Theme', 'Night'],
+      ['People', '16'],
+      ['Theme', 'Day'],
+      ['People', '32'],
+      ['People', '8'],
+    ]) {
+      expect(await built(group, button), `${group}: ${button}`).toBe(1);
+    }
+  }
+  await choose(page, 'Board', 'Working');
+  await choose(page, 'Builds running', '1');
+  expect(kept(await counts())).toEqual(kept(first));
+  expect((await stage.screenshot()).equals(picture)).toBe(true);
 });
 
 test('keeps to the size of its container and is never shown empty', async ({ page }) => {
@@ -117,6 +194,7 @@ test('keeps to the size of its container and is never shown empty', async ({ pag
   });
   await frames(page);
   expect((await counts()).blanks).toBe(0);
+  expect(await builds(stage)).toBe(1);
 });
 
 test('comes back as it was after the graphics context was lost', async ({ page }) => {
@@ -131,16 +209,15 @@ test('comes back as it was after the graphics context was lost', async ({ page }
   const beforeCounts = await counts();
   expect(beforeCounts.webgl1Contexts).toBe(0);
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 1; i <= 5; i++) {
     await context.evaluate((c) => c.loseContext());
     await expect(stage).toHaveAttribute('data-state', 'lost');
     const pausedDraws = (await counts()).draws;
     await page.waitForTimeout(150);
     expect((await counts()).draws).toBe(pausedDraws);
     await context.evaluate((c) => c.restoreContext());
-    await expect(stage).toHaveAttribute('data-state', 'ready');
-    await expect(stage).toHaveAttribute('data-rebakes', String(i + 1));
-    await frames(page);
+    await settled(page);
+    expect(await builds(stage)).toBe(1 + i);
     expect((await stage.screenshot()).equals(before)).toBe(true);
     const afterRestore = (await counts()).draws;
     await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
@@ -153,18 +230,16 @@ test('gives everything back when the page is left, thirty times', async ({ page 
   const counts = await countGpu(page);
   await openFloor(page);
   await goTo(page, ELSEWHERE, (p) => p.locator('#fd-color'));
-  const empty = await counts();
-  expect(empty).toMatchObject({ contexts: 0, objects: 0 });
+  const empty = kept(await counts());
+  expect(empty).toMatchObject({ contexts: 0, objects: 0, memory: 0 });
   for (let i = 0; i < 30; i++) {
-    // Every third time the page is left while PixiJS is still starting.
-    const until = i % 3 ? 'ready' : 'starting';
-    const last = await page.evaluate(visit, [FLOOR, until, ELSEWHERE]);
-    expect(last).toBe(until);
+    const [selector, said] = MOMENTS[i % MOMENTS.length];
+    expect(await page.evaluate(visit, [FLOOR, selector, ELSEWHERE])).toEqual(said);
     await expect(stageOf(page)).toHaveCount(0);
   }
   await expect.poll(async () => (await counts()).contexts).toBe(0);
   const after = await counts();
-  expect({ ...after, draws: 0, frames: 0 }).toEqual({ ...empty, draws: 0, frames: 0 });
+  expect(kept(after)).toEqual(empty);
   // Nothing goes on in the background either.
   await page.waitForTimeout(300);
   expect(await counts()).toEqual(after);

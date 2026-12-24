@@ -289,6 +289,13 @@ export function parseColor(cssColor: string): ParsedColor {
 
 const toCss = (channels: readonly number[]) => `#${channels.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 
+/** The opaque colour that looks like a translucent `css` on an opaque `ground`. */
+export function opaqueOn(css: string, ground: string): string {
+  const { hex, alpha } = parseColor(css);
+  const under = parseColor(ground).hex;
+  return toCss([16, 8, 0].map((shift) => ((hex >> shift) & 255) * alpha + ((under >> shift) & 255) * (1 - alpha)));
+}
+
 /** A saturated shirt colour from the identity tint (Office-Iso: "a saturated version of the tint"). */
 // British spelling intentionally mirrors `shirtColour` in `FloorStage.tsx`.
 export function shirtColour(tint: string): string {
