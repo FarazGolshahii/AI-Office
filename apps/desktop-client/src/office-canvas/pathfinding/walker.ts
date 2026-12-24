@@ -38,11 +38,11 @@ export interface Walker {
   away: number;
   /** Stops behind them plus the share of the step they are on. */
   walked: number;
+  /** A visit without walking: with reduced motion, or for somebody who is walled in. */
+  readonly fade: boolean;
 }
 
 interface Active extends Walker {
-  /** A visit without walking. */
-  readonly fade: boolean;
   /** Set when the walk had to stop: since when, and how much of them was away then. */
   stop: { at: number; away: number } | null;
 }
@@ -125,7 +125,7 @@ export class WalkController {
 
   /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
   update(now: number): boolean {
-    for (const [id, w] of this.active) if (!advance(w, now)) this.active.delete(id);
+    for (const w of this.active.values()) if (!advance(w, now)) this.active.delete(w.walk.agentId);
     if (!this.active.size) this.table.clear();
     this.startNext(now);
     return this.active.size > 0 || this.queue.length > 0;
@@ -178,7 +178,8 @@ export class WalkController {
   /** Ends a walk where it is. The tile under the walker stays theirs until they have faded away. */
   private stop(agentId: string, now: number): void {
     const w = this.active.get(agentId);
-    if (!w || w.stop) return;
+    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is there again.
+    if (!w || (w.stop && w.stop.at <= now)) return;
     const away = advance(w, now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.
     if (away && w.fade && w.phase === 'home') return;

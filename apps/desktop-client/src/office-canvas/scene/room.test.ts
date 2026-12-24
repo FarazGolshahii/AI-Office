@@ -10,7 +10,7 @@ import { artboardParts, artboardTables } from '../testing';
 import { BoardWall } from './boardWall';
 import { RackLeds } from './racks';
 import { scenePictures, slabShadow } from './room';
-import { difference, drawnBy, paintedBy } from './testing';
+import { difference, drawnBy, NONE, paintedBy } from './testing';
 
 const MODES: readonly FloorMode[] = ['day', 'night'];
 const BOARD: Record<BoardColumn, number> = { backlog: 4, ready: 2, in_progress: 2, in_review: 2, blocked: 1, done: 6 };
@@ -58,7 +58,7 @@ describe.each(MODES)('the room by %s', (mode) => {
     const opaque = parseColor(opaqueOn(C.grid, C.floor)).hex;
     const wanted = theirs.map((s) => (s.kind === 'line' && s.colour === grid.hex && s.opacity === grid.alpha ? { ...s, colour: opaque, opacity: 1 } : s));
     expect(wanted.filter((s) => s.colour === opaque)).toHaveLength(17 + 12);
-    expect(difference(ours, wanted)).toEqual({ extra: [], missing: [] });
+    expect(difference(ours, wanted)).toEqual(NONE);
   });
 
   it.each(STANDING.map((ids, i) => [ids.join(' and '), ids, i] as const).filter(([name]) => name))('has the drawing’s %s', (_, ids, i) => {
@@ -69,6 +69,6 @@ describe.each(MODES)('the room by %s', (mode) => {
       leds.setRunners(1);
       ours.push(...drawnBy(leds.node));
     }
-    expect(difference(ours, paintedBy(parts.objs[i].sh))).toEqual({ extra: [], missing: [] });
+    expect(difference(ours, paintedBy(parts.objs[i].sh))).toEqual(NONE);
   });
 });

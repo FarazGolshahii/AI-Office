@@ -210,6 +210,20 @@ describe('planVisit', () => {
     expect(second?.stops[1].arrive).toBe(80);
   });
 
+  it('stands on the side the visitor comes from, where a walk ends, too', () => {
+    const floor = office(8);
+    const x = floor.places.get('B2')?.x ?? 0;
+    for (const [from, side] of [
+      ['B1', -1.5],
+      ['B3', 1.5],
+    ] as const) {
+      const r = request(floor, from, 'B2');
+      const [walk, visit] = [planTrip(r), planVisit({ ...r, stepMs: 80 })];
+      expect([from, (visit?.stops[1].x ?? 0) - x]).toEqual([from, side]);
+      expect(visit?.stops[1].tile).toBe(walk?.stops[walk.goal].tile);
+    }
+  });
+
   it('waits for a tile when all of them are taken', () => {
     const floor = drawn(['#a#', '...', '#b#', '#.#']);
     const r = request(floor, 'a', 'b', { stepMs: 80 });

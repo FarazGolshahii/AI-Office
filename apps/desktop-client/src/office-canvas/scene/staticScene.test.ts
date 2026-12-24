@@ -2,7 +2,7 @@
 // When the room is baked and when it is not (plan P3.3: "rebuilt only when layout or theme
 // changes"; "rebuilds cleanly on theme toggle, wing expansion, and WebGL context restore").
 
-import { Graphics, Sprite } from 'pixi.js';
+import { Graphics, Sprite, type Container } from 'pixi.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyLayout } from '../../data/state';
 import type { FloorLayout } from '../../protocol';
@@ -11,6 +11,9 @@ import { floorLayout, floorLayoutFor } from '../fixtures';
 import type { BoardCounts } from '../floorModel';
 import type { FloorMode } from '../palette';
 import { project } from '../projection';
+import { avatarPictures } from './avatars';
+import { deskPictures } from './desks';
+import { routePictures } from './routes';
 import { StaticScene } from './staticScene';
 import { drawnBy, RecordingRenderer } from './testing';
 
@@ -48,6 +51,8 @@ function settle(scene: StaticScene, renderer: RecordingRenderer): number {
 
 /** The page the room is shown from. */
 const page = (scene: StaticScene) => (scene.back.children[1] as Sprite).texture.source;
+/** Where a sprite is drawn: its left and top edge, width and height. */
+const place = (s: Sprite) => [s.x - s.anchor.x * s.width, s.y - s.anchor.y * s.height, s.width, s.height];
 const cards = (scene: StaticScene) => drawnBy(scene.back.children[scene.back.children.length - 1] as Graphics).length;
 
 describe('the room', () => {
@@ -95,7 +100,7 @@ describe('the room', () => {
     ['cards on the board', (s) => s.setBoard({ ...COUNTS, done: 2 })],
     ['a build in the sandbox', (s) => s.setRunners(2)],
     ['blinking lights', (s) => s.setBrightness(0.4)],
-    ['zoom', (s) => s.setScale(0.2)],
+    ['zoom', (s) => s.prints.setScale(0.2)],
   ])('is not baked again for %s', (_, change) => {
     const { scene, renderer } = open();
     scene.setBoard(COUNTS);
@@ -131,12 +136,12 @@ describe('the room', () => {
     scene.setScene(floorLayout(8), 'night', 1);
     for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
     const half = renderer.used.targets.filter((t) => !t.destroyed);
-    expect(half.length).toBeGreaterThan(2);
+    expect(half.length).toBeGreaterThan(4);
     scene.setScene(floorLayout(16), 'night', 1);
     settle(scene, renderer);
     expect(scene.builds).toBe(2);
-    // The page and its half-size copy, and nothing of the older ones.
-    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+    // The page of the room, that of desks and people, their half-size copies, and nothing of the older ones.
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
   it('bakes nothing when the last wish is what is there already', () => {
@@ -148,7 +153,7 @@ describe('the room', () => {
     expect(scene.pending).toBe(false);
     scene.step(renderer.pixi, 0);
     expect([scene.builds, page(scene)]).toEqual([1, before]);
-    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
   it('starts over when the graphics context is lost during a bake', () => {
@@ -169,6 +174,25 @@ describe('the room', () => {
     scene.setRunners(2);
     expect(cards(scene)).toBe(0);
     expect(scene.blinks).toBe(false);
+  });
+});
+
+describe('what everything else on the floor is made of', () => {
+  it.each(['day', 'night'] as const)('is baked with the room, in the light of the %s', (mode) => {
+    const renderer = new RecordingRenderer();
+    const coloursOf = (drawings: readonly Container[]) => drawings.flatMap((d) => (d instanceof Graphics ? drawnBy(d).map((s) => s.colour) : []));
+    const baked = new Set<unknown>();
+    renderer.onDraw = ({ children }) => {
+      for (const colour of coloursOf(children)) baked.add(colour);
+    };
+    const scene = new StaticScene();
+    scene.setScene(floorLayout(8), mode, 1);
+    settle(scene, renderer);
+    for (const pictures of [deskPictures, avatarPictures, routePictures]) {
+      const missing = (light: FloorMode) => coloursOf(pictures(light).flatMap(({ parts }) => parts.map((draw) => draw()))).filter((c) => !baked.has(c));
+      expect(missing(mode)).toEqual([]);
+      expect(missing(mode === 'day' ? 'night' : 'day')).not.toEqual([]);
+    }
   });
 });
 
@@ -222,33 +246,33 @@ describe('what stands in the room', () => {
       ...[0.5, 1.5, 2.5, 3.3].map((x) => ({ k: 14.4 + x + 3.6, x: project(14.4 + x, 3.6)[0] })),
     ];
     for (const { k, x } of panes) {
-      const pane = scene.standing.find((s) => Math.abs(s.k - k) < 1e-9)!.node.children[0];
-      expect(Math.abs(pane.x + pane.width / 2 - x)).toBeLessThan(2);
+      const [left, , width] = place(scene.standing.find((s) => Math.abs(s.k - k) < 1e-9)!.node.children[0] as Sprite);
+      expect(Math.abs(left + width / 2 - x)).toBeLessThan(2);
     }
   });
 
   it('shows the pictures at half size when they are drawn at less than half, and is back in time', () => {
     const { scene } = open();
     const sprites = () => [...scene.back.children.slice(1, -1), ...scene.standing.map((s) => s.node.children[0])] as Sprite[];
-    const places = () => sprites().map((s) => [s.x, s.y, s.width, s.height].map((v) => +v.toFixed(6)));
+    const places = () => sprites().map((s) => place(s).map((v) => +v.toFixed(6)));
     const [full, at] = [page(scene), places()];
     expect(sprites().length).toBeGreaterThan(25);
-    scene.setScale(SCALE_MAX / 2 + 0.001);
+    scene.prints.setScale(SCALE_MAX / 2 + 0.001);
     expect(new Set(sprites().map((s) => s.texture.source))).toEqual(new Set([full]));
-    scene.setScale(SCALE_MAX / 2);
+    scene.prints.setScale(SCALE_MAX / 2);
     const half = page(scene);
     expect(new Set(sprites().map((s) => s.texture.source))).toEqual(new Set([half]));
     expect(half.width).toBe(full.width / 2);
     // In the same places, to the px.
     expect(places()).toEqual(at);
-    scene.setScale(1);
+    scene.prints.setScale(1);
     expect(page(scene)).toBe(full);
     expect(places()).toEqual(at);
   });
 
   it('opens a new room at the size the view has', () => {
     const { scene, renderer } = open();
-    scene.setScale(0.3);
+    scene.prints.setScale(0.3);
     scene.setScene(floorLayout(8), 'night', 1);
     settle(scene, renderer);
     const [half] = renderer.used.targets.filter((t) => !t.destroyed).sort((a, b) => a.width - b.width);
@@ -257,13 +281,15 @@ describe('what stands in the room', () => {
 });
 
 describe('the end', () => {
-  // The slab's shadow is made first, then the light of the lamp and of your screen.
+  // The slab's shadow is made first, then the light of the lamp and of your screen. The page of desks
+  // and people follows, with the light of four screens and of the beacon.
   it.each([
     { when: 'before a bake', first: 0, second: 0, glows: 0 },
     { when: 'while its drawings are prepared', first: 8, second: 0, glows: 1 },
     { when: 'while they are put on the page', first: 30, second: 0, glows: 3 },
-    { when: 'after it', first: 500, second: 0, glows: 3 },
-    { when: 'in the middle of the next one', first: 500, second: 8, glows: 4 },
+    { when: 'while desks and people are baked', first: 110, second: 0, glows: 8 },
+    { when: 'after it', first: 500, second: 0, glows: 8 },
+    { when: 'in the middle of the next one', first: 500, second: 8, glows: 9 },
   ])('leaves nothing, also when it comes $when', ({ first, second, glows }) => {
     const renderer = new RecordingRenderer();
     const scene = new StaticScene();
@@ -272,6 +298,7 @@ describe('the end', () => {
     };
     scene.setScene(floorLayout(8), 'night', 1);
     bake(first);
+    expect(scene.pending).toBe(first < 500);
     if (second) scene.setScene(floorLayout(16), 'night', 1);
     bake(second);
     const nodes = [scene.back, ...scene.back.children, ...scene.standing.map((s) => s.node), ...soft];

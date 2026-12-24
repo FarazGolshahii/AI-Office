@@ -62,11 +62,11 @@ describe('a bake', () => {
     const all = [...bake.baked.values()].flat();
     const [page, half] = [all[0].full.source, all[0].half.source];
     expect([half.width, half.height]).toEqual([page.width / 2, page.height / 2]);
-    for (const { full, half: small, bounds } of all) {
+    for (const { full, half: small, bounds, scale } of all) {
       expect([full.source, small.source]).toEqual([page, half]);
       expect([small.frame.x, small.frame.y, small.frame.width, small.frame.height]).toEqual([full.frame.x / 2, full.frame.y / 2, full.frame.width / 2, full.frame.height / 2]);
-      expect(bounds.w * bake.scale).toBeCloseTo(full.frame.width, 6);
-      expect(bounds.h * bake.scale).toBeCloseTo(full.frame.height, 6);
+      expect(bounds.w * scale).toBeCloseTo(full.frame.width, 6);
+      expect(bounds.h * scale).toBeCloseTo(full.frame.height, 6);
     }
     const plant = bake.baked.get('plant')![0].bounds;
     expect(plant.x).toBeLessThanOrEqual(10);
@@ -86,10 +86,10 @@ describe('a bake', () => {
     // After the parts: two draws for each piece, and one for the copy at half size.
     const work = renderer.draws.slice(5);
     expect(work).toHaveLength(2 * pieces.length + 1);
-    pieces.forEach(({ bounds, full }, i) => {
+    pieces.forEach(({ bounds, full, scale }, i) => {
       const [draw, print] = [work[2 * i], work[2 * i + 1]];
-      const [x, y] = [bounds.x * bake.scale, bounds.y * bake.scale];
-      expect([draw.transform!.a, draw.transform!.d, draw.transform!.tx, draw.transform!.ty]).toEqual([bake.scale, bake.scale, expect.closeTo(BORDER - x, 6), expect.closeTo(BORDER - y, 6)]);
+      const [x, y] = [bounds.x * scale, bounds.y * scale];
+      expect([draw.transform!.a, draw.transform!.d, draw.transform!.tx, draw.transform!.ty]).toEqual([scale, scale, expect.closeTo(BORDER - x, 6), expect.closeTo(BORDER - y, 6)]);
       expect(print.at).toEqual([full.frame.x - BORDER, full.frame.y - BORDER]);
       expect([draw.clear, print.clear]).toEqual([true, false]);
       expect([draw.antialias, print.antialias]).toEqual([true, false]);
@@ -135,11 +135,12 @@ describe('a bake', () => {
   it('frees what it made when the graphics card refuses to draw', () => {
     const renderer = new RecordingRenderer();
     const bake = new Bake(renderer.pixi, PICTURES, 1);
-    for (let i = 0; i < 7; i++) bake.step(0);
     renderer.onDraw = () => {
-      throw new Error('no memory');
+      // The second piece, when the tile and the page have been drawn into.
+      if (renderer.draws.length === 7) throw new Error('no memory');
     };
-    expect(() => bake.step(0)).toThrow('no memory');
+    expect(() => finish(bake)).toThrow('no memory');
+    expect(renderer.used.targets).toHaveLength(3);
     bake.destroy();
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
     expect(renderer.used.containers.filter((c) => !c.destroyed)).toEqual([]);

@@ -25,6 +25,8 @@ export interface Baked {
   readonly full: Texture;
   /** For small zooms: shrunk to less than half its size, the full picture would lose thin lines. */
   readonly half: Texture;
+  /** Px per world px of the full size. */
+  readonly scale: number;
   /** World px it covers. */
   readonly bounds: Bounds;
 }
@@ -36,8 +38,6 @@ const target = (width: number, height: number, antialias = false) => RenderTextu
 export class Bake {
   /** The pieces of every picture, from left to right. Filled in once the bake is done. */
   readonly baked = new Map<string, readonly Baked[]>();
-  /** Px per world px of the full size. */
-  scale = 0;
   private readonly work: Generator<void, void>;
   /** What is only needed while baking. */
   private readonly containers = new Set<Container>();
@@ -99,6 +99,8 @@ export class Bake {
     yield;
 
     const { scale, width, height, pieces } = planPage(extents, this.density);
+    yield;
+
     const full = this.page(width, height);
     const all = pieces.flat();
     const tile = this.buffer(Math.max(...all.map((p) => p.w)) + 2 * BORDER, Math.max(...all.map((p) => p.h)) + 2 * BORDER, true);
@@ -125,18 +127,18 @@ export class Bake {
     print.position.set(0, 0);
     print.scale.set(0.5);
     this.renderer.render({ container: stamp, target: half, clear: true, clearColor: CLEAR });
-    this.tidy();
     yield;
 
+    this.tidy();
     this.pictures.forEach(({ id }, i) => {
       const baked = pieces[i].map(({ left, top, w, h, x, y }): Baked => ({
-        full: new Texture({ source: full.source, frame: new Rectangle(x, y, w, h) }),
-        half: new Texture({ source: half.source, frame: new Rectangle(x / 2, y / 2, w / 2, h / 2) }),
+        full: new Texture({ source: full.source, frame: new Rectangle(x, y, w, h), label: id }),
+        half: new Texture({ source: half.source, frame: new Rectangle(x / 2, y / 2, w / 2, h / 2), label: id }),
+        scale,
         bounds: { x: left / scale, y: top / scale, w: w / scale, h: h / scale },
       }));
       this.baked.set(id, baked);
     });
-    this.scale = scale;
   }
 
   private root(): Container {

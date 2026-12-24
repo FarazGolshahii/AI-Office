@@ -88,14 +88,15 @@ function pop(heap: Candidate[]): Candidate | undefined {
   return top;
 }
 
-/** The tile nearest to a place; of several, the first one. */
-function closest(grid: WalkGrid, tiles: Iterable<number>, to: FloorPoint): number[] {
+/** The tile nearest to the colleague; of several, the one on the visitor's own side, then the first one. */
+function closest({ grid, from, to }: TripRequest, tiles: Iterable<number>): number[] {
+  const far = (tile: number, place: FloorPoint) => {
+    const c = tileCentre(grid, tile);
+    return Math.hypot(c.x - place.x, c.y - place.y);
+  };
   let best = -1;
-  let least = Infinity;
   for (const t of tiles) {
-    const c = tileCentre(grid, t);
-    const d = Math.hypot(c.x - to.x, c.y - to.y);
-    if (d < least || (d === least && t < best)) [best, least] = [t, d];
+    if (best < 0 || (far(t, to) - far(best, to) || far(t, from) - far(best, from) || t - best) < 0) best = t;
   }
   return best < 0 ? [] : [best];
 }
@@ -125,7 +126,8 @@ function timesToEnd(grid: WalkGrid, open: Uint8Array, ends: Iterable<[tile: numb
  * there, and home, without ever being on a tile somebody holds. Null when they cannot get up: every
  * tile around them is closed.
  */
-export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: TripRequest): Trip | null {
+export function planTrip(request: TripRequest): Trip | null {
+  const { grid, open, table, from, to, at, dwell, stepMs } = request;
   // Between their own place and a tile beside it people walk no faster than anywhere else.
   const exits = new Map<number, number>();
   for (const t of beside(grid, from, open)) {
@@ -137,7 +139,7 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
 
   // Where to walk to: beside the colleague, or as close to them as one can get.
   let goals = beside(grid, to, open).filter(inReach);
-  if (!goals.length) goals = closest(grid, Array.from(homeRest.keys()).filter(inReach), to);
+  if (!goals.length) goals = closest(request, Array.from(homeRest.keys()).filter(inReach));
   if (!goals.length) return null;
   const outRest = timesToEnd(grid, open, goals.map((t) => [t, dwell + homeRest[t]]), stepMs);
 
@@ -226,13 +228,14 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
  * beside the colleague, fade back. The tile there is held for the whole time. Null on a floor
  * without an open tile.
  */
-export function planVisit({ grid, open, table, from, to, at, dwell, stepMs }: TripRequest): Trip | null {
+export function planVisit(request: TripRequest): Trip | null {
+  const { grid, open, table, from, to, at, dwell, stepMs } = request;
   let goals = beside(grid, to, open);
-  if (!goals.length) goals = closest(grid, Array.from(open.keys()).filter((t) => open[t]), to);
+  if (!goals.length) goals = closest(request, Array.from(open.keys()).filter((t) => open[t]));
   if (!goals.length) return null;
   const free = goals.map((tile) => ({ tile, at: table.firstFree(tile, at, dwell + 2 * stepMs) }));
   const start = Math.min(...free.map((f) => f.at));
-  const [tile] = closest(grid, free.filter((f) => f.at === start).map((f) => f.tile), to);
+  const [tile] = closest(request, free.filter((f) => f.at === start).map((f) => f.tile));
   const home = { tile: -1, x: from.x, y: from.y };
   const end = start + dwell + 2 * stepMs;
   return {

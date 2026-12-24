@@ -8,9 +8,9 @@ import { getFloorPalette, opaqueOn, type FloorMode, type FloorPalette } from '..
 import { boxOutline, project, rectOutline, ROOM_H, ROOM_W, SLAB, WALL, type Pt } from '../projection';
 import type { Picture } from './bake';
 import { BOARD_Z, columnSpan } from './boardWall';
-import { chairBack, chairSeat, deskGear, deskGlow, deskLines, deskScreen, deskTable, SEAT } from './desks';
+import { chairBack, chairSeat, deskGear, deskGlow, deskTable, SEAT } from './desks';
 import { blur, ellipse, gradient, softSprite } from './glows';
-import { drawing, fill, isoBox, isoDisc, lines, outlined, pill, wallAlongX, wallAlongY } from './isoBox';
+import { fill, isoBox, isoDisc, lines, outlined, part, pill, wallAlongX, wallAlongY } from './isoBox';
 import { RACK } from './racks';
 
 type Palette = Readonly<FloorPalette>;
@@ -56,13 +56,6 @@ const GLASS_H = 118;
 /** The room is never smaller than the base room. */
 const roomSize = (layout: FloorLayout) => ({ w: Math.max(layout.tiles_w, ROOM_W), h: Math.max(layout.tiles_h, ROOM_H) });
 const middle = (f: Furniture): Pt => [f.x + f.w / 2, f.y + f.h / 2];
-
-/** One part of a picture: a drawing of its own. */
-const part = (draw: (g: Graphics) => void) => () => {
-  const g = drawing();
-  draw(g);
-  return g;
-};
 
 function roomPicture(layout: FloorLayout, C: Palette, night: boolean): ScenePicture {
   const { w, h } = roomSize(layout);
@@ -210,17 +203,12 @@ const FURNITURE: Partial<Record<FurnitureKind, (f: Furniture, C: Palette, night:
   CEO_DESK: (f, C) => {
     const { x, y } = f;
     const [sx, sy] = [x + SEAT.x, y + SEAT.y];
-    const gear = (g: Graphics) => {
-      deskGear(g, x, y, C);
-      deskScreen(g, x, y, YOUR_SCREEN);
-      deskLines(g, x, y);
-    };
     const chair = (g: Graphics) => {
       chairSeat(g, sx, sy, C);
       chairBack(g, sx, sy, C);
     };
     return [
-      { id: f.id, stands: [{ x, y, w: 2, d: 1 }], parts: [part((g) => deskTable(g, x, y, C)), () => softSprite(blur(ellipse(...deskGlow(x, y)), 9), YOUR_SCREEN, C.glow), part(gear)] },
+      { id: f.id, stands: [{ x, y, w: 2, d: 1 }], parts: [part((g) => deskTable(g, x, y, C)), () => deskGlow(x, y, YOUR_SCREEN, C), part((g) => deskGear(g, x, y, C, YOUR_SCREEN))] },
       { id: `${f.id}-chair`, stands: [{ x: sx - 0.28, y: sy - 0.28, w: 0.56, d: 0.56 }], parts: [part(chair)] },
     ];
   },
