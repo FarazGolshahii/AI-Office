@@ -14,7 +14,10 @@ import { difference, drawnBy, NONE, paintedBy } from './testing';
 
 const MODES: readonly FloorMode[] = ['day', 'night'];
 const BOARD: Record<BoardColumn, number> = { backlog: 4, ready: 2, in_progress: 2, in_review: 2, blocked: 1, done: 6 };
-/** What stands in the drawn room, in the order the artboard's script makes it, and which of our pictures shows it. */
+/**
+ * What stands in the drawn room, in the order the artboard's script makes it, and which of our
+ * pictures shows it.
+ */
 const STANDING: readonly (readonly string[])[] = [
   ['rack-1'],
   ['rack-2'],

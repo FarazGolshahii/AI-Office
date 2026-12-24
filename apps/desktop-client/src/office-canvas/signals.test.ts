@@ -16,7 +16,10 @@ function office(states: Readonly<Record<string, VisibleState>> = {}, over: Parti
   return { ...model, runnersBusy: 0, people: model.people.map((p) => ({ ...p, state: states[p.id] ?? 'idle' })), ...over };
 }
 
-/** An animation in the CSS of an artboard, as a browser plays it: all numbers of its property, `ms` after it began. */
+/**
+ * An animation in the CSS of an artboard, as a browser plays it: all numbers of its property, `ms`
+ * after it began.
+ */
 function animation(artboard: string, name: string) {
   const css = repoFile(`design/${artboard}.dc.html`);
   const [, keyframes] = new RegExp(`@keyframes ${name}\\{((?:[^{}]*\\{[^{}]*\\})+)\\}`).exec(css)!;
@@ -343,7 +346,8 @@ describe('sleep', () => {
     // Nobody works: no ring.
     floor.show(office({ ravi: 'error' }, { reducedMotion: true }));
     expect([floor.run(1000), floor.signals.ring.opacity]).toEqual([1, 0]);
-    // Turned on in the middle of a blink it ends that, and turned off again it does not bring it back.
+    // Turned on in the middle of a blink it ends that, and turned off again it does not bring it
+    // back.
     floor.show(office({ sara: 'error' }));
     floor.run(500);
     expect(floor.signals.beacon('sara')).toBeLessThan(0.5);

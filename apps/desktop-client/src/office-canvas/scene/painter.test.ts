@@ -55,7 +55,10 @@ function standing(layout: FloorLayout, busy: boolean): Thing[] {
   return [...furniture, ...desks, around('Scrum Master', layout.board_station, PERSON)];
 }
 
-/** Every way somebody can take: from a tile to the next, and from their own place to the tiles beside it. */
+/**
+ * Every way somebody can take: from a tile to the next, and from their own place to the tiles
+ * beside it.
+ */
 function ways(layout: FloorLayout, busy: boolean): { whose: string; from: FloorPoint; to: FloorPoint }[] {
   const grid = walkGrid(layout);
   const places = [...(busy ? layout.desk_slots.map(({ id, seat }) => ({ whose: `chair ${id}`, at: seat })) : []), { whose: 'Scrum Master', at: layout.board_station }];
@@ -102,7 +105,8 @@ describe('the painter’s order', () => {
           places++;
           for (const thing of things) {
             const rule = order(walker, thing);
-            // Whoever gets up from their chair, or steps away from the board, starts in their own place.
+            // Whoever gets up from their chair, or steps away from the board, starts in their own
+            // place.
             if (rule === 0 || thing.name === whose) continue;
             if (rule === null || rule !== Math.sign(walker.k - thing.k)) wrong.add(`${thing.name} at ${at.x.toFixed(2)}, ${at.y.toFixed(2)}`);
             else if (rule < 0) behind++;

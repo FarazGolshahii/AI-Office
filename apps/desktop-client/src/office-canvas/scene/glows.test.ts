@@ -12,7 +12,9 @@ function below(z: number): number {
   return z > 0 ? 1 - tail : tail;
 }
 
-/** Calls back with the middle of every point of a soft shape and how strongly it is covered, 0 … 1. */
+/**
+ * Calls back with the middle of every point of a soft shape and how strongly it is covered, 0 … 1.
+ */
 function each({ bounds, width, height, cover }: SoftShape, fn: (x: number, y: number, v: number) => void): void {
   for (let row = 0; row < height; row++) {
     for (let i = 0; i < width; i++) fn(bounds.x + ((i + 0.5) / width) * bounds.w, bounds.y + ((row + 0.5) / height) * bounds.h, cover[row * width + i] / 255);

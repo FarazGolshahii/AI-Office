@@ -97,7 +97,10 @@ export class DynamicScene {
     for (const { id, state } of people) if (state === 'paused' || state === 'error') this.walks.interrupt(id, now);
   }
 
-  /** Somebody brings a colleague something. They set out with the next frame, or once they are back from another walk. */
+  /**
+   * Somebody brings a colleague something. They set out with the next frame, or once they are back
+   * from another walk.
+   */
   walk(walk: WalkInfo): void {
     this.walks.add(walk);
   }
@@ -237,14 +240,18 @@ export class DynamicScene {
     const { walk, phase, since, trip, fade, walked } = walker;
     figure.step(fade ? 0 : walked);
     if (phase !== 'stopped') {
-      // Without a walk to see, the packet itself shows the handoff: it stays beside the colleague and does not burst.
+      // Without a walk to see, the packet itself shows the handoff: it stays beside the colleague
+      // and does not burst.
       figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null);
       figure.burst(phase === 'burst' && !fade ? since / BURST_MS : null);
     }
     route.show(phase === 'out' && !fade ? trip : null, this.mode);
   }
 
-  /** The pulse of somebody who is working, wherever they are, and the beacon over the desk of somebody who is stuck. */
+  /**
+   * The pulse of somebody who is working, wherever they are, and the beacon over the desk of
+   * somebody who is stuck.
+   */
   private signal({ model, halo, away }: Person): void {
     const { opacity } = this.signals.ring;
     halo.setPulse(opacity);

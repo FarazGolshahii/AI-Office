@@ -112,7 +112,10 @@ export default function FloorLab() {
       setScene(next);
       setBuilds(office().sandbox.runners_busy);
     });
-  /** The first `count` people who can get up bring somebody else something, and every sixth asks you. */
+  /**
+   * The first `count` people who can get up bring somebody else something, and every sixth asks
+   * you.
+   */
   const send = (count: number) => {
     const { people } = floorModel(office(), { mode: theme(), selectedId: null, reducedMotion: false });
     const able = people.filter((p) => p.desk && p.state !== 'paused' && p.state !== 'error');

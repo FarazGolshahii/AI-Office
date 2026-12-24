@@ -1,6 +1,6 @@
-// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3, P3.4, P3.9):
-// which renderer runs, under which policy, when it draws, when it builds its room, and that neither
-// it nor anybody who walks there leaves anything behind.
+// The life of the floor's canvas in a real browser with the real PixiJS (plan P3.1, P3.3, P3.4,
+// P3.9): which renderer runs, under which policy, when it draws, when it builds its room, and that
+// neither it nor anybody who walks there leaves anything behind.
 
 import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -21,14 +21,20 @@ const kept = ({ contexts, objects, memory, listeners, observers }: GpuCounts) =>
 /** How often the floor has built its room. */
 const builds = async (stage: Locator) => Number(await stage.getAttribute('data-builds'));
 
-/** Moments of the floor's life, and what its page says in each: PixiJS starts, the room is being built, all is there. */
+/**
+ * Moments of the floor's life, and what its page says in each: PixiJS starts, the room is being
+ * built, all is there.
+ */
 const MOMENTS = [
   ['[data-state="starting"]', { names: 'shown', state: 'starting' }],
   ['[data-pending="true"]', { names: 'shown', state: 'ready', pending: 'true', moving: 'false', builds: '0' }],
   ['[data-builds="1"]', { names: 'shown', state: 'ready', pending: 'false', moving: 'false', builds: '1' }],
 ] as const;
 
-/** In the page: opens the floor, leaves it the moment `selector` finds it, and gives what it said then. */
+/**
+ * In the page: opens the floor, leaves it the moment `selector` finds it, and gives what it said
+ * then.
+ */
 async function visit([floor, selector, elsewhere]: string[]): Promise<Record<string, string | undefined>> {
   const go = (route: string) => {
     location.hash = route;
@@ -146,7 +152,8 @@ test('runs one loop for everything that moves, and none between two pulses', asy
   const busy = await framesAskedFor(page, 60);
   expect(busy).toBeGreaterThan(55);
   expect(busy).toBeLessThanOrEqual(61);
-  // Omar and three others go on working. After a while everybody is home and Ravi's beacon has blinked.
+  // Omar and three others go on working. After a while everybody is home and Ravi's beacon has
+  // blinked.
   await choose(page, 'Scene', 'Live');
   await choose(page, 'Builds running', '0');
   await page.waitForTimeout(3500);
@@ -237,7 +244,10 @@ test('people walk by the office’s clock, and are home again as if they had nev
     await page.waitForTimeout(100);
     return (await counts()).draws - draws;
   };
-  /** Moves the clock on, and waits until the floor has noticed. While they all stand still it does so a little later, and once they are home never. */
+  /**
+   * Moves the clock on, and waits until the floor has noticed. While they all stand still it does
+   * so a little later, and once they are home never.
+   */
   const goOn = async () => {
     const before = await counts();
     await page.clock.setFixedTime((now += 700));

@@ -213,7 +213,8 @@ describe('the floor', () => {
     renderer.requestRender();
     renderer.run();
     expect(floor.builds).toBe(2);
-    // A world px is 0.79 CSS px here and twice as many on the screen: too many for the pictures at half size.
+    // A world px is 0.79 CSS px here and twice as many on the screen: too many for the pictures at
+    // half size.
     const [page] = renderer.recording.used.targets.filter((t) => !t.destroyed).sort((a, b) => b.width - a.width);
     expect((standing().children[0].children[0] as Sprite).texture.source).toBe(page.source);
   });
@@ -396,7 +397,8 @@ describe('people on the floor', () => {
     expect(upright()).toHaveLength(1);
   });
 
-  // Plan P3.1: "render on demand". A walk under a clock that stands still, as in a test, costs nothing.
+  // Plan P3.1: "render on demand". A walk under a clock that stands still, as in a test, costs
+  // nothing.
   it('are drawn once for each moment: not again while the room is baked or the clock stands still', async () => {
     let [now, ms] = [5000, 0];
     const floor = await open({ clock: () => now });
@@ -722,7 +724,8 @@ describe('sleep', () => {
     return seen;
   }
 
-  // The proof of all the rest: whoever sleeps too long, or does not draw what has changed, is found out.
+  // The proof of all the rest: whoever sleeps too long, or does not draw what has changed, is found
+  // out.
   it('is invisible: at every moment the screen shows what it would if every frame were drawn', { timeout: 30_000 }, async () => {
     const STATES: VisibleState[] = ['idle', 'working', 'working', 'waiting', 'paused', 'error'];
     let [frames, drawn] = [0, 0];

@@ -1,4 +1,5 @@
-// What jsdom lacks and the tests of the floor’s components need. Test-only: nothing in the app imports it.
+// What jsdom lacks and the tests of the floor’s components need. Test-only: nothing in the app
+// imports it.
 
 /** jsdom has no layout and no `ResizeObserver`. This one reports when the test says so. */
 export class FakeResizeObserver implements ResizeObserver {

@@ -113,7 +113,8 @@ describe('the page of a real office', () => {
     });
 
   it('is sharp at every zoom on a normal screen, up to two wings', () => {
-    // MB with the copy at half size, for no wing up to three: the plan allows 12 and 20 for everything on the floor.
+    // MB with the copy at half size, for no wing up to three: the plan allows 12 and 20 for
+    // everything on the floor.
     const limits = [8, 11.5, 14.5, 16];
     offices.forEach((office, i) => {
       const plan = planPage(extents(office), 1);

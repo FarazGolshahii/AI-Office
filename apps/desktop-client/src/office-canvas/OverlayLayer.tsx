@@ -39,7 +39,10 @@ import type { Pt } from './projection';
 import './office-canvas.css';
 
 export interface OverlayHandle {
-  /** Puts everything where the camera and whoever is on their way are now. Next to nothing if nobody moved. */
+  /**
+   * Puts everything where the camera and whoever is on their way are now. Next to nothing if nobody
+   * moved.
+   */
   follow(): void;
 }
 
@@ -58,7 +61,10 @@ export interface OverlayLayerProps {
   ref: (overlay: OverlayHandle) => void;
 }
 
-/** Things by their id. There is a row for each id, so that a change of a thing keeps its row and the focus in it. */
+/**
+ * Things by their id. There is a row for each id, so that a change of a thing keeps its row and the
+ * focus in it.
+ */
 const byId = <T extends { id: string }>(things: () => readonly T[]) => createMemo(() => new Map(things().map((thing) => [thing.id, thing])));
 
 /** What a row is about. When it goes, its row still sees it as it was until the row goes, too. */
@@ -70,7 +76,10 @@ export function OverlayLayer(props: OverlayLayerProps) {
   const [fitZoom, setFitZoom] = createSignal(1);
   const [level, setLevel] = createSignal<NameLevel>('tag');
   const [tight, setTight] = createSignal(false);
-  /** Esc puts away the name that a token or a dot shows while the pointer or the focus is on it (WCAG 1.4.13). */
+  /**
+   * Esc puts away the name that a token or a dot shows while the pointer or the focus is on it
+   * (WCAG 1.4.13).
+   */
   const [hushed, setHushed] = createSignal(false);
 
   const desks = byId(() => readingOrder(props.model.desks));
@@ -105,7 +114,10 @@ export function OverlayLayer(props: OverlayLayerProps) {
     for (const catchUp of followers) catchUp();
   };
 
-  /** Runs `place` now and after every change of what it reads, in each frame while somebody is on their way, and once more when they are back. */
+  /**
+   * Runs `place` now and after every change of what it reads, in each frame while somebody is on
+   * their way, and once more when they are back.
+   */
   const keepWith = (onTheirWay: () => boolean, place: () => void) => {
     let away = false;
     const catchUp = () => {
@@ -206,7 +218,10 @@ export function OverlayLayer(props: OverlayLayerProps) {
     );
   };
 
-  /** Whoever works at a desk, or the chip to hire somebody for it. When one takes the place of the other the focus stays at the desk. */
+  /**
+   * Whoever works at a desk, or the chip to hire somebody for it. When one takes the place of the
+   * other the focus stays at the desk.
+   */
   const Desk = (row: { id: string }) => {
     let el!: HTMLElement;
     let focused = false;
@@ -240,7 +255,10 @@ export function OverlayLayer(props: OverlayLayerProps) {
     const consult = kept(() => consults().get(row.id));
     const from = kept(() => people().get(consult().from_agent_id));
     const to = kept(() => people().get(consult().to_agent_id));
-    /** These two wherever they are, everybody else at their own place: whoever passes by does not disturb them. */
+    /**
+     * These two wherever they are, everybody else at their own place: whoever passes by does not
+     * disturb them.
+     */
     const head = (person: PersonModel) => headOf(person, person.id === from().id || person.id === to().id ? props.walker(person.id) : undefined);
     keepWith(
       () => (props.walker(from().id) ?? props.walker(to().id)) !== undefined,

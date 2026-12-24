@@ -10,7 +10,10 @@ export interface GpuCounts {
   objects: number;
   /** Bytes their textures and drawing buffers take up. The canvas itself is not counted. */
   memory: number;
-  /** Draw calls, bytes sent to the graphics card, and animation frames asked for, since the page opened. */
+  /**
+   * Draw calls, bytes sent to the graphics card, and animation frames asked for, since the page
+   * opened.
+   */
   draws: number;
   uploads: number;
   frames: number;
@@ -69,7 +72,8 @@ function install(): void {
       return call();
     });
   }
-  // A texture or buffer has the size it was given last. All that PixiJS uses here have 4 bytes per px.
+  // A texture or buffer has the size it was given last. All that PixiJS uses here have 4 bytes per
+  // px.
   const sizes = new Map<unknown, { gl: unknown; bytes: number }>();
   const holds = (gl: unknown, binding: number, bytes: number) => sizes.set((gl as WebGL2RenderingContext).getParameter(binding), { gl, bytes });
   const { TEXTURE_BINDING_2D, RENDERBUFFER_BINDING } = WebGL2RenderingContext;

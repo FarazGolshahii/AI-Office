@@ -74,8 +74,9 @@ function run(scene: DynamicScene, from: number, see: (now: number) => void = () 
 }
 
 describe.each(MODES)('the floor by %s', (mode) => {
-  // Acceptance of #7 on the board: "All 5 visible states (…), open dashed desks, queue paper stacks,
-  // and selection rings match Office-Iso across all Appendix D scenes (kickoff, live, tap, frozen, done)".
+  // Acceptance of #7 on the board: "All 5 visible states (…), open dashed desks, queue paper
+  // stacks, and selection rings match Office-Iso across all Appendix D scenes (kickoff, live, tap,
+  // frozen, done)".
   it.each(OFFICE_SCENES)('is the artboard’s in “%s”, from far to near', (name) => {
     for (const selected of ['', 'kai', 'sam', 'mia']) {
       const parts = artboardParts(name, mode, selected);
@@ -88,7 +89,8 @@ describe.each(MODES)('the floor by %s', (mode) => {
       expect(scene.update(FIRST_LEG / 4)).toBe(walks.length > 0 ? FIRST_LEG / 4 : Infinity);
       const { marks, standing } = shown(scene, mode);
 
-      // In the drawing Mia is almost there. We have her where our own way takes her: she has just got up.
+      // In the drawing Mia is almost there. We have her where our own way takes her: she has just
+      // got up.
       const at = { x: SEAT.x + (BESIDE.x - SEAT.x) / 4, y: SEAT.y + (BESIDE.y - SEAT.y) / 4 };
       const [from, to] = [project(WALKING_MIA.x, WALKING_MIA.y), project(at.x, at.y)];
       const hers = (shapes: readonly ArtboardShape[]) => paintedBy(shapes).map((s) => moved(s, to[0] - from[0], to[1] - from[1]));
@@ -270,7 +272,10 @@ describe('a new colleague', () => {
 });
 
 describe('walks', () => {
-  /** Where somebody is on the floor: at the place of their halo that can be seen, and how much of it. */
+  /**
+   * Where somebody is on the floor: at the place of their halo that can be seen, and how much of
+   * it.
+   */
   const halos = (scene: DynamicScene) => scene.marks.children.filter((c) => c.visible && !c.isRenderGroup).map((c) => ({ x: c.x, y: c.y, share: c.alpha }));
 
   it('take somebody from their chair to a colleague and back, with their packet on the way out only', () => {
@@ -325,7 +330,8 @@ describe('walks', () => {
     let [last, changes] = ['', 0];
     const wrong: number[] = [];
     run(scene, 0, (now) => {
-      // Nodes are where people and chairs touch the floor. Desks are drawn from their far corner, 1.5 tiles behind their middle.
+      // Nodes are where people and chairs touch the floor. Desks are drawn from their far corner,
+      // 1.5 tiles behind their middle.
       const seen = scene.standing.children.filter((c) => c.visible);
       const keys = seen.map((c) => c.y + (c.children.length === 2 ? 1.5 * TH : 0));
       if (keys.some((k, i) => k < keys[i - 1] - 1e-9)) wrong.push(now);

@@ -144,7 +144,8 @@ describe('places', () => {
   });
 
   it('have nothing beside them behind a glass wall, even one that ends next to the person', () => {
-    // The pane ends at y 1.3: the way from tile (1, 1) to (2, 1) is free, the way from the person is not.
+    // The pane ends at y 1.3: the way from tile (1, 1) to (2, 1) is free, the way from the person
+    // is not.
     const g = walkGrid(drawn(['....', '....', '....'], [glass(1.85, 0, 0.1, 1.3)]).layout);
     const dock = dockAt(g, { x: 1, y: 1 });
     expect(g.next[1 * 3 + 1]).toContain(2 * 3 + 1);

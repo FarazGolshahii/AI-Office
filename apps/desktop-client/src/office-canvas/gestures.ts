@@ -121,7 +121,8 @@ export function watchGestures(stage: HTMLElement, host: GestureHost): () => void
   stage.addEventListener(
     'click',
     (e) => {
-      // The browser makes a click of any press. One without a press comes from the keyboard and is meant.
+      // The browser makes a click of any press. One without a press comes from the keyboard and is
+      // meant.
       if (dragging && e.detail > 0) {
         e.preventDefault();
         e.stopPropagation();

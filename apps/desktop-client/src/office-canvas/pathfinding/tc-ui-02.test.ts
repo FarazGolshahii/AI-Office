@@ -87,7 +87,8 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
           stopped += [...c.walkers].filter((w) => w.phase === 'stopped').length;
         }
       }
-      // What is drawn: whoever walks is on open floor, and nobody touches anybody, not even while they fade away.
+      // What is drawn: whoever walks is on open floor, and nobody touches anybody, not even while
+      // they fade away.
       const seen = [...c.walkers].filter((w) => w.away > 0);
       for (const w of seen) if (w.phase !== 'stopped' && w.walked >= 1 && w.walked <= w.trip.stops.length - 2) expect(layout.walkable[Math.floor(w.y) * 32 + Math.floor(w.x)]).toBe(1);
       for (let i = 0; i < seen.length; i++) for (let j = i + 1; j < seen.length; j++) least = Math.min(least, Math.hypot(seen[i].x - seen[j].x, seen[i].y - seen[j].y));

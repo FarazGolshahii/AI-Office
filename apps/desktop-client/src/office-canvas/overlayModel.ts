@@ -11,10 +11,16 @@ import { SITS_BACK, whereabouts } from './hitTest';
 import type { Walker } from './pathfinding/walker';
 import { project, type Pt } from './projection';
 
-/** How much of a name there is room for: all of it, its first letter, or a dot in the colour of the state. */
+/**
+ * How much of a name there is room for: all of it, its first letter, or a dot in the colour of the
+ * state.
+ */
 export type NameLevel = 'tag' | 'token' | 'dot';
 
-/** "Below 75% zoom, name tags give way to tokens; below 50%, tokens become state dots." (DS-Floor-Kit) */
+/**
+ * "Below 75% zoom, name tags give way to tokens; below 50%, tokens become state dots."
+ * (DS-Floor-Kit)
+ */
 export const TOKENS_BELOW = 0.75;
 export const DOTS_BELOW = 0.5;
 
@@ -25,7 +31,8 @@ export function nameLevel(zoom: number): NameLevel {
 
 /**
  * The layer's whole style, so that a move of the camera is one write however much lies in it. Below
- * zoom 1 names and chips grow by as much as the layer shrinks: they stay large enough to read and to hit.
+ * zoom 1 names and chips grow by as much as the layer shrinks: they stay large enough to read and
+ * to hit.
  */
 export function layerStyle(camera: Pick<Camera, 'zoom' | 'toCssTransform'>): string {
   return `transform: ${camera.toCssTransform()}; --floor-label-scale: ${+Math.max(1, 1 / camera.zoom).toFixed(5)};`;
@@ -91,12 +98,18 @@ export function spotLabel({ kind, label }: Pick<Spot, 'kind' | 'label'>, { runne
   return kind === 'SANDBOX' ? `Sandbox · ${runners_busy} of ${runners_max} busy` : label;
 }
 
-/** Desks in the order one reads them, which is the order of the Tab key: A1 … A4, B1 … B4, then each wing's. */
+/**
+ * Desks in the order one reads them, which is the order of the Tab key: A1 … A4, B1 … B4, then each
+ * wing's.
+ */
 export function readingOrder(desks: readonly DeskModel[]): DeskModel[] {
   return [...desks].sort((a, b) => deskOrder(a.id) - deskOrder(b.id));
 }
 
-/** What somebody has left their place for. Null once they are on the way back, undefined while they are there. */
+/**
+ * What somebody has left their place for. Null once they are on the way back, undefined while they
+ * are there.
+ */
 export type Errand = WalkInfo | null | undefined;
 
 export function errandOf(walker: Walker | undefined): Errand {
@@ -118,7 +131,10 @@ export interface NameText {
   readonly name: string;
   /** Only of whoever is selected. */
   readonly role: string | null;
-  /** What they are doing in a few words. During a walk that is where they are going: not on the way back, or if the name says it. */
+  /**
+   * What they are doing in a few words. During a walk that is where they are going: not on the way
+   * back, or if the name says it.
+   */
   readonly bubble: string | null;
 }
 
@@ -132,7 +148,10 @@ export function nameText(d: OfficeData, a: Agent, selected: boolean, errand: Err
   };
 }
 
-/** The rest of a name tag's own name, for whoever does not see the glyph: role, state, work, and what a click does. */
+/**
+ * The rest of a name tag's own name, for whoever does not see the glyph: role, state, work, and
+ * what a click does.
+ */
 export function nameDetails(d: OfficeData, a: Agent, now: number): string {
   return `, ${shortRole(a)}, ${stateLabel(visibleState(a))}. ${agentActivity(d, a, now)}. Show in the inspector`;
 }

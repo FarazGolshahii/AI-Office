@@ -54,7 +54,9 @@ interface Candidate {
   state: number;
 }
 
-/** Shortest trip first, then whoever is further along, then x, then y: tiles are numbered that way. */
+/**
+ * Shortest trip first, then whoever is further along, then x, then y: tiles are numbered that way.
+ */
 function before(a: Candidate, b: Candidate): boolean {
   if (a.total !== b.total) return a.total < b.total;
   if (a.time !== b.time) return a.time > b.time;
@@ -88,7 +90,10 @@ function pop(heap: Candidate[]): Candidate | undefined {
   return top;
 }
 
-/** The tile nearest to the colleague; of several, the one on the visitor's own side, then the first one. */
+/**
+ * The tile nearest to the colleague; of several, the one on the visitor's own side, then the first
+ * one.
+ */
 function closest({ grid, from, to }: TripRequest, tiles: Iterable<number>): number[] {
   const far = (tile: number, place: FloorPoint) => {
     const c = tileCentre(grid, tile);
@@ -101,7 +106,10 @@ function closest({ grid, from, to }: TripRequest, tiles: Iterable<number>): numb
   return best < 0 ? [] : [best];
 }
 
-/** How long it takes from each tile to the end, by the best of several tiles to end at, if nobody were in the way. */
+/**
+ * How long it takes from each tile to the end, by the best of several tiles to end at, if nobody
+ * were in the way.
+ */
 function timesToEnd(grid: WalkGrid, open: Uint8Array, ends: Iterable<[tile: number, ms: number]>, stepMs: number): Float64Array {
   const times = new Float64Array(open.length).fill(Infinity);
   const queue: number[] = [];
@@ -109,7 +117,8 @@ function timesToEnd(grid: WalkGrid, open: Uint8Array, ends: Iterable<[tile: numb
     times[tile] = ms;
     queue.push(tile);
   }
-  // The queue grows while it is walked through. A tile comes back only when another end is better for it.
+  // The queue grows while it is walked through. A tile comes back only when another end is better
+  // for it.
   for (const t of queue) {
     const time = times[t] + stepMs;
     for (const n of grid.next[t]) {
@@ -143,7 +152,8 @@ export function planTrip(request: TripRequest): Trip | null {
   if (!goals.length) return null;
   const outRest = timesToEnd(grid, open, goals.map((t) => [t, dwell + homeRest[t]]), stepMs);
 
-  // The free spans of every tile in reach; those of tile t are spans[first[t]] … spans[first[t + 1] - 1].
+  // The free spans of every tile in reach. Those of tile t begin at spans[first[t]] and end before
+  // spans[first[t + 1]].
   const spans: { tile: number; from: number; to: number }[] = [];
   const first = new Int32Array(open.length + 1);
   for (let tile = 0; tile < open.length; tile++) {

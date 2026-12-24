@@ -15,7 +15,9 @@ export const CARDS_MAX = 5;
 /** Heights of the board's lower and upper edge. */
 export const BOARD_Z = [50, 128] as const;
 
-/** From where to where a column reaches along the wall. The first one is the nearest to the viewer. */
+/**
+ * From where to where a column reaches along the wall. The first one is the nearest to the viewer.
+ */
 export function columnSpan(board: Pick<Furniture, 'y' | 'h'>, column: number): Pt {
   const width = board.h / BOARD_COLUMNS.length;
   const end = board.y + board.h - column * width;
@@ -26,7 +28,9 @@ export class BoardWall {
   readonly node: Graphics = drawing();
   private shown = '';
 
-  /** Puts up the cards. Costs nothing when they already hang there. Without a board there are none. */
+  /**
+   * Puts up the cards. Costs nothing when they already hang there. Without a board there are none.
+   */
   show(board: Furniture | undefined, counts: BoardCounts, C: Readonly<FloorPalette>): void {
     const cards = BOARD_COLUMNS.map(({ key }) => Math.min(CARDS_MAX, counts[key]));
     const wanted = JSON.stringify([board, cards, C.cards]);

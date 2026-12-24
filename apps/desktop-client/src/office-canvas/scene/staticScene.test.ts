@@ -171,7 +171,8 @@ describe('the room', () => {
     scene.setScene(floorLayout(16), 'night', 1);
     settle(scene, renderer);
     expect(scene.builds).toBe(2);
-    // The page of the room, that of desks and people, their half-size copies, and nothing of the older ones.
+    // The page of the room, that of desks and people, their half-size copies, and nothing of the
+    // older ones.
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 

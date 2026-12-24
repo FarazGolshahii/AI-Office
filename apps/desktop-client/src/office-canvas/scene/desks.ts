@@ -82,7 +82,10 @@ export function chairBack(g: Graphics, sx: number, sy: number, C: Palette): void
   isoBox(g, { x: sx - 0.27, y: sy + 0.2, w: 0.54, d: 0.07, h: 26, z: 24 }, C.chairT, C.chairB, C.chairR);
 }
 
-/** The pictures of workplaces, drawn with their far corner, or the middle of the seat, at world (0, 0). */
+/**
+ * The pictures of workplaces, drawn with their far corner, or the middle of the seat, at (0, 0) of
+ * the world.
+ */
 export function deskPictures(mode: FloorMode): Picture[] {
   const C = getFloorPalette(mode);
   const screens = getStateColors(mode);

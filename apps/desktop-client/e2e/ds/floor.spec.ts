@@ -20,9 +20,9 @@ test.beforeEach(async ({ page }) => {
 
 for (const theme of ['day', 'night'] as const) {
   for (const scene of OFFICE_SCENES) {
-    // Plan P3.3: "Static scene visually matches Office-Iso in both Day and Night lighting." #7 on the
-    // board: "All 5 visible states (…), open dashed desks, queue paper stacks, and selection rings match
-    // Office-Iso across all Appendix D scenes (kickoff, live, tap, frozen, done)."
+    // Plan P3.3: "Static scene visually matches Office-Iso in both Day and Night lighting." #7 on
+    // the board: "All 5 visible states (…), open dashed desks, queue paper stacks, and selection
+    // rings match Office-Iso across all Appendix D scenes (kickoff, live, tap, frozen, done)."
     test(`the office in ${scene} is as Office-Iso draws it, ${theme}`, async ({ page }) => {
       const stage = await openFloor(page, theme);
       await office.show(scene, SELECTED[scene]);

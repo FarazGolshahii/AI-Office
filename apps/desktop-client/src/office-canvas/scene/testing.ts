@@ -11,14 +11,20 @@ import { Prints } from './prints';
 
 export interface Shape {
   kind: 'polygon' | 'line' | 'ellipse' | 'pill' | 'ring' | 'soft';
-  /** Corners; a line's points; middle and half axes; x, y, w, h and r; middle, inner and outer half axes; or the middle of a soft shape, which is compared as a picture elsewhere. */
+  /**
+   * Corners; a line's points; middle and half axes; x, y, w, h and r; middle, inner and outer half
+   * axes; or the middle of a soft shape, which is compared as a picture elsewhere.
+   */
   at: number[];
   /** 0xRRGGBB, or `texture` for the sky. */
   colour: number | 'texture';
   opacity: number;
   /** Of a line or an outline; 0 when the shape is filled. */
   width: number;
-  /** One dash of a dashed line, which may be a little further off: the artboard's rounding adds up along the line. */
+  /**
+   * One dash of a dashed line, which may be a little further off: the artboard's rounding adds up
+   * along the line.
+   */
   dash?: true;
 }
 
@@ -40,7 +46,10 @@ export function drawnBy(node: Container): Shape[] {
   return [...own, ...node.children.flatMap((child) => drawnBy(child as Container))];
 }
 
-/** The middle of what a soft sprite covers, weighed by how much it covers it. Baked pictures have no px to look at here. */
+/**
+ * The middle of what a soft sprite covers, weighed by how much it covers it. Baked pictures have no
+ * px to look at here.
+ */
 function middleOf({ texture, x, y, width, height }: Sprite): number[] {
   const { width: columns, resource } = texture.source as { width: number; resource?: Uint8Array };
   if (!resource) return [];
@@ -79,7 +88,10 @@ export function printsOf(pictures: readonly Picture[]): Prints {
   return prints;
 }
 
-/** The half axes of a ring around (0, 0), inside and outside. It has to be made of nothing but corners on these two. */
+/**
+ * The half axes of a ring around (0, 0), inside and outside. It has to be made of nothing but
+ * corners on these two.
+ */
 function ringOf({ geometry }: Mesh): number[] {
   const { positions, indices } = geometry as MeshGeometry;
   const corners = pointsOf(Array.from(positions));
@@ -96,7 +108,10 @@ function ringOf({ geometry }: Mesh): number[] {
   return axes.flat();
 }
 
-/** What a part of the floor shows: each sprite its picture, where the sprite is, in its tint and as faded as it is. */
+/**
+ * What a part of the floor shows: each sprite its picture, where the sprite is, in its tint and as
+ * faded as it is.
+ */
 export function shownBy(node: Container, pictures: ReadonlyMap<string, readonly Shape[]>): Shape[] {
   if (!node.visible || node.alpha === 0) return [];
   let own: readonly Shape[] = [];
@@ -150,7 +165,9 @@ function centreOf(corners: readonly number[]): Pt {
   return [(Math.min(...x) + Math.max(...x)) / 2, (Math.min(...y) + Math.max(...y)) / 2];
 }
 
-/** The line a pen follows around a shape. The artboard's ellipses begin at the left and go on below. */
+/**
+ * The line a pen follows around a shape. The artboard's ellipses begin at the left and go on below.
+ */
 function lineOf({ kind, at }: Place): Pt[] {
   const points = pointsOf(at);
   if (kind === 'line') return points;
@@ -160,7 +177,10 @@ function lineOf({ kind, at }: Place): Pt[] {
   return Array.from({ length: 721 }, (_, i) => [cx - rx * Math.cos((i * Math.PI) / 360), cy + ry * Math.sin((i * Math.PI) / 360)]);
 }
 
-/** `stroke-dasharray`, measured along the whole line: a dash from every multiple of `on + off`, `on` px long. */
+/**
+ * `stroke-dasharray`, measured along the whole line: a dash from every multiple of `on + off`, `on`
+ * px long.
+ */
 function dashed(line: readonly Pt[], on: number, off: number): Place[] {
   const length = [0];
   for (let i = 1; i < line.length; i++) length.push(length[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
@@ -240,7 +260,10 @@ export interface Difference {
 /** Two lists that paint the same picture. */
 export const NONE: Difference = { extra: [], missing: [], swapped: [] };
 
-/** How a picture differs from the one that is wanted. The order counts only where shapes of two colours overlap. */
+/**
+ * How a picture differs from the one that is wanted. The order counts only where shapes of two
+ * colours overlap.
+ */
 export function difference(drawn: readonly Shape[], wanted: readonly Shape[]): Difference {
   const left = drawn.map((_, i) => i);
   const found = wanted.map((w) => {
@@ -282,7 +305,8 @@ function overlap(a: Shape, b: Shape): boolean {
       const [nextX, nextY] = outline[(i + 1) % outline.length];
       const [nx, ny] = [y - nextY, nextX - x];
       const [ours, theirs] = [p, q].map((o) => o.map((c) => c[0] * nx + c[1] * ny));
-      // Neighbours that only share an edge do not overlap. The artboard's rounding makes them do so by a hair.
+      // Neighbours that only share an edge do not overlap. The artboard's rounding makes them do so
+      // by a hair.
       return Math.min(Math.max(...ours) - Math.min(...theirs), Math.max(...theirs) - Math.min(...ours)) > 0.2 * Math.hypot(nx, ny) || (nx === 0 && ny === 0);
     }),
   );
@@ -302,7 +326,10 @@ export interface Draw {
   clear?: boolean;
 }
 
-/** Stands in for PixiJS's renderer, which needs a graphics card: it only writes down what it is asked to draw. */
+/**
+ * Stands in for PixiJS's renderer, which needs a graphics card: it only writes down what it is
+ * asked to draw.
+ */
 export class RecordingRenderer {
   readonly draws: Draw[] = [];
   /** Called with everything that is drawn, before it is written down. */

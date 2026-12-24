@@ -16,7 +16,10 @@ import { DynamicScene } from './scene/dynamicScene';
 import { StaticScene } from './scene/staticScene';
 import { Signals, SignalTicker } from './signals';
 
-/** Events carry the time of this machine's own clock, in ms. If it falls back by more than this, somebody has set it. */
+/**
+ * Events carry the time of this machine's own clock, in ms. If it falls back by more than this,
+ * somebody has set it.
+ */
 const CLOCK_SET = 1000;
 
 export interface FloorOptions extends Pick<OfficeRendererOptions, 'preference'> {
@@ -24,7 +27,9 @@ export interface FloorOptions extends Pick<OfficeRendererOptions, 'preference'> 
   camera: Camera;
   /** The canvas started, lost its graphics context, got it back or failed. */
   onState?: (state: RendererState) => void;
-  /** At the end of each frame's work. Then the frame is drawn, if anything on the floor has changed. */
+  /**
+   * At the end of each frame's work. Then the frame is drawn, if anything on the floor has changed.
+   */
   onFrame?: (floor: FloorView) => void;
   /** The office's clock, which events carry the time of. `Date.now` unless a test has another. */
   clock?: () => number;
@@ -60,7 +65,10 @@ export function createFloor(container: HTMLElement, options: FloorOptions): Floo
 class Floor implements FloorView {
   private readonly renderer: OfficeRenderer;
   private readonly camera: Camera;
-  /** A render group: when only the camera moves, nothing on the floor is sent to the graphics card again. */
+  /**
+   * A render group: when only the camera moves, nothing on the floor is sent to the graphics card
+   * again.
+   */
   private readonly world = new Container({ isRenderGroup: true });
   private readonly scene = new StaticScene();
   private readonly signals = new Signals();
@@ -198,7 +206,8 @@ class Floor implements FloorView {
     }
     const before = this.time;
     const time = this.tell();
-    // The same office at the same moment is the same picture, and so is a later moment at which nothing is due.
+    // The same office at the same moment is the same picture, and so is a later moment at which
+    // nothing is due.
     changed ||= time !== before && time >= this.due;
     if (this.news && this.model && !this.scene.pending) {
       // Not before their room is there: a new wing comes with its desks.
@@ -216,7 +225,10 @@ class Floor implements FloorView {
     return changed;
   }
 
-  /** The time on the office's clock. It never runs back, unless somebody sets the clock: then everybody goes home. */
+  /**
+   * The time on the office's clock. It never runs back, unless somebody sets the clock: then
+   * everybody goes home.
+   */
   private tell(): number {
     const now = this.clock();
     if (now < this.time - CLOCK_SET) {

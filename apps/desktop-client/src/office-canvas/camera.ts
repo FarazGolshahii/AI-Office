@@ -6,7 +6,9 @@
 import { EASE_STANDARD, EASE_ZOOM, type Easing } from './easing';
 import { floorBounds, ROOM_H, ROOM_W, type Bounds, type Pt } from './projection';
 
-/** Steps of the HUD buttons (plan P3.2). A floor that only fits below 1 gets its fitted size first. */
+/**
+ * Steps of the HUD buttons (plan P3.2). A floor that only fits below 1 gets its fitted size first.
+ */
 export const ZOOM_PRESETS = [1, 1.12, 1.25] as const;
 /** What wheel and pinch can reach. A floor that fits only below the minimum may still be fitted. */
 export const ZOOM_MIN = 0.5;
@@ -19,7 +21,10 @@ const ROOM = floorBounds(ROOM_W, ROOM_H);
 const ROOM_MAX_WIDTH = 1080;
 /** The largest size anything is ever drawn at, in CSS px per world px. */
 export const SCALE_MAX = (ROOM_MAX_WIDTH / ROOM.w) * ZOOM_MAX;
-/** How far the floor may be dragged past its resting place, as a share of the smaller of floor and stage. */
+/**
+ * How far the floor may be dragged past its resting place, as a share of the smaller of floor and
+ * stage.
+ */
 const PAN_SLACK = 0.12;
 /** Two zoom levels closer than this are the same step. */
 const STEP_GAP = 1.02;
@@ -75,7 +80,10 @@ export class Camera {
     return this.base * this.view.zoom;
   }
 
-  /** With reduced motion, and while nothing is drawn: every move lands at once, and so does one under way. */
+  /**
+   * With reduced motion, and while nothing is drawn: every move lands at once, and so does one
+   * under way.
+   */
   get instant(): boolean {
     return this.lands;
   }
@@ -108,7 +116,10 @@ export class Camera {
     return this.motion?.to ?? this.view;
   }
 
-  /** Shows a whole floor in a stage of this size, centred. A stage without a size (hidden) waits for `resize`. */
+  /**
+   * Shows a whole floor in a stage of this size, centred. A stage without a size (hidden) waits for
+   * `resize`.
+   */
   fitToViewport(bounds: Bounds, viewportW: number, viewportH: number): void {
     this.floor = bounds;
     this.fits = true;
@@ -123,7 +134,9 @@ export class Camera {
     return this.go(this.centred(this.fitZoom), ms, ease);
   }
 
-  /** The stage changed size. A fitted view stays fitted; a moved one keeps the point in its middle. */
+  /**
+   * The stage changed size. A fitted view stays fitted; a moved one keeps the point in its middle.
+   */
   resize(width: number, height: number): boolean {
     if (!(width > 0 && height > 0) || (width === this.width && height === this.height)) return false;
     const { zoom, x, y } = this.target;
@@ -158,7 +171,9 @@ export class Camera {
     return this.go(this.within({ zoom: to, x: sx - (sx - x) * k, y: sy - (sy - y) * k }), ms, EASE_ZOOM);
   }
 
-  /** A wheel or pinch step about the cursor. False at the limit, where the page may scroll instead. */
+  /**
+   * A wheel or pinch step about the cursor. False at the limit, where the page may scroll instead.
+   */
   zoomBy(factor: number, sx: number, sy: number, ms = 0): boolean {
     return this.zoomTo(this.target.zoom * factor, sx, sy, ms);
   }
@@ -191,7 +206,10 @@ export class Camera {
     return this.go(to, 0, EASE_ZOOM);
   }
 
-  /** Moves as little as possible so a world point keeps this distance (CSS px) from the stage's edges. */
+  /**
+   * Moves as little as possible so a world point keeps this distance (CSS px) from the stage's
+   * edges.
+   */
   reveal(wx: number, wy: number, marginX: number, marginY: number, ms = 0): boolean {
     const { zoom, x, y } = this.target;
     const s = this.base * zoom;
@@ -292,7 +310,10 @@ export class Camera {
   }
 }
 
-/** How a wheel event zooms: about 16 % a notch. Trackpad pinches arrive as wheel events with ctrl held, in small steps. */
+/**
+ * How a wheel event zooms: about 16 % a notch. Trackpad pinches arrive as wheel events with ctrl
+ * held, in small steps.
+ */
 export function wheelFactor(e: { deltaY: number; deltaMode: number; ctrlKey: boolean }): number {
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
   const limit = e.ctrlKey ? 25 : 200;

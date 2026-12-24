@@ -177,7 +177,8 @@ describe.each(MODES)('people by %s', (mode) => {
     expect(new Set(Object.values(drawn.st)).size).toBe(VISIBLE_STATES.length);
   });
 
-  // DS-Layout's pulse is a shadow without blur: a ring that begins at the edge of the halo. Here it lies on the floor.
+  // DS-Layout's pulse is a shadow without blur: a ring that begins at the edge of the halo. Here it
+  // lies on the floor.
   it.each<Pose>(['seated', 'standing'])('have a ring around their halo that pulses while they work (%s)', (pose) => {
     const outline = pulseOutline(pose);
     const [kai, mia] = [new Halo(prints, pose, outline), new Halo(prints, pose, outline)];
@@ -194,7 +195,8 @@ describe.each(MODES)('people by %s', (mode) => {
       const [ring, ...rest] = shown(kai.node);
       expect(rest).toEqual(still);
       expect(ring).toMatchObject({ kind: 'ring', colour: parseColor(STATE_COLORS.working.ring).hex, opacity });
-      // It is as wide as the pulse to the sides, half as wide up and down, and starts where the halo ends.
+      // It is as wide as the pulse to the sides, half as wide up and down, and starts where the
+      // halo ends.
       expect(ring.at.map((v) => +v.toFixed(4))).toEqual([0, 0, at[2], at[3], at[2] + width, at[3] + width / 2].map((v) => +v.toFixed(4)));
       expect(shown(mia.node)[0]).toEqual(ring);
     }

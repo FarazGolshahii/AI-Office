@@ -18,7 +18,9 @@ import type { FloorMode } from './palette';
 import { floorBounds } from './projection';
 import './office-canvas.css';
 
-/** What has the focus stays so far, in CSS px, from the edge of the stage. Its ring takes 4 of them. */
+/**
+ * What has the focus stays so far, in CSS px, from the edge of the stage. Its ring takes 4 of them.
+ */
 const FOCUS_ROOM = 8;
 
 export interface OfficeCanvasHandle {
@@ -152,7 +154,8 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     const view = floor();
     if (!view) return;
     const listed = new Map(props.data.walks.map((w) => [`${w.agentId} ${w.startedAt}`, w]));
-    // The office lists a walk until it is over. A fresh snapshot knows of none: nobody is on their way.
+    // The office lists a walk until it is over. A fresh snapshot knows of none: nobody is on their
+    // way.
     if (!listed.size && [...known.values()].some((until) => until > Date.now())) view.stopWalks();
     for (const [key, walk] of listed) if (!known.has(key)) view.walk(walk);
     known = new Map(Array.from(listed, ([key, { until }]) => [key, until]));

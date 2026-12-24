@@ -240,7 +240,10 @@ export function scenePictures(layout: FloorLayout, mode: FloorMode): ScenePictur
   return [roomPicture(layout, C, night), ...furniture.map((p) => ({ ...p, cuts: p.stands.slice(1).map((at) => project(at.x, at.y + at.d)[0]) }))];
 }
 
-/** Floor plans with the same key look the same. Desks and chairs are not in it: a hire builds nothing. */
+/**
+ * Floor plans with the same key look the same. Desks and chairs are not in it: a hire builds
+ * nothing.
+ */
 export function roomKey(layout: FloorLayout, mode: FloorMode): string {
   const { w, h } = roomSize(layout);
   const furniture = layout.furniture.filter((f) => f.kind in FURNITURE || f.kind === 'WINDOW' || f.kind === 'SPRINT_BOARD');

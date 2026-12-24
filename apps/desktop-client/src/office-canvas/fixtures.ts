@@ -137,7 +137,10 @@ export function drawnLayout(layout = floorLayout(8)): FloorLayout {
   return { ...layout, furniture: [...furniture, item('glass-door', 'GLASS_WALL', 13.0, 3.5, 0.9, 0.1, true)] };
 }
 
-/** The floor with an agent at each of these desks (slot id → agent id), and hire hotspots only on free ones. */
+/**
+ * The floor with an agent at each of these desks (slot id → agent id), and hire hotspots only on
+ * free ones.
+ */
 export function floorLayoutFor(seated: Readonly<Record<string, string>>): FloorLayout {
   // Room for everyone, including people seated in wing slots beyond the count.
   const taken = Object.keys(seated);
@@ -190,11 +193,17 @@ const CARDS: Readonly<Record<OfficeScene, readonly number[]>> = {
   frozen: [1, 1, 2, 0, 0, 13],
   done: [0, 0, 0, 0, 0, 17],
 };
-/** Whose the first tasks in a column are: what they are at, and what waits for them while the office runs. */
+/**
+ * Whose the first tasks in a column are: what they are at, and what waits for them while the office
+ * runs.
+ */
 const CURRENT: Partial<Record<TaskStatus, readonly string[]>> = { EXECUTING: ['kai', 'omar'], BLOCKED: ['ravi'] };
 const QUEUED: Partial<Record<TaskStatus, readonly string[]>> = { BACKLOG: ['ravi', 'ravi', 'omar'], READY: ['ravi', 'kai'] };
 
-/** The few words over somebody's head, as the engine writes them. `stuck` is the task that holds others up. */
+/**
+ * The few words over somebody's head, as the engine writes them. `stuck` is the task that holds
+ * others up.
+ */
 function bubbleOf(state: AgentState, reason: Agent['frozen_reason'], role: string, task: string, stuck: string): string | null {
   switch (state) {
     case 'IDLE':
@@ -313,7 +322,8 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0, 
       scene === 'live'
         ? { cns_1: { id: 'cns_1', project_id, from_agent_id: 'kai', to_agent_id: 'omar', task_id: null, question: 'is task.status an enum?', answer: null, asked_at: now, answered_at: null, cost_usd: 0 } }
         : {},
-    // The daemon's own end of it: 280 ms for each of three tiles, there and back, and 400 ms in between.
+    // The daemon's own end of it: 280 ms for each of three tiles, there and back, and 400 ms in
+    // between.
     walks: running ? [{ agentId: 'mia', toAgentId: 'ravi', from: mia, to: ravi, label: 'Bug report', handoffType: 'QA_REJECT', escalation: false, startedAt: now, until: now + 2080 }] : [],
   };
 }

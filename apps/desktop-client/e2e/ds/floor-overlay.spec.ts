@@ -101,7 +101,8 @@ for (const [state, prepare] of [
   ['night', (page: Page) => choose(page, 'Theme', 'Night')],
   ['reduced motion', (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' })],
 ] as const) {
-  // Issue #8: "`axe` reports **0 violations** across default, selected, night, and reduced-motion states."
+  // Issue #8: "`axe` reports **0 violations** across default, selected, night, and reduced-motion
+  // states."
   test(`axe has nothing to say about it: ${state}`, async ({ page }) => {
     const stage = await openFloor(page, 'day', 'Shown');
     await choose(page, 'Scene', 'Live');
@@ -274,7 +275,8 @@ test('a move of the camera is one write to the page in each frame, however many 
   });
   const moves = written.filter((writes) => writes.length > 0);
   expect(moves.length).toBeGreaterThan(5);
-  // On the way dots turn into tokens and those into names, and the chips on the wall part no more: three attributes of the layer.
+  // On the way dots turn into tokens and those into names, and the chips on the wall part no more:
+  // three attributes of the layer.
   const others = moves.map((writes) => writes.join()).filter((writes) => writes !== 'style of the layer');
   expect(others.filter((writes) => !/^style of the layer,data-(level|tight) of the layer$/.test(writes))).toEqual([]);
   expect(others.length).toBeLessThanOrEqual(3);

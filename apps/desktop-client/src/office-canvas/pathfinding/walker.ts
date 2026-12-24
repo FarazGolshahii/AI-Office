@@ -1,8 +1,9 @@
 // Walks on the floor (plan P3.7): `AgentWalkTriggered` becomes a person who gets up, walks to a
-// colleague with a packet, hands it over in a 400 ms burst, pauses and walks home. Trips are planned
-// one per frame and in the order the walks came in, each around all the ones before it. Whoever has
-// to stop (dismissed, moved, paused, stuck, a new snapshot, a desk in the way) fades home and gives
-// the rest of their tiles back. All times are ms on the office's clock, the one events are stamped with.
+// colleague with a packet, hands it over in a 400 ms burst, pauses and walks home. Trips are
+// planned one per frame and in the order the walks came in, each around all the ones before it.
+// Whoever has to stop (dismissed, moved, paused, stuck, a new snapshot, a desk in the way) fades
+// home and gives the rest of their tiles back. All times are ms on the office's clock, the one
+// events are stamped with.
 
 import type { WalkInfo } from '../../data/state';
 import type { FloorLayout, FloorPoint } from '../../protocol';
@@ -51,7 +52,10 @@ interface Active extends Walker {
 
 const BUG_REPORTS: readonly (string | null)[] = ['QA_REJECT', 'REWORK_REQUESTED'];
 
-/** The packet's colour: a bug report is red, an escalation violet (`--decision`), the rest blue (`--action`). */
+/**
+ * The packet's colour: a bug report is red, an escalation violet (`--decision`), the rest blue
+ * (`--action`).
+ */
 export function packetColour(walk: Pick<WalkInfo, 'handoffType' | 'escalation'>): string {
   if (walk.escalation) return '#7445D6';
   return BUG_REPORTS.includes(walk.handoffType) ? '#E5484D' : '#2F55D4';
@@ -125,7 +129,10 @@ export class WalkController {
     for (const id of [...this.active.keys()]) this.stop(id, now);
   }
 
-  /** Moves everyone to where they are at `now` and lets the next person start. Gives when somebody looks different next: `now` while anyone moves, `Infinity` once nobody is on their way. */
+  /**
+   * Moves everyone to where they are at `now` and lets the next person start. Gives when somebody
+   * looks different next: `now` while anyone moves, `Infinity` once nobody is on their way.
+   */
   update(now: number): number {
     for (const w of this.active.values()) if (!advance(w, now)) this.active.delete(w.walk.agentId);
     if (!this.active.size) this.table.clear();
@@ -167,13 +174,19 @@ export class WalkController {
     advance(w, now);
   }
 
-  /** Escalations go to the CEO's desk, handoffs to the colleague's place. Nobody visits someone who left. */
+  /**
+   * Escalations go to the CEO's desk, handoffs to the colleague's place. Nobody visits someone who
+   * left.
+   */
   private goalOf(walk: WalkInfo, grid: WalkGrid, layout: FloorLayout): Dock | undefined {
     if (walk.escalation) return dockAt(grid, layout.ceo_desk);
     return walk.toAgentId === null ? dockAt(grid, walk.to) : this.docks.get(walk.toAgentId);
   }
 
-  /** The tiles somebody may walk on: everything but furniture, other people's places and the CEO's chair. */
+  /**
+   * The tiles somebody may walk on: everything but furniture, other people's places and the CEO's
+   * chair.
+   */
   private openFor(agentId: string, grid: WalkGrid, layout: FloorLayout): Uint8Array {
     const open = grid.open.slice();
     for (const t of dockAt(grid, layout.ceo_desk).tiles) open[t] = 0;
@@ -184,7 +197,8 @@ export class WalkController {
   /** Ends a walk where it is. The tile under the walker stays theirs until they have faded away. */
   private stop(agentId: string, now: number): void {
     const w = this.active.get(agentId);
-    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is there again.
+    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is
+    // there again.
     if (!w || (w.stop && w.stop.at <= now)) return;
     const away = advance(w, now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.

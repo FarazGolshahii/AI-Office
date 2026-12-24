@@ -25,7 +25,9 @@ export class ReservationTable {
     return n;
   }
 
-  /** Holds a tile. Throws when somebody already has it in that time: whoever planned that is wrong. */
+  /**
+   * Holds a tile. Throws when somebody already has it in that time: whoever planned that is wrong.
+   */
   hold(tile: number, from: number, to: number, owner: string): void {
     const list = this.tiles.get(tile) ?? [];
     let i = list.length;

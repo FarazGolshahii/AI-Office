@@ -22,7 +22,9 @@ export interface FloorPalette {
   capR: string;
   capL: string;
   base: string;
-  /** Windows: frame, sky from top to bottom, two rows of buildings, lit windows, light on the floor. */
+  /**
+   * Windows: frame, sky from top to bottom, two rows of buildings, lit windows, light on the floor.
+   */
   frame: string;
   sky1: string;
   sky2: string;
@@ -270,7 +272,10 @@ export interface ParsedColor {
   alpha: number;
 }
 
-/** Reads `#RGB`, `#RRGGBB` and `rgb()`/`rgba()`. Anything else is a mistake in a constant, so it throws. */
+/**
+ * Reads `#RGB`, `#RRGGBB` and `rgb()`/`rgba()`. Anything else is a mistake in a constant, so it
+ * throws.
+ */
 export function parseColor(cssColor: string): ParsedColor {
   const css = cssColor.trim();
   const long = /^#([0-9a-f]{6})$/i.exec(css);
@@ -295,7 +300,9 @@ export function opaqueOn(css: string, ground: string): string {
   return toCss([16, 8, 0].map((shift) => ((hex >> shift) & 255) * alpha + ((under >> shift) & 255) * (1 - alpha)));
 }
 
-/** A saturated shirt colour from the identity tint (Office-Iso: "a saturated version of the tint"). */
+/**
+ * A saturated shirt colour from the identity tint (Office-Iso: "a saturated version of the tint").
+ */
 export function shirtColour(tint: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(tint.trim());
   if (!m) return '#6F8FE6';
@@ -350,7 +357,10 @@ const SKIN = ['#F2C9A9', '#C48A62', '#F4CFB4', '#E7B98F', '#DFAB84', '#9A6443', 
 const HAIR = ['#6B4226', '#1E1916', '#C9A36A', '#8A5A2B', '#17171B', '#121214', '#2B2118', '#191313', '#3A281C'];
 const STYLES: readonly HairStyle[] = ['long', 'short', 'bun'];
 
-/** Skin and hair from who the person is, not from their generated id: Kai looks the same in every office. */
+/**
+ * Skin and hair from who the person is, not from their generated id: Kai looks the same in every
+ * office.
+ */
 export function avatarAppearance(name: string, spriteId: string): AvatarAppearance {
   const key = `${name}|${spriteId}`;
   let hash = 0;

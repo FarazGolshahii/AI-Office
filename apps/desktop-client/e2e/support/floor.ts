@@ -20,7 +20,10 @@ export const stageOf = (page: Page): Locator => page.getByRole('region', { name:
  */
 export const onWhite = (stage: Locator) => stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
 
-/** Opens the page and waits until the room is on the floor. What lies over the canvas is out of sight, unless a test asks for it. */
+/**
+ * Opens the page and waits until the room is on the floor. What lies over the canvas is out of
+ * sight, unless a test asks for it.
+ */
 export async function openFloor(page: Page, theme: 'day' | 'night' = 'day', names: 'Shown' | 'Hidden' = 'Hidden'): Promise<Locator> {
   await page.goto(`/#${FLOOR}`);
   await choose(page, 'Names', names);
@@ -47,7 +50,10 @@ export async function settled(page: Page): Promise<void> {
   await frames(page);
 }
 
-/** Every so many ms all pulses and rack lights begin afresh together: then no ring is to be seen and every light is full on. */
+/**
+ * Every so many ms all pulses and rack lights begin afresh together: then no ring is to be seen and
+ * every light is full on.
+ */
 const ROUND = 11_200;
 /** In "live" and "tap" Mia has been on her way for this long, in ms: she takes her first step. */
 export const WALKED = 108;
@@ -58,7 +64,10 @@ export class StillOffice {
 
   private constructor(private readonly page: Page) {}
 
-  /** Stops the clock. Before the page is open: one that gets this clock later sees the times of its frames run back. */
+  /**
+   * Stops the clock. Before the page is open: one that gets this clock later sees the times of its
+   * frames run back.
+   */
   static async of(page: Page): Promise<StillOffice> {
     const office = new StillOffice(page);
     await office.wait(0);

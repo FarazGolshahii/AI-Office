@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { FrameGate } from './frameGate';
 import { random } from './testing';
 
-/** Offers a minute of frames of a screen; gives the share that was drawn and the longest gap in ms. */
+/**
+ * Offers a minute of frames of a screen; gives the share that was drawn and the longest gap in ms.
+ */
 function minute(hz: number, jitter = 0): { fps: number; dropped: number; longest: number } {
   const gate = new FrameGate();
   const rnd = random(hz);

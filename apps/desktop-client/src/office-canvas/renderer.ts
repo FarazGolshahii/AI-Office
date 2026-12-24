@@ -20,7 +20,10 @@ export interface OfficeRendererOptions {
    * says that the picture is still the same: then it is not drawn again.
    */
   onFrame?: (now: number) => boolean | void;
-  /** The container's size in CSS px and the canvas px for each of them, before the first frame and after every change. */
+  /**
+   * The container's size in CSS px and the canvas px for each of them, before the first frame and
+   * after every change.
+   */
   onResize?: (width: number, height: number, resolution: number) => void;
   /** The graphics context is gone, and every texture with it. */
   onContextLost?: () => void;
@@ -37,7 +40,10 @@ export interface OfficeRenderer {
   readonly stage: Container;
   /** PixiJS's own renderer, to bake textures with. Null unless the state is `ready`. */
   readonly pixi: Renderer | null;
-  /** Asks for one frame. Calls before the next frame count as one, and one during a frame asks for another. */
+  /**
+   * Asks for one frame. Calls before the next frame count as one, and one during a frame asks for
+   * another.
+   */
   requestRender(): void;
   /** Gives everything back: listeners, observers, the loop, the canvas and its context. */
   dispose(): void;

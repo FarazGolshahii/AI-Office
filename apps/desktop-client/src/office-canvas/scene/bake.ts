@@ -12,7 +12,10 @@ export const BAKE_MS = 6;
 
 export interface Picture {
   readonly id: string;
-  /** Each draws a share of the picture in world px, small enough for one step. Painted in this order. */
+  /**
+   * Each draws a share of the picture in world px, small enough for one step. Painted in this
+   * order.
+   */
   readonly parts: readonly (() => Container)[];
   /** World x of the vertical cuts that divide it into pieces, from left to right. */
   readonly cuts?: readonly number[];

@@ -12,7 +12,10 @@ export interface Extent {
   readonly bounds: Bounds;
   /** World x of the vertical cuts that divide it into pieces, from left to right. */
   readonly cuts?: readonly number[];
-  /** A convex outline it stays inside. Without cuts of its own, it is cut into columns to save space. */
+  /**
+   * A convex outline it stays inside. Without cuts of its own, it is cut into columns to save
+   * space.
+   */
   readonly outline?: Outline;
 }
 
@@ -55,7 +58,9 @@ const PIXELS_SHARP = 9_600_000;
 /** Longest side of a page. Every graphics card can do more. */
 const SIDE = 4096;
 
-/** The smallest page that holds these pictures, as sharp as the limits allow. O(n²) per width tried. */
+/**
+ * The smallest page that holds these pictures, as sharp as the limits allow. O(n²) per width tried.
+ */
 export function planPage(pictures: readonly Extent[], density: number): PagePlan {
   const limit = density > 1 ? PIXELS_SHARP : PIXELS;
   let scale = SCALE_MAX * Math.min(density, DENSITY_MAX);
@@ -100,7 +105,10 @@ interface Page {
   places: Pt[];
 }
 
-/** Tries pages from narrow to wide and keeps the one with the fewest px. Null if none is short enough. */
+/**
+ * Tries pages from narrow to wide and keeps the one with the fewest px. Null if none is short
+ * enough.
+ */
 function pack(pieces: readonly Cut[]): Page | null {
   const sizes = pieces.map((p): Pt => [p.w + 2 * BORDER, p.h + 2 * BORDER]);
   const order = sizes.map((_, i) => i).sort((a, b) => sizes[b][1] - sizes[a][1] || sizes[b][0] - sizes[a][0]);
@@ -112,7 +120,10 @@ function pack(pieces: readonly Cut[]): Page | null {
   return best;
 }
 
-/** Puts rectangles on a page of a given width, one after the other, each as far up as it fits ("skyline"). */
+/**
+ * Puts rectangles on a page of a given width, one after the other, each as far up as it fits
+ * ("skyline").
+ */
 function fill(sizes: readonly Pt[], order: readonly number[], limit: number): Page {
   const places: Pt[] = [];
   let [width, height] = [0, 0];

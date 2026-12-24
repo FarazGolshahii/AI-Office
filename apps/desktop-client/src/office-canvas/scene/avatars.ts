@@ -23,7 +23,10 @@ const RING = 0.2;
 const LIFT = 3;
 /** The packet in somebody's hand: x, y, width and height. */
 const PACKET = [8, -62, 13, 16] as const;
-/** What flies off a packet that lands (DS-Floor-Kit): where each speck ends, from the packet's middle, its width and its colour. */
+/**
+ * What flies off a packet that lands (DS-Floor-Kit): where each speck ends, from the packet's
+ * middle, its width and its colour.
+ */
 export const SPECKS = [
   { x: -23, y: -11, size: 6, css: '#A9BCF4' },
   { x: 24.5, y: -13.5, size: 5, css: '#7D97EA' },
@@ -204,7 +207,10 @@ export class StandingFigure extends Figure {
 /** The outline of the pulses around halos of this pose. */
 export const pulseOutline = (pose: Pose): PulseOutline => new PulseOutline(disc(HALO[pose]));
 
-/** What lies on the floor around somebody: their state, its pulse while they work, and a dashed ring while they are selected. */
+/**
+ * What lies on the floor around somebody: their state, its pulse while they work, and a dashed ring
+ * while they are selected.
+ */
 export class Halo {
   readonly node = new Container();
   private readonly pulse: Mesh;

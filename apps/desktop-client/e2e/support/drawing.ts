@@ -44,7 +44,9 @@ export function drawnOffice(scene: OfficeScene, theme: ArtboardTheme, selected =
   return [...parts.base, ...room, ...marks, ...parts.wl, ...things.sort((a, b) => a.k - b.k).flatMap((o) => o.sh)];
 }
 
-/** The artboard's dots and chevron on a way of ours. The dots are as wide as DS-Floor-Kit has them. */
+/**
+ * The artboard's dots and chevron on a way of ours. The dots are as wide as DS-Floor-Kit has them.
+ */
 function drawnRoute([dots, chevron]: readonly ArtboardShape[], { stops, goal }: Walker['trip']): DrawnShape[] {
   const [before, end] = [stops[goal - 1], stops[goal]];
   const length = Math.hypot(end.x - before.x, end.y - before.y);
@@ -66,12 +68,15 @@ export interface Difference {
   mean: number;
   /**
    * The room is made of upright pieces. Where two of them do not meet exactly, a whole column of px
-   * is off, but not the ones beside it: the largest share of a column of which that is true, in percent.
+   * is off, but not the ones beside it: the largest share of a column of which that is true, in
+   * percent.
    */
   seam: number;
 }
 
-/** The drawing as it would lie on a stage of this size, where the canvas shows the whole base room. */
+/**
+ * The drawing as it would lie on a stage of this size, where the canvas shows the whole base room.
+ */
 function drawingSvg(shapes: readonly DrawnShape[], theme: ArtboardTheme, width: number, height: number): string {
   const camera = new Camera();
   camera.fitToViewport(floorBounds(ROOM_W, ROOM_H), width, height);
@@ -117,7 +122,10 @@ export async function differenceFrom(stage: Locator, shapes: readonly DrawnShape
       const all = a.length / 4;
       const apart = (at: number) => Math.abs(a[at] - b[at]);
       const off = Uint8Array.from({ length: all }, (_, i) => Math.max(apart(i * 4), apart(i * 4 + 1), apart(i * 4 + 2)));
-      /** How far a px of one picture is outside the range of the px around its place in the other one. */
+      /**
+       * How far a px of one picture is outside the range of the px around its place in the other
+       * one.
+       */
       const outside = (one: Uint8ClampedArray, other: Uint8ClampedArray, x: number, y: number, channel: number) => {
         let [least, most] = [255, 0];
         for (let v = Math.max(0, y - 1); v <= Math.min(height - 1, y + 1); v++) {

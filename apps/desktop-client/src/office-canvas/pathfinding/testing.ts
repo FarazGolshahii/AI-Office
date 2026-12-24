@@ -15,7 +15,10 @@ export interface TestFloor {
 const desk = (x: number, y: number): Furniture => ({ id: `desk-${x}-${y}`, kind: 'DESK', x, y, w: 2, h: 1, blocks: true });
 export const glass = (x: number, y: number, w: number, h: number): Furniture => ({ id: `glass-${x}-${y}`, kind: 'GLASS_WALL', x, y, w, h, blocks: true });
 
-/** A floor from a drawing: `#` is blocked, a letter is somebody's place on an open tile, anything else is open. */
+/**
+ * A floor from a drawing: `#` is blocked, a letter is somebody's place on an open tile, anything
+ * else is open.
+ */
 export function drawn(rows: readonly string[], furniture: Furniture[] = []): TestFloor {
   const places = new Map<string, FloorPoint>();
   rows.forEach((row, y) => [...row].forEach((c, x) => /[a-z]/i.test(c) && places.set(c, { x: x + 0.5, y: y + 0.5 })));
@@ -30,7 +33,10 @@ export function office(staff: number): TestFloor {
   return { layout, places: places.set('sam', layout.board_station) };
 }
 
-/** TC-UI-02: 32 × 24 tiles, five rows of nine desks with one-tile aisles between their chairs and the next row. */
+/**
+ * TC-UI-02: 32 × 24 tiles, five rows of nine desks with one-tile aisles between their chairs and
+ * the next row.
+ */
 export function tcUi02Floor(people = 12): TestFloor {
   const [w, h] = [32, 24];
   const walkable = new Array<number>(w * h).fill(1);
@@ -47,7 +53,10 @@ export function tcUi02Floor(people = 12): TestFloor {
   return { layout: { ...floorLayout(0), tiles_w: w, tiles_h: h, walkable, furniture: desks, desk_slots: [], ceo_desk: { x: 30.5, y: 1.5 } }, places };
 }
 
-/** A random floor: scattered blocks, sometimes a glass wall, and people wherever there is room for them. */
+/**
+ * A random floor: scattered blocks, sometimes a glass wall, and people wherever there is room for
+ * them.
+ */
 export function randomFloor(rnd: () => number): TestFloor {
   const w = 8 + Math.floor(rnd() * 26);
   const h = 7 + Math.floor(rnd() * 18);
@@ -90,7 +99,10 @@ export interface Findings {
   /** Two people on one tile at a tick, and two who swapped tiles between ticks (TC-UI-02). */
   vertexCollisions: number;
   edgeSwaps: number;
-  /** The closest two walkers ever were, in tiles: both on the grid, and also counting getting up and sitting down. */
+  /**
+   * The closest two walkers ever were, in tiles: both on the grid, and also counting getting up and
+   * sitting down.
+   */
   closestOnGrid: number;
   closest: number;
 }
@@ -114,7 +126,10 @@ const between = (m: Moving, t: number): FloorPoint => {
   return { x: m.a.x + (m.b.x - m.a.x) * k, y: m.a.y + (m.b.y - m.a.y) * k };
 };
 
-/** The least distance of two evenly moving points in the time both are on their way: exact, not sampled. */
+/**
+ * The least distance of two evenly moving points in the time both are on their way: exact, not
+ * sampled.
+ */
 function leastDistance(m: Moving, n: Moving): number {
   const from = Math.max(m.from, n.from);
   const to = Math.min(m.to, n.to);

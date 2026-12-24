@@ -68,7 +68,8 @@ describe('a name', () => {
 
   it.each(OFFICE_SCENES)('hangs where the drawing has it: %s', (scene) => {
     const office = officeScene(scene, 8, NOW);
-    // The drawing starts at the desks, the farthest first. Whoever walks comes after them, and Sam last.
+    // The drawing starts at the desks, the farthest first. Whoever walks comes after them, and Sam
+    // last.
     const mia = office.walks.map(() => 'mia');
     const seated = floorModel(office, SETTINGS).people.filter((p) => ![...mia, 'sam'].includes(p.id));
     const hung = [...seated, ...mia.map(person), person('sam')].map((p) => written(nameAt(headOf(p, mia.includes(p.id) ? walker() : undefined))));

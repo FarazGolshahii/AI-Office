@@ -112,7 +112,10 @@ export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme, select
   return run({ scene, theme, selected, looks, parts: true }) as ArtboardParts;
 }
 
-/** This many of `objs` are the room's own. After them come the desks, each with its chair, then whoever is on their feet. */
+/**
+ * This many of `objs` are the room's own. After them come the desks, each with its chair, then
+ * whoever is on their feet.
+ */
 export const ROOM_THINGS = 14;
 /** Where the drawing has Mia in "live" and "tap", with a packet for Ravi. */
 export const WALKING_MIA = { x: 9.2, y: 11.05 };
