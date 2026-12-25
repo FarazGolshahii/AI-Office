@@ -1,7 +1,10 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** "1" in builds made for diagnostics (scripts/tc-ui-01.mjs): exposes stream-buffer sizes. */
+  /**
+   * "1" in builds made for diagnostics: exposes the sizes of the stream buffers
+   * (scripts/tc-ui-01.mjs) and what the floor counts (scripts/tc-ui-02.mjs).
+   */
   readonly VITE_OFFICE_DIAGNOSTICS?: string;
 }
 

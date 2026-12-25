@@ -2,7 +2,7 @@
 // their places and on their way, new ones, their signals, and who stands in front of whom. What was
 // made once is used again, so that nothing is created while people walk.
 
-import { Container } from 'pixi.js';
+import { Container, type PointData } from 'pixi.js';
 import type { WalkInfo } from '../../data/state';
 import type { FloorPoint } from '../../protocol';
 import type { FloorModel, PersonModel } from '../floorModel';
@@ -108,6 +108,19 @@ export class DynamicScene {
   /** Somebody who is on their way. Everybody else is at their own place. */
   walker(agentId: string): Walker | undefined {
     return this.walks.walker(agentId);
+  }
+
+  /** Everyone who is not simply at their own place. */
+  get walkers(): Iterable<Walker> {
+    return this.walks.walkers;
+  }
+
+  /** Goes through the places people are drawn at, in world px. Whoever fades is at two of them. */
+  locate(see: (id: string, at: PointData) => void): void {
+    for (const { model, halo, away } of this.people.values()) {
+      if (halo.node.visible) see(model.id, halo.node.position);
+      if (away) see(model.id, away.figure.node.position);
+    }
   }
 
   /** The office was read afresh, or its clock was set back: nobody can go on from where they are. */

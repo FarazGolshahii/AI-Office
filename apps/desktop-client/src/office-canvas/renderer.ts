@@ -31,6 +31,11 @@ export interface OfficeRendererOptions {
   onContextRestored?: () => void;
   /** PixiJS could not start, or a frame could not be drawn. The renderer does nothing more. */
   onFailed?: (error: unknown) => void;
+  /**
+   * After each frame of the loop: when it began, how many ms of the page's time it took, and
+   * whether the loop rests now.
+   */
+  onWorked?: (now: number, ms: number, last: boolean) => void;
 }
 
 export interface OfficeRenderer {
@@ -180,7 +185,11 @@ class PixiHost implements OfficeRenderer {
   private readonly tick = (ticker: Ticker): void => {
     // `lastTime` is still the one before: PixiJS moves it on after the listeners.
     const now = ticker.lastTime + ticker.elapsedMS;
-    if (this.gate.pass(now)) this.draw(now);
+    if (this.gate.pass(now)) {
+      const since = performance.now();
+      this.draw(now);
+      this.options.onWorked?.(now, performance.now() - since, !this.requested);
+    }
     if (!this.requested) ticker.stop();
   };
 

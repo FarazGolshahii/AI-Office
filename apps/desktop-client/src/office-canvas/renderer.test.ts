@@ -130,6 +130,7 @@ beforeEach(() => {
   browser.frames.clear();
   browser.observers.clear();
   browser.queries.length = 0;
+  browser.time = 0;
   let id = 0;
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
     browser.frames.set(++id, fn);
@@ -326,6 +327,30 @@ describe('the loop', () => {
     renderer.requestRender();
     expect(browser.settle(100)).toBe(4);
     expect(app.drawn).toBe(5);
+  });
+
+  it('tells how long each frame took, and whether it was the last', async () => {
+    let more = 0;
+    const worked = vi.fn();
+    const { renderer } = await started({
+      onWorked: worked,
+      onFrame: () => {
+        browser.time += 3;
+        if (more-- > 0) renderer.requestRender();
+      },
+    });
+    worked.mockClear();
+    more = 1;
+    renderer.requestRender();
+    browser.settle(1000);
+    expect(worked.mock.calls.map(([now, ms, last]) => [Math.round(now), ms, last])).toEqual([
+      [1017, 3, false],
+      [1033, 3, true],
+    ]);
+    // A canvas that is drawn between two frames, because it has another size, is not one of them.
+    size(800, 600);
+    for (const fn of browser.observers) fn();
+    expect(worked).toHaveBeenCalledTimes(2);
   });
 
   it('never goes back in time', async () => {

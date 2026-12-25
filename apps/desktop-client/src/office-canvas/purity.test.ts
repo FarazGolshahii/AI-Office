@@ -30,6 +30,7 @@ const PURE = [
   'projection.ts',
   'scene/depthSort.ts',
   'scene/pagePlan.ts',
+  'telemetry.ts',
 ];
 
 const read = (file: string) => readFileSync(join(DIR, file), 'utf8');

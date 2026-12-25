@@ -408,6 +408,27 @@ describe('walks', () => {
     expect(shown(scene)).toEqual(shown(open(drawnModel('done'))));
   });
 
+  it('have everybody where they are drawn: at one place, and at two while they fade', () => {
+    const wrong: string[] = [];
+    const at = (all: readonly { x: number; y: number }[]) => all.map(({ x, y }) => `${x} ${y}`).sort().join(', ');
+    for (const [reducedMotion, places] of [
+      [false, 1],
+      [true, 2],
+    ] as const) {
+      const scene = open(drawnModel('done', 'day', { reducedMotion }));
+      scene.walk(walk('mia', 'ravi'));
+      let most = 0;
+      run(scene, 0, (now) => {
+        const found: { id: string; x: number; y: number }[] = [];
+        scene.locate((id, { x, y }) => found.push({ id, x, y }));
+        if (at(found) !== at(halos(scene))) wrong.push(`at ${now} ms: ${at(found)}`);
+        most = Math.max(most, found.filter(({ id }) => id === 'mia').length);
+      });
+      expect(most).toBe(places);
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it('end at once when somebody leaves the office, and when the clock is set back', () => {
     const scene = open(drawnModel('done'));
     scene.walk(walk('kai', 'nora'));

@@ -87,6 +87,12 @@ export class StaticScene {
     return this.wanted !== null && this.wanted.key !== this.shown?.scene.key;
   }
 
+  /** What all pictures take up on the graphics card, the coming ones as well. */
+  get bytes(): number {
+    const bakes = [...(this.shown?.bakes ?? []), ...(this.coming?.bakes ?? [])];
+    return bakes.reduce((sum, bake) => sum + bake.bytes, 0);
+  }
+
   /**
    * Bakes for about `budget` ms. What is shown stays until everything new is ready, and the frame
    * that swaps it bakes nothing: desks, people and their names are all drawn anew in it.

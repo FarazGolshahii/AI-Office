@@ -135,6 +135,20 @@ describe('the room', () => {
     expect(standing.every((s) => s.node.destroyed)).toBe(true);
   });
 
+  it('takes up the memory of both while the new one is made', () => {
+    const { scene, renderer } = open();
+    const old = scene.bytes;
+    scene.setScene(floorLayout(16), 'night', 1);
+    let most = 0;
+    while (scene.pending) {
+      most = Math.max(most, scene.bytes);
+      scene.step(renderer.pixi, 0);
+    }
+    expect(old).toBeGreaterThan(1e6);
+    expect(scene.bytes).toBeGreaterThan(old);
+    expect(most).toBe(old + scene.bytes);
+  });
+
   // Desks, people and names are drawn anew in the same frame. Together with a bake that was the
   // longest of all.
   it('changes in a frame that bakes nothing, however much time a frame has', () => {

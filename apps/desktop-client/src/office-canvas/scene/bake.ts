@@ -65,6 +65,11 @@ export class Bake {
     return false;
   }
 
+  /** What the finished pages take up on the graphics card. */
+  get bytes(): number {
+    return this.pages.reduce((sum, { source }) => sum + source.pixelWidth * source.pixelHeight * 4, 0);
+  }
+
   /** Gives up everything: a bake that is no longer wanted, or pictures nobody shows any more. */
   destroy(): void {
     this.work.return();

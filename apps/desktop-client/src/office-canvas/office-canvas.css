@@ -54,6 +54,14 @@
   /* Between names and chips the pointer is on the canvas. */
   pointer-events: none;
 }
+/* None of our fonts has the arrow of "Mia → Ravi". The browser takes several ms to find one that has:
+   it does so here, and not in the frame in which people get up. */
+.floor-overlay::before {
+  content: '→';
+  position: absolute;
+  visibility: hidden;
+  font: 600 12px/1 var(--font-ui);
+}
 :root[data-theme='night'] .floor-overlay {
   --floor-tag-bg: rgba(20, 23, 29, 0.94);
   --floor-tag-border: #3a4152;

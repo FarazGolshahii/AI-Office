@@ -62,6 +62,7 @@ class FakeRenderer implements OfficeRenderer {
     if (!this.wanted) return false;
     this.wanted = false;
     if (this.options.onFrame?.(Date.now()) !== false) this.drawn++;
+    this.options.onWorked?.(Date.now(), 1, !this.wanted);
     return true;
   }
 
@@ -780,6 +781,55 @@ describe('sleep', () => {
     // It did sleep, and it was not asleep all the time.
     expect(drawn / frames).toBeLessThan(0.9);
     expect(drawn / frames).toBeGreaterThan(0.3);
+  });
+});
+
+// Plan P3.10: "Export frame-time histograms (p50, p95, p99, dropped frames) via CDP performance
+// tracing and in-app dev counters".
+describe('what the floor counts', () => {
+  const live = () => officeScene('live', 16, Date.now());
+
+  it('is what was drawn: frames while something moved, people where their figures are, and the pictures', async () => {
+    const floor = await open();
+    const data = live();
+    floor.update(floorModel(data, SETTINGS));
+    renderer.run();
+    const counters = globalThis.__officeFloor!;
+    counters.reset();
+    // Eight people set out, one after the other, and come back.
+    const team = ['nora', 'omar', 'lena', 'kai', 'mia', 'sara', 'ana', 'ben'];
+    for (const [i, id] of team.entries()) floor.walk({ ...data.walks[0], agentId: id, toAgentId: team[(i + 3) % 8], startedAt: Date.now() });
+    let [least, most] = [Infinity, 0];
+    for (let n = 0; n < 1500; n++) {
+      renderer.wait(FRAME);
+      const people = [...data.layout.desk_slots.flatMap(({ agent_id, seat }) => (agent_id ? [{ id: agent_id, ...seat }] : [])), { id: 'sam', ...data.layout.board_station }];
+      const walkers = team.flatMap((id) => (floor.walker(id)?.away ? [{ ...floor.walker(id)!, id }] : []));
+      const there = [...people.filter(({ id }) => !walkers.some((w) => w.id === id)), ...walkers];
+      for (const a of walkers) for (const b of there) if (a.id !== b.id) least = Math.min(least, Math.hypot(a.x - b.x, a.y - b.y));
+      most = Math.max(most, walkers.length);
+    }
+    const report = counters.report();
+    expect(report).toMatchObject({ walking: 0, mostWalking: most, arrived: 8, stopped: 0, collisions: 0, dropped: 0 });
+    expect(most).toBeGreaterThan(4);
+    expect(report.closest).toBeCloseTo(least, 6);
+    expect(report.frames).toMatchObject({ p50: FRAME, max: FRAME });
+    expect(report.frames.count).toBeGreaterThan(500);
+    expect(report.scripts).toMatchObject({ p50: 1, max: 1 });
+    const kept = renderer.recording.used.targets.filter((t) => !t.destroyed);
+    expect(report.textures).toBe(kept.reduce((sum, { source }) => sum + source.pixelWidth * source.pixelHeight * 4, 0));
+    expect(report.textures).toBeGreaterThan(1e6);
+    floor.dispose();
+  });
+
+  it('is gone with the floor, but not with the floor before it', async () => {
+    const first = await open();
+    const old = globalThis.__officeFloor;
+    const second = await open();
+    expect(globalThis.__officeFloor).not.toBe(old);
+    first.dispose();
+    expect(globalThis.__officeFloor).toBeDefined();
+    second.dispose();
+    expect(globalThis.__officeFloor).toBeUndefined();
   });
 });
 

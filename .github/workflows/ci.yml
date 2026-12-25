@@ -1,7 +1,8 @@
-# Stages 1 and 2 (plus DS/axe and TC-UI-01 telemetry) of the release pipeline
+# Stages 1 and 2 (plus DS/axe, TC-UI-01 and TC-UI-02 telemetry) of the release pipeline
 # (docs/comprehensive_qa_stress_testing_benchmark_plan.md §8):
 # static checks, wasm-tools lints, core & security suites, exit harnesses, web build,
-# design-system visual/accessibility checks, and main-thread isolation telemetry.
+# design-system and office-floor visual/accessibility checks, main-thread isolation telemetry,
+# and the office floor under load.
 name: CI
 
 on:
@@ -161,9 +162,9 @@ jobs:
         run: pnpm build:web
 
   ui-a11y:
-    name: UI Design System, A11y & TC-UI-01 (windows-latest)
+    name: UI Design System, A11y, TC-UI-01 & TC-UI-02 (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -176,7 +177,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Playwright DS gallery & axe WCAG checks
+      - name: Playwright DS gallery, office floor & axe WCAG checks
         run: pnpm --filter desktop-client test:ui --project ds
 
       - name: Upload Playwright report on failure
@@ -232,6 +233,49 @@ jobs:
         with:
           name: tc-ui-01-report
           path: target/tc-ui-01/report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Collisions, unfinished walks, idle frames and leaks fail the build. This runner has no
+      # graphics card, so frame rates are only reported.
+      - name: TC-UI-02 office floor under load
+        shell: bash
+        run: |
+          mkdir -p target/tc-ui-02
+          set +e
+          pnpm --filter desktop-client test:tc-ui-02 --out "$PWD/target/tc-ui-02/report.json"
+          code=$?
+          set -e
+          if [ -f target/tc-ui-02/report.json ]; then
+            CODE="$code" node -e '
+              const fs = require("node:fs");
+              const r = JSON.parse(fs.readFileSync("target/tc-ui-02/report.json", "utf8"));
+              const fmt = ([name, c]) => `${name}: ${c.pass ? "✅" : c.counts ? "❌" : "ℹ️"} ${c.detail}`;
+              const lines = [
+                "### TC-UI-02 Office Floor Under Load",
+                `- **Browser:** \`${r.browser ?? "unknown"}\`, drawing with \`${r.graphics ?? "unknown"}\``,
+                `- **Exit code:** \`${process.env.CODE}\` (0 = pass, 1 = check fail, 2 = the run failed)`,
+                ...(r.error ? [`- **Error:** ${r.error.split("\n")[0]}`] : []),
+                ...r.scenes.flatMap((s) => [
+                  `- **${s.title}** (${s.seconds} s)`,
+                  ...Object.entries(s.checks).map((c) => `  - ${fmt(c)}`),
+                  `  - frame times: p50 ${s.frames.p50} ms, p95 ${s.frames.p95} ms, p99 ${s.frames.p99} ms, longest ${Math.round(s.frames.max)} ms, ${s.frames.dropped} dropped`,
+                ]),
+                ...Object.entries(r.checks).map((c) => `- **${fmt(c)}**`),
+              ];
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            '
+          else
+            echo "::error::TC-UI-02 did not produce target/tc-ui-02/report.json (exit $code)."
+          fi
+          exit "$code"
+
+      - name: Upload TC-UI-02 report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tc-ui-02-report
+          path: target/tc-ui-02/report.json
           if-no-files-found: ignore
           retention-days: 14
 

@@ -15,6 +15,15 @@ import { BAKE_MS } from './scene/bake';
 import { DynamicScene } from './scene/dynamicScene';
 import { StaticScene } from './scene/staticScene';
 import { Signals, SignalTicker } from './signals';
+import { Telemetry } from './telemetry';
+
+declare global {
+  /** What the floor on this page has done so far, in builds that count it. */
+  var __officeFloor: Telemetry | undefined;
+}
+
+/** Development and diagnostic builds only: TC-UI-02 (scripts/tc-ui-02.mjs) reads what is counted. */
+const COUNTING = import.meta.env.DEV || import.meta.env.VITE_OFFICE_DIAGNOSTICS === '1';
 
 /**
  * Events carry the time of this machine's own clock, in ms. If it falls back by more than this,
@@ -73,6 +82,7 @@ class Floor implements FloorView {
   private readonly scene = new StaticScene();
   private readonly signals = new Signals();
   private readonly people = new DynamicScene(this.scene.prints, this.signals);
+  private readonly telemetry = COUNTING ? new Telemetry(() => this.scene.bytes) : null;
   /** Asks for every frame there is. */
   private readonly ticker = new SignalTicker(() => this.renderer.requestRender());
   private model: FloorModel | null = null;
@@ -114,10 +124,12 @@ class Floor implements FloorView {
         changed();
       },
       onFailed: changed,
+      onWorked: this.telemetry ? (now, ms, last) => this.telemetry?.frame(now, ms, last) : undefined,
     });
     this.world.addChild(this.scene.back, this.people.marks, this.people.standing);
     this.renderer.stage.addChild(this.world);
     void this.renderer.ready.then((state) => state === 'ready' && changed());
+    if (this.telemetry) globalThis.__officeFloor = this.telemetry;
   }
 
   get state(): RendererState {
@@ -178,6 +190,7 @@ class Floor implements FloorView {
   dispose(): void {
     if (this.state === 'disposed') return;
     this.ticker.next(Infinity);
+    if (this.telemetry && globalThis.__officeFloor === this.telemetry) globalThis.__officeFloor = undefined;
     // Everything on the stage goes with it. The baked pages are not on it.
     this.scene.destroy();
     this.renderer.dispose();
@@ -222,6 +235,7 @@ class Floor implements FloorView {
     this.world.scale.set(this.camera.scale);
     this.ticker.next(this.scene.pending || this.camera.moving ? 0 : this.due - time);
     this.options.onFrame?.(this);
+    this.telemetry?.look(this.people);
     return changed;
   }
 
