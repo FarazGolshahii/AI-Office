@@ -145,12 +145,12 @@ Phase 3, as of 2026-12-25. Built on Windows and checked in the browser: the floo
 | P3.8 Growth | Done: a new colleague comes in with desk and name in 220 ms; a wing is baked out of sight, opens in one frame and comes into view in 360 ms, while people walk on | `growth.ts`, `floor.ts` |
 | P3.9 Signals | Done: the working pulse, the beacon with its three blinks, the rack lights and the sleep between them come from one place, which sets the one timer there is. A pulse changes in steps too small to see, so that it takes 30 frames and not 68. Everything holds still with reduced motion | `signals.ts`, `scene/pulses.ts` |
 | P3.10 Performance and telemetry | Done but for the combined memory (below): the canvas is the stage of the Office screen, and `FloorStage` is gone; frame times, dropped frames, walks, collisions and picture memory are counted in diagnostic builds; the TC-UI-02 benchmark runs in CI. Travellers and their routes are used again: after the first round of walks nothing new is made | `telemetry.ts`, `scripts/tc-ui-02.mjs`, `e2e/support/stress.ts`, `src/screens/office/Office.tsx` |
-| P3.11 Plan view | Open | — |
+| P3.11 Plan view | Done: a button over the floor shows the plan of it, and the choice is kept for the next start. It is the `Floor` artboard, by day and at night: 32 px grid, zones, desks of 128 × 64 px and people of 46 px, from the same layout, walks, camera and buttons as the room. The change takes one frame, in the middle of a walk, too, and keeps the selection and the keyboard's focus. In the plan nothing pulses, and the canvas rests while people walk. axe finds nothing in any state or zoom level | `planView.ts`, `perspective.ts`, `PlanPieces.tsx`, `plan-view.css`, `scene/` (`planRoom.ts`, `planScene.ts`), `src/stores/ui.ts` |
 
 Tests and checks:
 
-- `pnpm --filter desktop-client test`: 1,029 tests in 68 files pass; 4 more (`hub.e2e.test.ts`) need a debug daemon and skip themselves without one. `tsc` is clean for both configs.
-- `pnpm --filter desktop-client test:ui --project ds`: 145 tests pass. 83 of them are about the floor: its pictures by day, at night and in every zoom level, the real Office screen, hiring, new wings, the keyboard, touch, a lost graphics context, and a machine without WebGL. axe finds nothing in any of these states.
+- `pnpm --filter desktop-client test`: 1,160 tests in 73 files pass; 4 more (`hub.e2e.test.ts`) need a debug daemon and skip themselves without one. `tsc` is clean for both configs.
+- `pnpm --filter desktop-client test:ui --project ds`: 179 tests pass. 117 of them are about the floor: its pictures by day, at night and in every zoom level, the plan of it, the real Office screen, hiring, new wings, the keyboard, touch, a lost graphics context, and a machine without WebGL. axe finds nothing in any of these states.
 - **TC-UI-02** (`pnpm --filter desktop-client test:tc-ui-02`): the production build with its counters on (`VITE_OFFICE_DIAGNOSTICS=1`), the real worker, store and Office screen, against a stand-in daemon. Measured on 2026-12-25 with `--strict` in headless Edge 159, on the integrated graphics (Intel UHD) of an i5-1035G1 laptop:
 
   | Scene | Frames a second | 99 % within | Dropped | Script in a frame, p99 | Longest task with JavaScript | Baked pictures | Collisions |
@@ -234,7 +234,7 @@ Local Windows builds currently use the GNU toolchain with a space-free `CARGO_TA
 | DS-Components | Buttons, fields, selection controls, navigation, feedback, dialog, table, empty state | `src/components/ui/*` |
 | DS-Product | AgentRow, TaskCard, BudgetGauge, PipelineStrip, ScrumAlert, HandoffPacket, DefectReport, LiveStream, ShoulderTap / Consult, StatTile | `src/components/product/*` |
 | DS-Floor-Kit | Tiles, walls, zones, desks, people, signals, growth rules, draw order, level of detail | `src/office-canvas/*` |
-| Floor | Top-down floor-plan component (not used by any screen) | optional plan view (P3.11) |
+| Floor | Top-down floor-plan component (not used by any screen) | Plan view of the floor, `src/office-canvas/` (`planView.ts`, `scene/planRoom.ts`; P3.11) |
 | TopBar | Top bar with 6 budget states, day / night, alert badge, run toggle | `src/components/shell/TopBar.tsx` |
 | Office-Iso | Isometric office scene (procedural vector art), 5 scenes, day / night | `src/office-canvas/` (Phase 3) |
 
@@ -1140,7 +1140,7 @@ Added for the design: visual regression of each Appendix D checkpoint at 1440 ×
 
 Each has a recommended default, so work can start without waiting.
 
-1. **Floor view (D6):** isometric only, as designed (recommended), or also the top-down plan view?
+1. **Floor view (D6):** isometric only, as designed (recommended), or also the top-down plan view? P3.11 has built it: the floor opens isometric, and a button shows the plan.
 2. **Office growth (D7):** 8 desks in the base room, as drawn (recommended), or 6 as the specs say?
 3. **Closing the window (D19):** keep a tiny tray process for notifications (recommended), or exit the client completely?
 4. **Embeddings:** answered 2026-11-30. A configured provider embeddings endpoint first; the local model as an option in a helper process (ADR-0024). Spike S4: a local model needs about 320 MB of RAM while indexing and about 6 minutes for a 50k-line repository on a 6-core laptop CPU.

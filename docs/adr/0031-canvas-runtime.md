@@ -29,6 +29,7 @@ The floor has to hold 60 frames a second while eight agents stream and walk, lea
 ## Consequences
 
 - An idle office asks for no frame at all, and one in which people only work rests between two pulses.
+- The plan of the office (P3.11) asks for less still. Its people are HTML like their names, nothing in it pulses, and walking is a matter of the browser's compositor: the canvas draws when somebody sets out, comes back or changes, and not in between. The room goes on underneath without being drawn, so one frame is enough to come back to it.
 - The first frame with the floor on it compiles the one graphics program there is. That takes longer than 16 ms, once per launch, before anybody streams.
 - New things on the floor are shapes in `scene/`, baked like the rest. A filter, a second program or an image file would undo part of this decision.
 - Pages are sized for the largest zoom within a limit. With two or three wings on a sharp screen the room turns slightly soft near the largest zoom; people, desks and names stay sharp.

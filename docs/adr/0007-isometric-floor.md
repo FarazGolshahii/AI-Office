@@ -10,8 +10,8 @@ The technical PRD and the floor kit describe a top-down 32 px tile engine. The m
 
 ## Decision
 
-The logical model stays a top-down tile grid: A*, desk slots and wings live there. PixiJS renders it isometrically with the Office-Iso projection `P(x, y, z) = [OX + (x − y)·36, OY + (x + y)·18 − z]`. The plan view is optional (P3.11).
+The logical model stays a top-down tile grid: A*, desk slots and wings live there. PixiJS renders it isometrically with the Office-Iso projection `P(x, y, z) = [OX + (x − y)·36, OY + (x + y)·18 − z]`. The plan view is optional (P3.11). Its projection is `P(x, y) = [64x, 64y]`: a tile is two squares of the drawn 32 px grid wide and two high, because only then do the layout's desks have the artboard's 128 × 64 px, and people of 46 px room to pass each other.
 
 ## Consequences
 
-One world model serves both projections. If the owner wants the plan view too, it reuses the same layout and state.
+One world model serves both projections. The plan view reuses the same layout and state, and the same walks, camera and buttons (`office-canvas/perspective.ts`). The floor opens isometric; a button in its toolbar shows the plan, which is then there at the next start, too.

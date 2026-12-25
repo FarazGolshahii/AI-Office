@@ -115,13 +115,13 @@ The floor is a PixiJS v8 engine of its own under `apps/desktop-client/src/office
 SolidJS stores ─ floorModel() ─► OfficeCanvas.tsx ─ update(model), walk(walk) ─► floor.ts
                                        │                                          │
                                        ▼                                          ├─ renderer.ts     canvas, context, the one loop
-                                 OverlayLayer.tsx ◄─ camera, walkers' places ─────┤─ scene/          baked room, desks, people, depth order
+                                 OverlayLayer.tsx ◄─ camera, walkers' places ─────┤─ scene/          baked room, desks, people, depth order; the plan
                                  names, chips and buttons (HTML)                  ├─ pathfinding/    trips and tile reservations
                                                                                   ├─ signals.ts      pulses, beacons, rack lights, sleep
                                                                                   └─ telemetry.ts    counters for TC-UI-02
 ```
 
-What the canvas shows goes in as one plain `FloorModel`; what moves between two updates is worked out inside, from the office's clock. `/__ds/floor` shows the floor alone, with invented offices (development builds only).
+What the canvas shows goes in as one plain `FloorModel`; what moves between two updates is worked out inside, from the office's clock. There are two ways to look at it, the isometric room and the plan of it (`planView.ts`, `scene/planScene.ts`): `perspective.ts` says where everything is in each, and all the rest is shared. `/__ds/floor` shows the floor alone, with invented offices (development builds only).
 
 ### Key contracts & references
 
@@ -129,7 +129,7 @@ What the canvas shows goes in as one plain `FloorModel`; what moves between two 
 | :--- | :--- |
 | Floor layout generator (single source of truth) | [`crates/office-engine/src/floor.rs`](crates/office-engine/src/floor.rs) (`FloorLayout`, `DeskSlot`, `Zone`, `Furniture`, `Hotspot`, `walkable`) |
 | Screen host | [`apps/desktop-client/src/screens/office/Office.tsx`](apps/desktop-client/src/screens/office/Office.tsx) |
-| Visual spec (procedural vector builders & palettes) | [`design/Office-Iso.dc.html`](design/Office-Iso.dc.html) & [`design/DS-Floor-Kit.dc.html`](design/DS-Floor-Kit.dc.html) |
+| Visual spec (procedural vector builders & palettes) | [`design/Office-Iso.dc.html`](design/Office-Iso.dc.html), [`design/DS-Floor-Kit.dc.html`](design/DS-Floor-Kit.dc.html) & [`design/Floor.dc.html`](design/Floor.dc.html) (the plan) |
 | Detailed Phase 3 spec (`P3.1`–`P3.11`) | [`docs/implementation_plan.md`](docs/implementation_plan.md#phase-3--2d-office-canvas-tech-prd-phase-3) |
 | Relevant ADRs | [ADR-0007](docs/adr/0007-isometric-floor.md) (isometric), [ADR-0008](docs/adr/0008-office-growth.md) (wing growth), [ADR-0009](docs/adr/0009-client-side-pathfinding.md) (client A*), [ADR-0021](docs/adr/0021-night-palette.md) (night palette), [ADR-0028](docs/adr/0028-pixi-renderer.md) (WebGL2 default), [ADR-0031](docs/adr/0031-canvas-runtime.md) (one loop, baked pictures), [ADR-0032](docs/adr/0032-walks.md) (walks) |
 
