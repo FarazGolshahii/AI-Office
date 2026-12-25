@@ -8,7 +8,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfficeData, WalkInfo } from '../data/state';
 import type { FloorLayout } from '../protocol';
-import type { Camera } from './camera';
+import { Camera } from './camera';
 import { officeScene } from './fixtures';
 import type { FloorOptions, FloorView } from './floor';
 import type { FloorModel } from './floorModel';
@@ -23,7 +23,6 @@ const NOW = Date.UTC(2026, 0, 5, 9);
 class FakeFloor implements FloorView {
   state: RendererState = 'starting';
   readonly builds = 0;
-  readonly pending = false;
   layout: FloorLayout | null = null;
   readonly walkers = new Map<string, Walker>();
   readonly models: FloorModel[] = [];
@@ -67,6 +66,9 @@ class FakeFloor implements FloorView {
     this.state = state;
     this.options.onState?.(state);
   }
+  get pending() {
+    return this.baking;
+  }
   frame(now: number) {
     this.wanted = false;
     if (!this.baking) this.layout = this.models[this.models.length - 1].layout;
@@ -105,20 +107,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(office: () => OfficeData = () => officeScene('live', 8, NOW)) {
+function show(office: () => OfficeData = () => officeScene('live', 8, NOW), camera = new Camera(), covers?: () => Element[]) {
   const [selected, select] = createSignal<string | null>(null);
   const asked: string[] = [];
   const states: RendererState[] = [];
+  const views: number[] = [];
   let handle!: OfficeCanvasHandle;
-  const { container } = render(() => (
+  const { container, unmount } = render(() => (
     <OfficeCanvas
       data={office()}
       mode="day"
       now={NOW}
       selectedId={selected()}
+      camera={camera}
+      covers={covers}
       onPick={(id) => asked.push(`pick ${id}`)}
       onHire={(desk) => asked.push(`hire ${desk}`)}
       onHotspot={(spot) => asked.push(`open ${spot.route}`)}
+      onView={({ zoom }) => views.push(zoom)}
       onState={(state) => states.push(state)}
       ref={(floor) => (handle = floor)}
     />
@@ -126,11 +132,7 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW)) {
   const stage = container.querySelector<HTMLElement>('.office-canvas')!;
   const layer = container.querySelector<HTMLElement>('.floor-overlay')!;
   stage.setPointerCapture = () => {};
-  let camera!: Camera;
-  handle.look((c) => {
-    camera = c;
-    return false;
-  });
+  const picture = stage.querySelector('[role="img"]')!;
   /** Whether names and chips are where the camera is. */
   const together = () => layer.style.transform === camera.toCssTransform().replace(', 0)', ', 0px)');
   const click = ([x, y]: Pt) => {
@@ -142,22 +144,24 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW)) {
   /** Where a point of the floor is on the stage. */
   const at = (x: number, y: number, z = 0) => camera.worldToScreen(...project(x, y, z));
   const button = (name: string) => [...stage.querySelectorAll('button')].find((b) => b.textContent?.includes(name))!;
-  return { stage, layer, camera, look: handle.look, asked, states, select, together, click, at, button };
+  /** Where somebody's name hangs. */
+  const over = (name: string) => button(name).parentElement!.style.transform;
+  return { container, stage, picture, layer, camera, look: handle.look, asked, states, views, select, together, click, at, button, over, unmount };
 }
 
-/** Lets the canvas load and start. */
-async function start(): Promise<FakeFloor> {
-  await vi.waitFor(() => expect(floors).toHaveLength(1));
-  floors[0].become('ready');
-  return floors[0];
+/** Lets the canvas load and start: the first one, or one that comes after others. */
+async function start(nth = 1): Promise<FakeFloor> {
+  await vi.waitFor(() => expect(floors).toHaveLength(nth));
+  floors[nth - 1].become('ready');
+  return floors[nth - 1];
 }
 
 describe('before the canvas is there', () => {
   it('names and chips are, on a floor that fits the stage', () => {
-    const { stage, camera, together, layer, button } = show();
+    const { stage, camera, together, layer, over } = show();
     expect([camera.zoom, camera.base]).toEqual([1, Math.min(934 / floorBounds(18, 13).w, 624 / floorBounds(18, 13).h)]);
     expect([together(), layer.querySelectorAll('button').length]).toEqual([true, 15]);
-    expect(button('Kai').style.translate).not.toBe('');
+    expect(over('Kai')).toContain('translate(');
     const picture = stage.querySelector('[role="img"]')!;
     expect(picture.getAttribute('aria-label')).toBe('Office floor with 9 people at 10 desks');
     expect(floors).toEqual([]);
@@ -180,6 +184,16 @@ describe('before the canvas is there', () => {
     expect([base < 0.6, together()]).toEqual([true, true]);
     setOffice(officeScene('live', 32, NOW));
     expect([camera.base, camera.zoom < 0.5, camera.fitted, together()]).toEqual([base, true, true, true]);
+  });
+
+  it('it keeps the padding of the stage free', () => {
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({ paddingTop: '28px', paddingRight: '32px', paddingBottom: '24px', paddingLeft: '32px' } as CSSStyleDeclaration);
+    size = [934 + 64, 624 + 52];
+    const { camera, at } = show();
+    expect([camera.zoom, camera.base]).toEqual([1, Math.min(934 / floorBounds(18, 13).w, 624 / floorBounds(18, 13).h)]);
+    const { x, y, w, h } = floorBounds(18, 13);
+    expect(camera.worldToScreen(x + w / 2, y + h / 2)).toEqual([expect.closeTo(32 + 467, 6), expect.closeTo(28 + 312, 6)]);
+    expect(at(0, 0)[0]).toBeGreaterThan(32);
   });
 
   it('it may go again without a trace', async () => {
@@ -212,6 +226,76 @@ describe('with the canvas', () => {
     expect(together()).toBe(true);
   });
 
+  it('it says when the view is another one, and only then', async () => {
+    const { views, look } = show();
+    expect(views).toEqual([1]);
+    const floor = await start();
+    floor.frame(0);
+    floor.frame(16);
+    look((c) => c.step(1));
+    expect(views).toEqual([1]);
+    for (const now of [100, 220, 340, 356, 372]) floor.frame(now);
+    expect(views).toEqual([1, 1, expect.closeTo(1.1, 1), 1.12]);
+  });
+
+  // The office keeps the camera (`stores/view.ts`): a look at the board does not lose one's place.
+  it('it is left as it was when one comes back, on another stage and in a larger office, too', () => {
+    const camera = new Camera();
+    const first = show(undefined, camera);
+    first.look((c) => c.zoomTo(1.25, 200, 150));
+    const [middle, where] = [camera.screenToWorld(467, 312), [camera.x, camera.y]];
+    first.unmount();
+    const second = show(undefined, camera);
+    expect([camera.zoom, camera.x, camera.y, second.together()]).toEqual([1.25, ...where, true]);
+    second.unmount();
+    size = [800, 560];
+    const third = show(() => officeScene('live', 16, NOW), camera);
+    expect([camera.zoom, third.together()]).toEqual([1.25, true]);
+    expect(camera.worldToScreen(...middle)).toEqual([expect.closeTo(400, 6), expect.closeTo(280, 6)]);
+    third.look((c) => c.fit());
+    third.unmount();
+    // Nobody moved it any more: it fits whatever is there.
+    show(() => officeScene('live', 32, NOW), camera);
+    expect([camera.fitted, camera.zoom]).toEqual([true, camera.fitZoom]);
+  });
+
+  it('it is left at the end of the office when the next wing is built there', () => {
+    const camera = new Camera();
+    const first = show(undefined, camera);
+    first.look((c) => c.zoomTo(1.5));
+    first.look((c) => c.panBy(-5000, -5000));
+    const end = camera.screenToWorld(467, 312);
+    first.unmount();
+    // On a stage of this shape the old office could not be moved so far up.
+    size = [600, 624];
+    show(() => officeScene('live', 16, NOW), camera);
+    expect(camera.worldToScreen(...end)).toEqual([expect.closeTo(300, 6), expect.closeTo(312, 6)]);
+  });
+
+  it('it is busy until it shows the office as it is', async () => {
+    const [office, setOffice] = createSignal(officeScene('live', 8, NOW));
+    const { picture } = show(office);
+    const busy = () => picture.getAttribute('aria-busy');
+    expect(busy()).toBe('true');
+    const floor = await start();
+    floor.baking = true;
+    floor.frame(0);
+    expect(busy()).toBe('true');
+    floor.baking = false;
+    floor.frame(16);
+    expect(busy()).toBeNull();
+    // A new wing is on its way.
+    floor.baking = true;
+    setOffice(officeScene('live', 16, NOW));
+    floor.frame(32);
+    expect(busy()).toBe('true');
+    floor.baking = false;
+    floor.frame(48);
+    expect(busy()).toBeNull();
+    floor.become('lost');
+    expect(busy()).toBe('true');
+  });
+
   it('it shows the office as it changes, and who is selected', async () => {
     const [office, setOffice] = createStore(officeScene('live', 8, NOW));
     const { select } = show(() => office);
@@ -240,7 +324,7 @@ describe('with the canvas', () => {
   // Plan P3.8. Names and chips over a wing that is not there would hang in the air beside the office.
   it('names and chips of a new wing come with the frame that shows it', async () => {
     const [office, setOffice] = createSignal(officeScene('live', 8, NOW));
-    const { stage, camera, look, button, click, at, asked } = show(office);
+    const { stage, camera, look, button, over, click, at, asked } = show(office);
     const floor = await start();
     floor.frame(0);
     const all = () => [stage.querySelector('[role="img"]')!.getAttribute('aria-label'), stage.querySelectorAll('.floor-name').length, stage.querySelectorAll('.floor-chip--hire').length];
@@ -263,7 +347,7 @@ describe('with the canvas', () => {
     floor.baking = false;
     floor.frame(32);
     expect(all()).toEqual(['Office floor with 10 people at 18 desks', 10, 9]);
-    expect(button('Ana').style.translate).not.toBe('');
+    expect(over('Ana')).toContain('translate(');
     click(at(22.2, 5.5));
     expect(asked.pop()).toBe('hire E5');
     expect(camera.moving).toBe(false);
@@ -313,15 +397,17 @@ describe('with the canvas', () => {
   });
 
   it('names follow whoever walks, frame by frame', async () => {
-    const { button, layer } = show();
+    const { over, layer } = show();
     const floor = await start();
-    const mia = button('Mia');
-    const before = mia.style.translate;
+    const before = over('Mia');
     floor.walkers.set('mia', { walk: officeScene('live', 8, NOW).walks[0], phase: 'out', x: 9, y: 11.5, away: 1 } as Walker);
-    expect(mia.style.translate).toBe(before);
+    expect(over('Mia')).toBe(before);
     floor.frame(0);
-    expect(mia.style.translate).not.toBe(before);
+    expect(over('Mia')).not.toBe(before);
     expect(layer.textContent).toContain('Mia → Ravi');
+    // Where nothing moves any more nobody is on their way: she would hang there for good.
+    floor.become('lost');
+    expect([over('Mia'), layer.textContent!.includes('Mia → Ravi')]).toEqual([before, false]);
   });
 
   it('gives everything back in the end', async () => {
@@ -390,6 +476,83 @@ describe('without a canvas', () => {
   });
 });
 
+describe('what went wrong', () => {
+  const notice = (container: Element) => container.querySelector('[role="status"]');
+  const again = (container: Element) => container.querySelector<HTMLButtonElement>('.office-canvas__notice button')!;
+
+  it('is said at once when the floor cannot be drawn, and another try may succeed', async () => {
+    const { container, picture, states } = show();
+    const first = await start();
+    first.frame(0);
+    expect(notice(container)).toBeNull();
+    first.become('failed');
+    expect(notice(container)?.textContent).toBe('The floor could not be drawnNames, desks and places still work.Try again');
+    expect(picture.getAttribute('aria-busy')).toBeNull();
+    const button = again(container);
+    expect([button.textContent, button.getAttribute('aria-busy')]).toEqual(['Try again', null]);
+    button.focus();
+    button.click();
+    // One try at a time. The notice and the focus stay until there is something to see.
+    button.click();
+    expect([first.told.pop(), button.getAttribute('aria-busy')]).toEqual(['dispose', 'true']);
+    const second = await start(2);
+    expect([second.container, second.models.length, document.activeElement]).toEqual([picture, 1, button]);
+    second.baking = true;
+    second.frame(0);
+    expect([again(container), button.getAttribute('aria-busy')]).toEqual([button, 'true']);
+    second.baking = false;
+    second.frame(16);
+    expect([notice(container), picture.getAttribute('aria-busy')]).toEqual([null, null]);
+    expect([floors.length, states]).toEqual([2, ['starting', 'ready', 'failed', 'starting', 'ready']]);
+  });
+
+  it('is said again when another try fails, too', async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    there = false;
+    const { container, states } = show();
+    await vi.waitFor(() => expect(notice(container)).not.toBeNull());
+    const button = again(container);
+    button.click();
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    await vi.waitFor(() => expect(states).toEqual(['failed', 'failed']));
+    expect([again(container), button.getAttribute('aria-busy')]).toEqual([button, null]);
+    there = true;
+    button.click();
+    (await start()).frame(0);
+    expect(notice(container)).toBeNull();
+  });
+
+  it('is said of a lost graphics context only when it does not come back by itself', async () => {
+    const { container } = show();
+    const floor = await start();
+    floor.frame(0);
+    vi.useFakeTimers();
+    try {
+      floor.become('lost');
+      vi.advanceTimersByTime(4900);
+      floor.become('ready');
+      floor.frame(16);
+      vi.advanceTimersByTime(10_000);
+      expect(notice(container)).toBeNull();
+      floor.become('lost');
+      vi.advanceTimersByTime(4990);
+      expect(notice(container)).toBeNull();
+      vi.advanceTimersByTime(20);
+      expect([notice(container) !== null, again(container).getAttribute('aria-busy')]).toEqual([true, null]);
+      // It came back after all.
+      floor.become('ready');
+      expect(again(container).getAttribute('aria-busy')).toBe('true');
+      floor.frame(32);
+      expect(notice(container)).toBeNull();
+      floor.become('lost');
+      cleanup();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('a click on the floor', () => {
   it('picks people and their desks, and hires for an open one', () => {
     const { click, at, asked, stage } = show();
@@ -426,8 +589,15 @@ describe('a click on the floor', () => {
 });
 
 describe('the focus', () => {
+  /** The stage is not where the page begins: there are the navigation and the top bar. */
+  const [LEFT, TOP] = [264, 96];
+  const put = (el: Element, x: number, y: number, width: number, height: number) => {
+    el.getBoundingClientRect = () => ({ left: LEFT + x, top: TOP + y, width, height }) as DOMRect;
+    return el;
+  };
   const focus = (el: HTMLElement, box: { x: number; y: number; w: number; h: number }, byKey: boolean) => {
-    el.getBoundingClientRect = () => ({ left: box.x, top: box.y, width: box.w, height: box.h }) as DOMRect;
+    put(el.closest('.office-canvas')!, 0, 0, ...size);
+    put(el, box.x, box.y, box.w, box.h);
     vi.spyOn(el, 'matches').mockImplementation((selector: string) => selector === ':focus-visible' && byKey);
     el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   };
@@ -444,6 +614,29 @@ describe('the focus', () => {
     expect(together()).toBe(true);
     focus(button('Kai'), { x: 300, y: 610, w: 120, h: 24 }, true);
     expect([camera.x - before[0], camera.y - before[1]].map((v) => +v.toFixed(6))).toEqual([58, -18]);
+  });
+
+  // WCAG 2.4.11: the HUD, an alert or a notice must not hide it.
+  it('brings it out from under what lies over the stage', async () => {
+    const over = (x: number, y: number, w: number, h: number) => put(document.createElement('div'), x, y, w, h);
+    const { look, camera, button, container } = show(undefined, undefined, () => [over(760, 16, 158, 40), over(16, 560, 400, 48)]);
+    look((c) => c.zoomTo(1.5));
+    const before = [camera.x, camera.y];
+    const moved = () => [camera.x - before[0], camera.y - before[1]].map((v) => +v.toFixed(6));
+    focus(button('Kai'), { x: 500, y: 20, w: 120, h: 24 }, true);
+    expect(moved()).toEqual([0, 0]);
+    // Its ring ends 8 px below the HUD: 44 further down.
+    focus(button('Kai'), { x: 780, y: 20, w: 120, h: 24 }, true);
+    expect(moved()).toEqual([0, 44]);
+    focus(button('Kai'), { x: 100, y: 550, w: 120, h: 24 }, true);
+    expect(moved()).toEqual([0, 22]);
+    // What says that the floor cannot be drawn is one more thing that lies there.
+    focus(button('Kai'), { x: 600, y: 540, w: 120, h: 24 }, true);
+    expect(moved()).toEqual([0, 22]);
+    (await start()).become('failed');
+    put(container.querySelector('.office-canvas__notice')!, 500, 530, 300, 60);
+    focus(button('Kai'), { x: 600, y: 540, w: 120, h: 24 }, true);
+    expect(moved()).toEqual([0, -20]);
   });
 
   it('that a click gives leaves the view alone', () => {

@@ -1,0 +1,371 @@
+// The floor where it belongs, on the Office screen (plan P3.10), with a stand-in for the office
+// service. Issue #11: "keeping identical interactive behavior (picking agents, hiring at open desks,
+// clicking hotspots, day/night toggle, zoom HUD)". What the floor looks like at every zoom, and how
+// people walk on it, is in the other floor specs.
+
+import type { Locator, Page } from '@playwright/test';
+import { ZOOM_MAX } from '../../src/office-canvas/camera';
+import { officeScene } from '../../src/office-canvas/fixtures';
+import type { Alert } from '../../src/protocol';
+import { frames, goTo, openApp, settle } from '../support/app';
+import { checkA11y } from '../support/axe';
+import { SOFTWARE_GRAPHICS, STILL } from '../support/floor';
+import { countGpu } from '../support/gpu';
+import { startStandIn, type StandIn } from '../support/standin';
+import { expect, test } from '../support/test';
+
+test.use({ launchOptions: SOFTWARE_GRAPHICS });
+
+const STUCK: Alert = {
+  id: 'alr_1',
+  project_id: '',
+  severity: 'CRITICAL',
+  alert_type: 'FAILURE_LOOP',
+  title: 'Failure loop on TSK-11',
+  message: 'Mia rejected TSK-11 three times. Automatic routing stopped.',
+  actions: [],
+  task_id: 'tsk_11',
+  agent_id: 'ravi',
+  approval_id: null,
+  status: 'OPEN',
+  dedupe_key: 'FAILURE_LOOP:tsk_11',
+  details: null,
+  created_at: STILL,
+  resolved_at: null,
+};
+/** People at work, somebody new at each of the times in `hires`, and an alert over the floor. */
+const atWork = (hires: readonly number[] = []) => ({ ...officeScene('live', 8, STILL, hires), alerts: { alr_1: STUCK } });
+
+let office: StandIn;
+test.beforeEach(async () => {
+  office = await startStandIn(atWork(), STILL);
+});
+test.afterEach(() => office.stop());
+
+const title = (page: Page) => page.getByRole('heading', { name: 'Office floor' });
+const open = (page: Page) => openApp(page, office, '/office', title);
+const stageOf = (page: Page) => page.locator('.stage');
+const named = (page: Page, name: string | RegExp) => stageOf(page).getByRole('button', { name });
+const picture = (page: Page) => stageOf(page).getByRole('img', { name: /^Office floor with/ });
+const inspector = (page: Page) => page.getByRole('tabpanel', { name: 'Inspector' });
+const zoomBy = (page: Page, way: 'in' | 'out') => page.getByRole('button', { name: `Zoom ${way}` });
+/** Where the floor is on the stage, as the layer's style says. */
+const viewOf = (page: Page) => page.locator('.floor-overlay').evaluate((el) => (el as HTMLElement).style.transform);
+const zoomOf = async (page: Page) => Number(/scale\((.+)\)/.exec(await viewOf(page))?.[1]);
+
+/** Waits until the floor shows what was just asked for. */
+async function drawn(page: Page): Promise<void> {
+  // The floor learns of it in the next frame.
+  await frames(page);
+  await settle(page);
+}
+
+/** Waits until the floor has come to rest on the stage. */
+async function atRest(page: Page): Promise<string> {
+  let view = await viewOf(page);
+  await expect
+    .poll(async () => {
+      const before = view;
+      await frames(page);
+      return (view = await viewOf(page)) === before;
+    })
+    .toBe(true);
+  return view;
+}
+
+/** A click, on a button that is switched off as well. */
+const press = (button: Locator) => button.click({ force: true });
+
+/** Clicks the floor itself, so many px below the middle of a name or a chip. */
+async function clickBelow(page: Page, what: Locator, px: number): Promise<void> {
+  const { x, y, width, height } = (await what.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height + px);
+}
+
+// ---------------------------------------------------------------- What it looks like
+
+for (const theme of ['day', 'night'] as const) {
+  test(`the Office screen, ${theme}`, async ({ page }) => {
+    await open(page);
+    await named(page, /^Kai/).click();
+    await page.getByRole('button', { name: `${theme === 'day' ? 'Day' : 'Night'} lighting` }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await drawn(page);
+    await expect(page).toHaveScreenshot(`office-${theme}.png`, { fullPage: true });
+  });
+}
+
+for (const [state, prepare] of [
+  ['day', async () => {}],
+  ['night', (page: Page) => page.getByRole('button', { name: 'Night lighting' }).click()],
+  ['reduced motion', (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' })],
+  ['somebody selected', (page: Page) => named(page, /^Kai/).click()],
+] as const) {
+  // Issue #11: "verify 0 `axe` violations".
+  test(`axe has nothing to say about it: ${state}`, async ({ page }) => {
+    await open(page);
+    await prepare(page);
+    await drawn(page);
+    await checkA11y(page, { name: state, strict: true });
+  });
+}
+
+// ---------------------------------------------------------------- What one can do
+
+test('people are picked by their name and by what is drawn below it, and the side panel shows them', async ({ page }) => {
+  await open(page);
+  // Nobody is picked: the panel shows who needs help.
+  await expect(inspector(page)).toContainText('Ravi');
+  await named(page, /^Omar/).click();
+  await expect(named(page, /^Omar/)).toHaveAttribute('aria-pressed', 'true');
+  await expect(inspector(page)).toContainText('Omar');
+  await clickBelow(page, named(page, /^Lena/), 40);
+  await expect(named(page, /^Lena/)).toHaveAttribute('aria-pressed', 'true');
+  await expect(named(page, /^Omar/)).toHaveAttribute('aria-pressed', 'false');
+  await expect(inspector(page)).toContainText('Lena');
+  await named(page, /^Kai/).press('Enter');
+  await expect(inspector(page)).toContainText('Kai');
+});
+
+test('an open desk asks who should sit there, by its chip and by its outline', async ({ page }) => {
+  await open(page);
+  for (const [desk, act] of [
+    ['E1', (chip: Locator) => chip.click()],
+    ['E2', (chip: Locator) => clickBelow(page, chip, 14)],
+  ] as const) {
+    await act(named(page, `Hire someone for open desk ${desk}`));
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`#/office\\?dialog=hire&step=1&slot=${desk}$`));
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
+
+for (const [place, route] of [
+  ['Your desk', '/desk'],
+  ['Sprint board', '/board'],
+  ['Library', '/library'],
+  ['Sandbox · 1 of 2 busy', '/settings#sandbox'],
+] as const) {
+  test(`${place.split(' ·')[0]} leads to its page`, async ({ page }) => {
+    await open(page);
+    await named(page, place).click();
+    await expect(page).toHaveURL((url) => url.hash === `#${route}`);
+  });
+}
+
+test('the zoom buttons go from the whole floor to 125 % and back, and say where that ends', async ({ page }) => {
+  await open(page);
+  const whole = await viewOf(page);
+  const ends = async () => Promise.all((['out', 'in'] as const).map((way) => zoomBy(page, way).getAttribute('aria-disabled')));
+  expect(await ends()).toEqual(['true', 'false']);
+  for (const [way, zoom, there] of [
+    ['in', 1.12, ['false', 'false']],
+    ['in', 1.25, ['false', 'true']],
+    // Nothing happens at the end.
+    ['in', 1.25, ['false', 'true']],
+    ['out', 1.12, ['false', 'false']],
+    ['out', 1, ['true', 'false']],
+    ['out', 1, ['true', 'false']],
+  ] as const) {
+    await press(zoomBy(page, way));
+    await expect.poll(() => zoomOf(page)).toBe(zoom);
+    expect(await ends()).toEqual(there);
+  }
+  expect(await viewOf(page)).toBe(whole);
+});
+
+test('the floor is as one left it after a look at another page', async ({ page }) => {
+  await open(page);
+  await named(page, /^Kai/).click();
+  await stageOf(page).hover();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => zoomOf(page)).toBeGreaterThan(1.2);
+  const view = await atRest(page);
+  await goTo(page, '/board', (p) => p.getByRole('heading', { name: 'Sprint board', exact: true }));
+  await expect(stageOf(page)).toHaveCount(0);
+  await goTo(page, '/office', title);
+  expect(await viewOf(page)).toBe(view);
+  await expect(zoomBy(page, 'out')).toHaveAttribute('aria-disabled', 'false');
+  await expect(named(page, /^Kai/)).toHaveAttribute('aria-pressed', 'true');
+});
+
+// WCAG 2.4.11. The alert and the buttons for light and zoom lie over the floor.
+test('nothing that gets the focus hides under what lies over the floor', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await expect(page.getByRole('button', { name: /^Failure loop on TSK-11/ })).toBeVisible();
+  await stageOf(page).hover();
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -400);
+  await expect.poll(() => zoomOf(page)).toBe(ZOOM_MAX);
+  await page.getByRole('button', { name: 'Day lighting' }).focus();
+  const hidden: string[] = [];
+  const names = await named(page, /./).count();
+  // Backwards through everything on the floor: it comes before the buttons.
+  for (let i = 0; i < 8 + 2 + 5; i++) {
+    await page.keyboard.press('Shift+Tab');
+    await frames(page);
+    const found = await page.evaluate(() => {
+      const [focus, stage] = [document.activeElement!, document.querySelector('.stage')!];
+      const at = focus.getBoundingClientRect();
+      const all = stage.getBoundingClientRect();
+      const under = [...document.querySelectorAll('.stage__hud, .stage__alert')].filter((cover) => {
+        const c = cover.getBoundingClientRect();
+        return at.left < c.right && at.right > c.left && at.top < c.bottom && at.bottom > c.top;
+      });
+      return { name: focus.textContent!, onFloor: !!focus.closest('.floor-overlay'), under: under.length, inside: at.left >= all.left && at.right <= all.right && at.top >= all.top && at.bottom <= all.bottom };
+    });
+    if (!found.onFloor || found.under || !found.inside) hidden.push(JSON.stringify(found));
+  }
+  expect(hidden).toEqual([]);
+  // What is on the floor, two buttons for the light, two for the zoom, and the alert.
+  expect(names).toBe(8 + 2 + 5 + 5);
+});
+
+// ---------------------------------------------------------------- What the office tells it
+
+test('a walk, a hire and a fresh start of the service show up on the floor', async ({ page }) => {
+  await open(page);
+  const at = async (name: RegExp) => {
+    const box = (await named(page, name).boundingBox())!;
+    return [Math.round(box.x + box.width / 2), Math.round(box.y)];
+  };
+  const [desk, seat] = [await at(/^Mia/), (slot: string) => office.snapshot.layout.desk_slots.find((s) => s.id === slot)!.seat];
+  let now = STILL;
+  office.send([
+    {
+      type: 'AgentWalkTriggered',
+      agent_id: 'mia',
+      to_agent_id: 'ravi',
+      from_desk: seat('B3'),
+      to_desk: seat('B2'),
+      handoff_id: null,
+      handoff_type: 'QA_REJECT',
+      escalation: false,
+      label: 'Bug report · TSK-11 → Ravi',
+      path_nodes: null,
+    },
+  ]);
+  // She sets out as soon as the floor knows, and time goes by.
+  await expect
+    .poll(async () => {
+      await page.clock.setFixedTime((now += 100));
+      await frames(page);
+      return named(page, /^Mia → Ravi/).count();
+    })
+    .toBe(1);
+  await page.clock.setFixedTime((now += 500));
+  await expect.poll(() => at(/^Mia/)).not.toEqual(desk);
+
+  office.change(atWork([now]), now);
+  await expect(picture(page)).toHaveAccessibleName('Office floor with 10 people at 18 desks');
+  await expect(named(page, /^Ana/)).toBeVisible();
+  await drawn(page);
+  // The wing is there, and everything fits the stage again.
+  await expect.poll(() => zoomOf(page)).toBeCloseTo(0.7313, 3);
+
+  // The service comes back with an office of eight, and nobody is on their way.
+  office.restart(atWork());
+  await expect(picture(page)).toHaveAccessibleName('Office floor with 9 people at 10 desks', { timeout: 20_000 });
+  await drawn(page);
+  await page.clock.setFixedTime((now += 500));
+  await expect.poll(() => at(/^Mia/)).toEqual(desk);
+  await expect(named(page, /^Mia → Ravi/)).toHaveCount(0);
+});
+
+test('an office without anybody offers to hire, and has nothing to zoom', async ({ page }) => {
+  office.restart({ ...atWork(), agents: {}, alerts: {} });
+  await open(page);
+  await expect(stageOf(page).getByText('The floor is empty')).toBeVisible();
+  for (const way of ['in', 'out'] as const) {
+    await expect(zoomBy(page, way)).toHaveAttribute('aria-disabled', 'true');
+    await press(zoomBy(page, way));
+  }
+  await stageOf(page).getByRole('button', { name: 'Hire agent' }).click();
+  await expect(page).toHaveURL(/#\/office\?dialog=hire&step=1$/);
+});
+
+// ---------------------------------------------------------------- When it cannot be drawn
+
+/** Until `window.graphics` is true the browser has no WebGL. */
+const withoutGraphics = (page: Page) =>
+  page.addInitScript(() => {
+    for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
+      const { getContext } = prototype as { getContext: (type: string, options?: unknown) => unknown };
+      Object.assign(prototype, {
+        getContext(this: HTMLCanvasElement, type: string, options?: unknown) {
+          return type.startsWith('webgl') && !('graphics' in window) ? null : getContext.call(this, type, options);
+        },
+      });
+    }
+  });
+
+test('without graphics it says so, everything else works, and it can be tried again', async ({ page }) => {
+  await withoutGraphics(page);
+  await open(page);
+  const notice = stageOf(page).getByRole('status');
+  await expect(notice).toContainText('The floor could not be drawn');
+  await expect(page).toHaveScreenshot('office-no-graphics.png', { fullPage: true });
+  await checkA11y(page, { name: 'no graphics', strict: true });
+  await named(page, /^Omar/).click();
+  await expect(inspector(page)).toContainText('Omar');
+  await zoomBy(page, 'in').click();
+  await expect.poll(() => zoomOf(page)).toBeGreaterThan(1);
+
+  const again = notice.getByRole('button', { name: 'Try again' });
+  await again.click();
+  await expect(again).not.toHaveAttribute('aria-busy', 'true');
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => Object.assign(window, { graphics: true }));
+  await again.click();
+  await expect(notice).toHaveCount(0);
+  await expect(picture(page).locator('canvas')).toHaveCount(1);
+});
+
+test('a graphics context that does not come back is replaced when one asks for it', async ({ page }) => {
+  await open(page);
+  await picture(page)
+    .locator('canvas')
+    .evaluate((canvas) => {
+      const gl = (canvas as HTMLCanvasElement).getContext('webgl2')!;
+      const { loseContext } = gl.getExtension('WEBGL_lose_context')!;
+      loseContext.call(gl.getExtension('WEBGL_lose_context'));
+    });
+  const notice = stageOf(page).getByRole('status');
+  await expect(notice).toContainText('The floor could not be drawn', { timeout: 10_000 });
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect(notice).toHaveCount(0);
+  await drawn(page);
+});
+
+// ---------------------------------------------------------------- What it costs
+
+test('an office in which nothing happens draws nothing', async ({ page }) => {
+  const count = await countGpu(page);
+  // Here the clock runs, and nobody has anything to do.
+  const now = Date.now();
+  office.restart(officeScene('done', 8, now));
+  await page.goto(`/?${new URLSearchParams({ daemon: office.url, token: office.token })}#/office`);
+  await settle(page, title(page));
+  await page.waitForTimeout(500);
+  const before = await count();
+  await page.waitForTimeout(2500);
+  const after = await count();
+  expect([after.draws - before.draws, after.uploads - before.uploads, after.frames - before.frames]).toEqual([0, 0, 0]);
+});
+
+test('it leaves nothing behind, however often one comes and goes', async ({ page }) => {
+  const count = await countGpu(page);
+  await open(page);
+  const visits = [];
+  for (let i = 0; i < 4; i++) {
+    await goTo(page, '/board', (p) => p.getByRole('heading', { name: 'Sprint board', exact: true }));
+    const away = await count();
+    await goTo(page, '/office', title);
+    const { contexts, objects, listeners, observers } = await count();
+    visits.push({ away: [away.contexts, away.objects, away.listeners, away.observers], here: [contexts, objects, listeners, observers] });
+  }
+  expect(visits[0].away.slice(0, 2)).toEqual([0, 0]);
+  expect(visits[0].here[0]).toBe(1);
+  for (const visit of visits.slice(1)) expect(visit).toEqual(visits[0]);
+});

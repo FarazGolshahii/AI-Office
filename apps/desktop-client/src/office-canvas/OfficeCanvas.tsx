@@ -2,11 +2,13 @@
 // one can reach with the keyboard, and the pointer on both. PixiJS comes in a file of its own, after
 // the page. Until it is there, and wherever it cannot draw, everything but the picture works.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { Button } from '../components/ui/Button';
+import { Notice } from '../components/ui/Feedback';
 import type { OfficeData } from '../data/state';
 import type { FloorLayout, Hotspot } from '../protocol';
 import { reducedMotion } from '../stores/ui';
-import { Camera, ZOOM_STEP_MS } from './camera';
+import { ZOOM_STEP_MS, type Camera, type Margins } from './camera';
 import { floorModel, type FloorModel } from './floorModel';
 import { watchGestures } from './gestures';
 import { diffLayout } from './growth';
@@ -15,13 +17,18 @@ import type { FloorView, RendererState } from './index';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
 import { floorSummary } from './overlayModel';
 import type { FloorMode } from './palette';
-import { floorBounds } from './projection';
+import { floorBounds, type Bounds } from './projection';
 import './office-canvas.css';
 
 /**
  * What has the focus stays so far, in CSS px, from the edge of the stage. Its ring takes 4 of them.
  */
 const FOCUS_ROOM = 8;
+/**
+ * The browser gives a lost graphics context back within a moment. After so many ms we stop counting
+ * on it.
+ */
+const PATIENCE_MS = 5000;
 
 export interface OfficeCanvasHandle {
   /** Moves the camera and shows what it sees then. Passes on whether that changed anything. */
@@ -34,9 +41,15 @@ export interface OfficeCanvasProps {
   /** The time, for how long somebody has been free. */
   now: number;
   selectedId: string | null;
+  /** Where the floor is on the screen. Whoever keeps it finds the floor as they left it. */
+  camera: Camera;
+  /** What lies over the stage. Nothing that gets the focus ends up under it (WCAG 2.4.11). */
+  covers?: () => Iterable<Element>;
   onPick: (agentId: string) => void;
   onHire: (slotId: string) => void;
   onHotspot: (hotspot: Hotspot) => void;
+  /** The view has changed. */
+  onView?: (camera: Camera) => void;
   /** The canvas started, lost its graphics context, got it back or failed. */
   onState?: (state: RendererState) => void;
   /** At the end of each frame's work. */
@@ -47,15 +60,21 @@ export interface OfficeCanvasProps {
 export function OfficeCanvas(props: OfficeCanvasProps) {
   let stage!: HTMLDivElement;
   let picture!: HTMLDivElement;
+  let notice!: HTMLDivElement;
   let overlay!: OverlayHandle;
   let gone = false;
-  const camera = new Camera();
+  const { camera } = props;
   const [floor, setFloor] = createSignal<FloorView>();
   const [state, setState] = createSignal<RendererState>('starting');
   /** Only then there are frames that take names and chips along. */
   const drawing = () => state() === 'ready';
   /** The floor plan that is on the canvas. */
   const [plan, setPlan] = createSignal<FloorLayout | null>(null);
+  /** Whether the canvas shows the office as it is now. */
+  const [drawn, setDrawn] = createSignal(false);
+  /** The floor cannot be drawn. That is so until it has been. */
+  const [trouble, setTrouble] = createSignal(false);
+  let patience: ReturnType<typeof setTimeout> | undefined;
 
   const model = createMemo(() => floorModel(props.data, { mode: props.mode, selectedId: props.selectedId, reducedMotion: reducedMotion() }));
   /**
@@ -69,13 +88,21 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     return { ...before, people: before.people.filter((p) => props.data.agents[p.id]) };
   });
   const bounds = createMemo(() => floorBounds(model().layout.tiles_w, model().layout.tiles_h));
-  const walker = (agentId: string) => floor()?.walker(agentId);
+  /** Somebody who is on their way. Where nothing is drawn nobody is: they would never arrive. */
+  const walker = (agentId: string) => (drawing() ? floor()?.walker(agentId) : undefined);
 
+  let seen = -1;
+  const follow = () => {
+    overlay.follow();
+    if (camera.version === seen) return;
+    seen = camera.version;
+    props.onView?.(camera);
+  };
   const look = (move: (camera: Camera) => boolean): boolean => {
     const view = floor();
     if (view && drawing()) return view.look(move);
     const moved = move(camera);
-    overlay.follow();
+    follow();
     return moved;
   };
 
@@ -89,36 +116,71 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     // The way around a large floor for whoever cannot drag it (WCAG 2.5.7).
     else if (camera.zoom > camera.fitZoom) look(() => camera.reveal(...camera.screenToWorld(x, y), Infinity, Infinity, ZOOM_STEP_MS));
   };
+  /** Where something is on the stage. */
+  const boxOf = (el: Element): Bounds => {
+    const [{ left, top, width, height }, view] = [el.getBoundingClientRect(), stage.getBoundingClientRect()];
+    return { x: left - view.left, y: top - view.top, w: width, h: height };
+  };
   /** Whatever the Tab key reaches comes into view. */
   const onFocusIn = ({ target }: FocusEvent) => {
     if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return;
-    const [at, view] = [target.getBoundingClientRect(), stage.getBoundingClientRect()];
-    const middle = camera.screenToWorld(at.left + at.width / 2 - view.left, at.top + at.height / 2 - view.top);
-    look(() => camera.reveal(...middle, at.width / 2 + FOCUS_ROOM, at.height / 2 + FOCUS_ROOM, ZOOM_STEP_MS));
+    const { x, y, w, h } = boxOf(target);
+    const covers = [...(props.covers?.() ?? []), ...(trouble() ? [notice] : [])].map(boxOf);
+    const middle = camera.screenToWorld(x + w / 2, y + h / 2);
+    look(() => camera.reveal(...middle, w / 2 + FOCUS_ROOM, h / 2 + FOCUS_ROOM, ZOOM_STEP_MS, covers));
+  };
+  /** The stage as the camera wants to know it: how large it is, and its padding. */
+  const measure = (): [width: number, height: number, margins: Margins] => {
+    const style = getComputedStyle(stage);
+    const px = (length: string) => parseFloat(length) || 0;
+    const margins = { top: px(style.paddingTop), right: px(style.paddingRight), bottom: px(style.paddingBottom), left: px(style.paddingLeft) };
+    return [stage.clientWidth, stage.clientHeight, margins];
   };
 
   onMount(() => {
-    camera.fitToViewport(bounds(), stage.clientWidth, stage.clientHeight);
-    overlay.follow();
-    const observer = new ResizeObserver(() => look(() => camera.resize(stage.clientWidth, stage.clientHeight)));
+    if (camera.fitted) {
+      camera.fitToViewport(bounds(), ...measure());
+    } else {
+      // Somebody moved it, and comes back to it.
+      camera.setFloor(bounds());
+      camera.resize(...measure());
+    }
+    follow();
+    // Before the canvas has one of its own: that one knows of the size only.
+    const observer = new ResizeObserver(() => look(() => camera.resize(...measure())));
     observer.observe(stage);
     const ignoreGestures = watchGestures(stage, { camera, look, click, clickable: (x, y) => under(x, y) !== null });
     onCleanup(() => {
       gone = true;
+      clearTimeout(patience);
       observer.disconnect();
       ignoreGestures();
       floor()?.dispose();
     });
+    open();
+  });
+
+  const tell = (next: RendererState) => {
+    setState(next);
+    clearTimeout(patience);
+    if (next !== 'ready') setDrawn(false);
+    if (next === 'failed') setTrouble(true);
+    if (next === 'lost') patience = setTimeout(() => setTrouble(true), PATIENCE_MS);
+    props.onState?.(next);
+  };
+  const open = () => {
+    setState('starting');
     start().catch((e) => {
       if (gone) return;
       console.error('[office] the floor cannot be loaded', e);
       tell('failed');
     });
-  });
-
-  const tell = (next: RendererState) => {
-    setState(next);
-    props.onState?.(next);
+  };
+  /** Starts anew, with a canvas and a graphics context of its own. */
+  const retry = () => {
+    floor()?.dispose();
+    setFloor(undefined);
+    open();
   };
   const start = async () => {
     const { createFloor } = await import('./index');
@@ -128,7 +190,9 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
       onState: tell,
       onFrame: (view) => {
         setPlan(view.layout);
-        overlay.follow();
+        setDrawn(view.layout !== null && !view.pending);
+        if (drawn()) setTrouble(false);
+        follow();
         props.onFrame?.(view);
       },
     });
@@ -162,19 +226,37 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   });
 
   return (
-    <div class="office-canvas" ref={stage} onFocusIn={onFocusIn}>
-      <div class="office-canvas__picture" role="img" aria-label={floorSummary(shown())} ref={picture} />
-      <OverlayLayer
-        data={props.data}
-        model={shown()}
-        camera={camera}
-        walker={walker}
-        now={props.now}
-        onPick={props.onPick}
-        onHire={props.onHire}
-        onHotspot={props.onHotspot}
-        ref={(handle) => (overlay = handle)}
-      />
-    </div>
+    <>
+      <div class="office-canvas" ref={stage} onFocusIn={onFocusIn}>
+        <div class="office-canvas__picture" role="img" aria-label={floorSummary(shown())} aria-busy={drawn() || trouble() ? undefined : 'true'} ref={picture} />
+        <OverlayLayer
+          data={props.data}
+          model={shown()}
+          camera={camera}
+          walker={walker}
+          now={props.now}
+          onPick={props.onPick}
+          onHire={props.onHire}
+          onHotspot={props.onHotspot}
+          ref={(handle) => (overlay = handle)}
+        />
+      </div>
+      <Show when={trouble()}>
+        <div class="office-canvas__notice" ref={notice}>
+          <Notice
+            tone="error"
+            role="status"
+            title="The floor could not be drawn"
+            action={
+              <Button size="sm" busy={state() === 'starting' || drawing()} onClick={retry}>
+                Try again
+              </Button>
+            }
+          >
+            Names, desks and places still work.
+          </Notice>
+        </div>
+      </Show>
+    </>
   );
 }

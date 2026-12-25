@@ -8,9 +8,8 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deskOrder, type OfficeData } from '../data/state';
 import type { Agent } from '../protocol';
-import { FloorStage } from '../screens/office/FloorStage';
 import { Camera } from './camera';
-import { OFFICE_SCENES, officeScene } from './fixtures';
+import { OFFICE_SCENES, officeScene, type OfficeScene } from './fixtures';
 import { floorModel } from './floorModel';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
 import { consultLine, headOf, hireAt, layerStyle, nameAt, spotAt, spotsOf } from './overlayModel';
@@ -20,6 +19,95 @@ import { FakeResizeObserver } from './testingDom';
 
 const NOW = Date.UTC(2026, 0, 5, 9);
 const STAGE = [934, 624] as const;
+
+/** Recorded from the Phase 2 floor: what its buttons were called after seven minutes of each scene. */
+const PHASE_2: Record<OfficeScene, string[]> = {
+  kickoff: [
+    'Nora, Analyst, Idle. Free · idle 7 min. Show in the inspector',
+    'Omar, Architect, Idle. Free · idle 7 min. Show in the inspector',
+    'Lena, UI/UX, Idle. Free · idle 7 min. Show in the inspector',
+    'Kai, Frontend, Idle. Free · idle 7 min. Show in the inspector',
+    'Ravi, Backend, Idle. Free · idle 7 min. Show in the inspector',
+    'Mia, QA Tester, Idle. Free · idle 7 min. Show in the inspector',
+    'Sam, Scrum Master, Idle. Watching 0 tasks. Show in the inspector',
+    'Hire someone for open desk A4',
+    'Hire someone for open desk E1',
+    'Hire someone for open desk B4',
+    'Hire someone for open desk E2',
+    'Your desk',
+    'Sprint board',
+    'Library',
+    'Sandbox · 0 of 2 busy',
+  ],
+  live: [
+    'Nora, Analyst, Idle. Free · idle 7 min. Show in the inspector',
+    'Omar Working on TSK-8, Architect, Working. TSK-8 · Task 8. Show in the inspector',
+    'Lena, UI/UX, Idle. Free · idle 7 min. Show in the inspector',
+    'Theo Benched, Docs, Paused. Benched by you. Show in the inspector',
+    'Kai Working on TSK-7, Frontend, Working. TSK-7 · Task 7. Show in the inspector',
+    'Ravi TSK-11 needs you, Backend, Needs you. TSK-11 · blocked. Show in the inspector',
+    'Mia Bug report · TSK-11 → Ravi, QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector',
+    'Sara Waiting on TSK-11, Security, Waiting. Waiting on TSK-11. Show in the inspector',
+    'Sam Watching the board, Scrum Master, Working. Watching 11 tasks. Show in the inspector',
+    'Hire someone for open desk E1',
+    'Hire someone for open desk E2',
+    'Your desk',
+    'Sprint board',
+    'Library',
+    'Sandbox · 1 of 2 busy',
+  ],
+  tap: [
+    'Nora, Analyst, Idle. Free · idle 7 min. Show in the inspector',
+    'Omar Working on TSK-8, Architect, Working. TSK-8 · Task 8. Show in the inspector',
+    'Lena, UI/UX, Idle. Free · idle 7 min. Show in the inspector',
+    'Theo Benched, Docs, Paused. Benched by you. Show in the inspector',
+    'Kai Paused for you, Frontend, Waiting. Paused · waiting for you. Show in the inspector',
+    'Ravi TSK-11 needs you, Backend, Needs you. TSK-11 · blocked. Show in the inspector',
+    'Mia Bug report · TSK-11 → Ravi, QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector',
+    'Sara Waiting on TSK-11, Security, Waiting. Waiting on TSK-11. Show in the inspector',
+    'Sam Watching the board, Scrum Master, Working. Watching 11 tasks. Show in the inspector',
+    'Hire someone for open desk E1',
+    'Hire someone for open desk E2',
+    'Your desk',
+    'Sprint board',
+    'Library',
+    'Sandbox · 1 of 2 busy',
+  ],
+  frozen: [
+    'Nora Paused · budget cap, Analyst, Paused. Paused at the budget cap. Show in the inspector',
+    'Omar Paused · budget cap, Architect, Paused. Paused at the budget cap. Show in the inspector',
+    'Lena Paused · budget cap, UI/UX, Paused. Paused at the budget cap. Show in the inspector',
+    'Theo Paused · budget cap, Docs, Paused. Paused at the budget cap. Show in the inspector',
+    'Kai Paused · budget cap, Frontend, Paused. Paused at the budget cap. Show in the inspector',
+    'Ravi Paused · budget cap, Backend, Paused. Paused at the budget cap. Show in the inspector',
+    'Mia Paused · budget cap, QA Tester, Paused. Paused at the budget cap. Show in the inspector',
+    'Sara Paused · budget cap, Security, Paused. Paused at the budget cap. Show in the inspector',
+    'Sam Paused · budget cap, Scrum Master, Paused. Paused · budget cap. Show in the inspector',
+    'Hire someone for open desk E1',
+    'Hire someone for open desk E2',
+    'Your desk',
+    'Sprint board',
+    'Library',
+    'Sandbox · 0 of 2 busy',
+  ],
+  done: [
+    'Nora, Analyst, Idle. Free · idle 7 min. Show in the inspector',
+    'Omar, Architect, Idle. Free · idle 7 min. Show in the inspector',
+    'Lena, UI/UX, Idle. Free · idle 7 min. Show in the inspector',
+    'Theo Benched, Docs, Paused. Benched by you. Show in the inspector',
+    'Kai, Frontend, Idle. Free · idle 7 min. Show in the inspector',
+    'Ravi, Backend, Idle. Free · idle 7 min. Show in the inspector',
+    'Mia, QA Tester, Idle. Free · idle 7 min. Show in the inspector',
+    'Sara, Security, Idle. Free · idle 7 min. Show in the inspector',
+    'Sam, Scrum Master, Idle. Watching 0 tasks. Show in the inspector',
+    'Hire someone for open desk E1',
+    'Hire someone for open desk E2',
+    'Your desk',
+    'Sprint board',
+    'Library',
+    'Sandbox · 0 of 2 busy',
+  ],
+};
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -75,7 +163,18 @@ function show(office: () => OfficeData) {
     return found[0];
   };
   const place = (point: Pt) => point.map((v) => `${+(v * camera.base).toFixed(1)}px`).join(' ');
-  return { camera, overlay, layer, buttons, button, place, model, select, setNow, walkers, lookedFor, asked };
+  /** Where somebody's name hangs. */
+  const nameOver = (name: string) => {
+    const { e, f } = matrixOf(button(name).parentElement!);
+    return `${e}px ${f}px`;
+  };
+  return { camera, overlay, layer, buttons, button, place, nameOver, model, select, setNow, walkers, lookedFor, asked };
+}
+
+/** How far an element is moved by its transform, which jsdom does not read. */
+function matrixOf(el: HTMLElement): { e: number; f: number } {
+  const [, e, f] = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\)$/.exec(el.style.transform) ?? [];
+  return { e: Number(e), f: Number(f) };
 }
 
 /** Somebody on their way. */
@@ -92,18 +191,11 @@ function written(within: Element, act: () => void): string[] {
 }
 
 describe('names and chips', () => {
-  it.each(OFFICE_SCENES)('are called what they are called on the old floor: %s', (scene) => {
-    const office = officeScene(scene, 16, NOW);
-    const now = NOW + 7 * 60_000;
-    const old = render(() => (
-      <FloorStage data={office} night={false} now={now} zoom={1} selectedId="kai" onPick={() => {}} onHire={() => {}} onHotspot={() => {}} />
-    ));
-    const before = [...old.container.querySelectorAll('button')].map(nameOf);
-    const floor = show(() => office);
-    floor.setNow(now);
-    floor.select('kai');
-    expect(before.length).toBeGreaterThan(20);
-    expect(floor.buttons().map(nameOf).sort()).toEqual(before.sort());
+  it.each(OFFICE_SCENES)('are called what they were called on the Phase 2 floor: %s', (scene) => {
+    const { buttons, setNow, select } = show(() => officeScene(scene, 8, NOW));
+    setNow(NOW + 7 * 60_000);
+    select('kai');
+    expect(buttons().map(nameOf).sort()).toEqual(PHASE_2[scene].sort());
   });
 
   it('come in the order of the desks, then whoever has none, then the places of the office', () => {
@@ -146,9 +238,13 @@ describe('names and chips', () => {
     expect(asked).toEqual(['pick kai', 'hire B4', 'open /settings#sandbox', 'open /desk', 'open /board', 'open /library']);
   });
 
-  it('show who is selected, with their role', () => {
-    const { button, buttons, select } = show(() => officeScene('live', 8, NOW));
-    const pressed = () => buttons().filter((b) => b.getAttribute('aria-pressed') === 'true');
+  it('show who is selected, with their role, above everybody else', () => {
+    const { button, buttons, layer, select } = show(() => officeScene('live', 8, NOW));
+    const pressed = () => {
+      const found = buttons().filter((b) => b.getAttribute('aria-pressed') === 'true');
+      expect([...layer.querySelectorAll('[data-selected]')]).toEqual(found.map((b) => b.parentElement));
+      return found;
+    };
     const kai = button('Kai');
     expect([pressed(), kai.querySelector('.floor-name__text')?.textContent]).toEqual([[], 'Kai']);
     select('kai');
@@ -161,7 +257,7 @@ describe('names and chips', () => {
 
   it('keep their places, their buttons and the focus while the office changes around them', () => {
     const [office, setOffice] = createStore(officeScene('live', 8, NOW));
-    const { buttons, button, place, model } = show(() => office);
+    const { buttons, button, place, nameOver, model } = show(() => office);
     const before = buttons();
     button('Kai').focus();
     // An event, a second later, and a full snapshot, which brings everything as new objects.
@@ -172,7 +268,7 @@ describe('names and chips', () => {
     expect(buttons()).toEqual(before);
     expect(document.activeElement).toBe(button('Kai'));
     const kai = model().people.find((p) => p.id === 'kai')!;
-    expect(button('Kai').style.translate).toBe(place(nameAt(headOf(kai, undefined))));
+    expect(nameOver('Kai')).toBe(place(nameAt(headOf(kai, undefined))));
   });
 
   it('hand the focus on when somebody is hired for a desk or leaves it', () => {
@@ -198,8 +294,8 @@ describe('names and chips', () => {
 describe('the layer', () => {
   it('hangs everything at its place at zoom 1', () => {
     const office = officeScene('kickoff', 8, NOW);
-    const { button, place, model } = show(() => office);
-    for (const person of model().people) expect(button(office.agents[person.id].name).style.translate).toBe(place(nameAt(headOf(person, undefined))));
+    const { button, place, nameOver, model } = show(() => office);
+    for (const person of model().people) expect(nameOver(office.agents[person.id].name)).toBe(place(nameAt(headOf(person, undefined))));
     for (const desk of model().desks.filter((d) => d.state === null)) expect(button(`Hire someone for open desk ${desk.id}`).style.translate).toBe(place(hireAt(desk)));
     for (const spot of spotsOf(office.layout.hotspots)) expect(button(spot.label).style.translate).toBe(place(spotAt(spot)));
   });
@@ -221,12 +317,12 @@ describe('the layer', () => {
   });
 
   it('puts its things elsewhere only when the stage changes its size', () => {
-    const { camera, overlay, layer, button, place, model } = show(() => officeScene('live', 8, NOW));
+    const { camera, overlay, layer, place, nameOver, model } = show(() => officeScene('live', 8, NOW));
     camera.resize(700, 500);
     const writes = written(layer, overlay.follow).filter((w) => w.startsWith('style'));
     expect(writes).toHaveLength(1 + layer.querySelectorAll('button, .floor-question').length);
     const kai = model().people.find((p) => p.id === 'kai')!;
-    expect(button('Kai').style.translate).toBe(place(nameAt(headOf(kai, undefined))));
+    expect(nameOver('Kai')).toBe(place(nameAt(headOf(kai, undefined))));
   });
 
   it('switches between names, tokens and dots with the zoom, on the same buttons', () => {
@@ -301,7 +397,7 @@ describe('the layer', () => {
 describe('somebody on their way', () => {
   it('has their name over them, and it says whom they are going to see', () => {
     const office = officeScene('live', 8, NOW);
-    const { walkers, overlay, layer, button, buttons, place, model } = show(() => office);
+    const { walkers, overlay, layer, button, buttons, place, nameOver, model } = show(() => office);
     const mia = button('Mia');
     const person = model().people.find((p) => p.id === 'mia')!;
     const text = () => mia.querySelector('.floor-name__text')?.textContent;
@@ -312,12 +408,14 @@ describe('somebody on their way', () => {
     overlay.follow();
     expect([text(), bubble()]).toEqual(['Mia → Ravi', undefined]);
     expect(nameOf(mia)).toBe('Mia → Ravi, QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector');
-    expect(mia.style.translate).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
+    expect(nameOver('Mia')).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
 
-    // The next step moves her name and nothing else.
+    // The next step moves her name and nothing else. What moves it has no other style of its own,
+    // so the browser need not look at one.
     walkers.set('mia', onTheWay(office, { x: 8.7 }));
-    expect(new Set(written(layer, overlay.follow))).toEqual(new Set(['style of floor-name']));
-    expect(mia.style.translate).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
+    expect(written(layer, overlay.follow)).toEqual(['style of floor-person']);
+    expect(nameOver('Mia')).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
+    expect([...mia.parentElement!.style]).toEqual(['transform']);
 
     walkers.set('mia', onTheWay(office, { phase: 'home' }));
     overlay.follow();
@@ -325,7 +423,7 @@ describe('somebody on their way', () => {
 
     walkers.delete('mia');
     overlay.follow();
-    expect(mia.style.translate).toBe(place(nameAt(headOf(person, undefined))));
+    expect(nameOver('Mia')).toBe(place(nameAt(headOf(person, undefined))));
     expect([text(), bubble()]).toEqual(['Mia', 'Bug report · TSK-11 → Ravi']);
     expect(written(layer, overlay.follow)).toEqual([]);
     expect(buttons()).toContain(mia);
@@ -341,15 +439,30 @@ describe('somebody on their way', () => {
     expect(button('Mia').querySelector('.floor-name__bubble')?.textContent).toBe('Bug report · TSK-11 → Ravi');
   });
 
+  it('has a layer to themselves for as long as they walk', () => {
+    const office = officeScene('live', 8, NOW);
+    const { walkers, overlay, layer } = show(() => office);
+    const moving = () => [...layer.querySelectorAll('[data-walking]')].map((el) => /^\w+/.exec(nameOf(el))![0]);
+    const seen = (['waiting', 'out', 'burst', 'pause', 'home', 'stopped'] as const).map((phase) => {
+      walkers.set('mia', onTheWay(office, { phase }));
+      overlay.follow();
+      return moving();
+    });
+    expect(seen).toEqual([[], ['Mia'], ['Mia'], ['Mia'], ['Mia'], []]);
+    walkers.delete('mia');
+    overlay.follow();
+    expect(moving()).toEqual([]);
+  });
+
   it('is still over their own head when the window changes its size', () => {
     const office = officeScene('live', 8, NOW);
-    const { walkers, overlay, camera, button, place, model } = show(() => office);
+    const { walkers, overlay, camera, place, nameOver, model } = show(() => office);
     walkers.set('mia', onTheWay(office));
     overlay.follow();
     camera.resize(700, 500);
     overlay.follow();
     const person = model().people.find((p) => p.id === 'mia')!;
-    expect(button('Mia').style.translate).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
+    expect(nameOver('Mia')).toBe(place(nameAt(headOf(person, walkers.get('mia')))));
   });
 });
 

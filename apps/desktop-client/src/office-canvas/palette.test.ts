@@ -71,7 +71,7 @@ describe('parseColor', () => {
 });
 
 describe('people', () => {
-  // Recorded from the Phase 2 floor (FloorStage.tsx): nobody changes their look with the canvas.
+  // Recorded from the Phase 2 floor: nobody changes their look with the canvas.
   it('wear the shirts they wore on the Phase 2 floor', () => {
     const shirts = [
       ['#D8EEF1', '#5ecad9'],

@@ -3,11 +3,16 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { checkA11y, type A11yOptions } from './axe';
+import { SOFTWARE_GRAPHICS } from './floor';
 import { startOffice, type Checkpoint, type Office } from './office';
 import { expect, test } from './test';
 
-/** Starts the file's office before its first test and stops it after the last. */
+/**
+ * Starts the file's office before its first test and stops it after the last. Its floor looks the
+ * same on every machine.
+ */
 export function officeAt(checkpoint: Checkpoint | null): () => Office {
+  test.use({ launchOptions: SOFTWARE_GRAPHICS });
   let office: Office | undefined;
   test.beforeAll(async () => {
     test.setTimeout(180_000);

@@ -81,7 +81,7 @@ const fit = (tiles: number) => near([fitted(tiles).zoom, fitted(tiles).x, fitted
 
 /** Where everybody's name is on the floor. */
 const places = (stage: Locator) =>
-  stage.locator('.floor-name').evaluateAll((names) => Object.fromEntries(names.map((el) => [el.querySelector('.floor-name__text')!.firstChild!.textContent, (el as HTMLElement).style.translate])));
+  stage.locator('.floor-name').evaluateAll((names) => Object.fromEntries(names.map((el) => [el.querySelector('.floor-name__text')!.firstChild!.textContent, el.parentElement!.style.transform])));
 
 /** What the floor last asked its host for. */
 const asked = (page: Page) => page.locator('.floor-lab__asked');

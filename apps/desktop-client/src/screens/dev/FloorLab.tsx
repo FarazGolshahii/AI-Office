@@ -6,6 +6,7 @@ import { batch, createMemo, createSignal, For, onCleanup } from 'solid-js';
 import { LogoMark } from '../../components/shell/LogoMark';
 import type { OfficeData, WalkInfo } from '../../data/state';
 import type { FloorView, RendererState } from '../../office-canvas';
+import { Camera } from '../../office-canvas/camera';
 import { drawnLayout, officeScene, type OfficeScene } from '../../office-canvas/fixtures';
 import { floorModel } from '../../office-canvas/floorModel';
 import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
@@ -72,6 +73,7 @@ function Choice<T>(props: { label: string; options: readonly (readonly [T, strin
 export default function FloorLab() {
   let stage!: HTMLElement;
   let floor!: OfficeCanvasHandle;
+  const camera = new Camera();
   // Nothing until there is a canvas.
   const [state, setState] = createSignal<RendererState>();
   const [theme, setTheme] = createSignal<Theme>(appTheme());
@@ -128,11 +130,7 @@ export default function FloorLab() {
     setWalks((all) => [...all, ...sent]);
   };
   /** What the browser suite waits for. */
-  const tell = ({ builds, pending }: FloorView) =>
-    floor.look(({ moving }) => {
-      Object.assign(stage.dataset, { builds, pending, moving });
-      return false;
-    });
+  const tell = ({ builds, pending }: FloorView) => Object.assign(stage.dataset, { builds, pending, moving: camera.moving });
   // Leave the app in the theme the person chose.
   onCleanup(() => applyTheme());
 
@@ -181,10 +179,10 @@ export default function FloorLab() {
           <div class="floor-lab__choice">
             <span aria-hidden="true">Zoom</span>
             <div class="dsg-theme" role="group" aria-label="Zoom">
-              <button type="button" onClick={() => floor.look((camera) => camera.step(-1))}>
+              <button type="button" onClick={() => floor.look(() => camera.step(-1))}>
                 Out
               </button>
-              <button type="button" onClick={() => floor.look((camera) => camera.step(1))}>
+              <button type="button" onClick={() => floor.look(() => camera.step(1))}>
                 In
               </button>
             </div>
@@ -197,6 +195,7 @@ export default function FloorLab() {
           mode={theme()}
           now={now()}
           selectedId={selected()}
+          camera={camera}
           onPick={setSelected}
           onHire={(desk) => setAsked(`Hire for ${desk}`)}
           onHotspot={(spot) => setAsked(`Open ${spot.route}`)}

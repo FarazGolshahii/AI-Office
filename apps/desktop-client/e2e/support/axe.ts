@@ -22,7 +22,18 @@ export interface A11yOptions {
 
 type Violation = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'][number];
 
+/**
+ * Waits until whatever fades or slides has come to its end: halfway from day to night no text has the
+ * colour it is going to have. What goes on for good does not count.
+ */
+const faded = (page: Page) =>
+  page.evaluate(async () => {
+    const ending = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(ending.map((a) => a.finished));
+  });
+
 export async function checkA11y(page: Page, opts: A11yOptions = {}): Promise<void> {
+  await faded(page);
   let builder = new AxeBuilder({ page }).withTags(TAGS);
   if (opts.include) builder = builder.include(opts.include);
   for (const selector of opts.exclude ?? []) builder = builder.exclude(selector);

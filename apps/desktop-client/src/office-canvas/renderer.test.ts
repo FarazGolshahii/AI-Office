@@ -94,6 +94,9 @@ class FakeResizeObserver {
   }
 }
 
+/** The graphics contexts that were asked for, by the type and the options they were asked for with. */
+const contexts = { asked: [] as unknown[][], offered: true, released: 0 };
+
 let container: HTMLElement;
 const made: OfficeRenderer[] = [];
 
@@ -140,6 +143,11 @@ beforeEach(() => {
     browser.queries.push({ media, listeners });
     return { media, addEventListener: (_: string, fn: () => void) => listeners.add(fn), removeEventListener: (_: string, fn: () => void) => listeners.delete(fn) };
   });
+  Object.assign(contexts, { asked: [], offered: true, released: 0 });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((...asked: unknown[]) => {
+    contexts.asked.push(asked);
+    return contexts.offered ? { getExtension: () => ({ loseContext: () => contexts.released++ }) } : null;
+  }) as HTMLCanvasElement['getContext']);
   vi.spyOn(performance, 'now').mockImplementation(() => browser.time);
   vi.spyOn(performance, 'measure').mockReturnValue({} as PerformanceMeasure);
   container = document.createElement('div');
@@ -199,6 +207,36 @@ describe('starting', () => {
     await renderer.ready;
     expect(calls).toEqual(['resize 934 624 1', 'frame']);
     expect(app.drawn).toBe(1);
+  });
+
+  // PixiJS keeps a "no" for the life of the page: after one it could never start again.
+  it('asks PixiJS only once the browser has WebGL to offer, and the browser until PixiJS has started', async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    vi.resetModules();
+    const page = await import('./renderer');
+    const open = (options?: OfficeRendererOptions) => {
+      made.push(page.createOfficeRenderer(container, options));
+      return { renderer: made[made.length - 1], app: apps[apps.length - 1] };
+    };
+    contexts.offered = false;
+    const onFailed = vi.fn();
+    const first = open({ onFailed });
+    // Whoever made it has it by then.
+    expect([first.renderer.state, onFailed.mock.calls]).toEqual(['starting', []]);
+    expect(await first.renderer.ready).toBe('failed');
+    expect(onFailed.mock.calls).toEqual([[new Error('the browser offers no WebGL')]]);
+    expect(first.app.options).toEqual({});
+    // WebGPU has nothing to do with it.
+    expect(open({ preference: 'webgpu' }).app.options.preference).toEqual(['webgpu']);
+    expect(contexts.asked).toEqual([['webgl', { stencil: true }]]);
+
+    contexts.offered = true;
+    const second = open();
+    expect([contexts.asked.length, contexts.released]).toEqual([2, 1]);
+    second.app.succeed();
+    expect(await second.renderer.ready).toBe('ready');
+    open().app.succeed();
+    expect([await made[made.length - 1].ready, contexts.asked.length]).toEqual(['ready', 2]);
   });
 
   it('says so when PixiJS cannot start, and stays quiet afterwards', async () => {

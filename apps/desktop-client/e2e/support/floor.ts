@@ -55,12 +55,14 @@ export async function settled(page: Page): Promise<void> {
  * every light is full on.
  */
 const ROUND = 11_200;
+/** Such a moment. */
+export const STILL = ROUND * Math.ceil(Date.UTC(2026, 0, 5, 9) / ROUND);
 /** In "live" and "tap" Mia has been on her way for this long, in ms: she takes her first step. */
 export const WALKED = 108;
 
 /** An office whose clock stands still, so that it always looks the same. */
 export class StillOffice {
-  private now = ROUND * Math.ceil(Date.UTC(2026, 0, 5, 9) / ROUND);
+  private now = STILL;
 
   private constructor(private readonly page: Page) {}
 

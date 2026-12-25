@@ -130,12 +130,14 @@ export function OverlayLayer(props: OverlayLayerProps) {
     createEffect(place);
   };
 
-  /** Puts something at a point of the floor, as it is at zoom 1. The layer does the rest. */
-  const put = (el: HTMLElement, [x, y]: Pt) => {
-    el.style.translate = `${(x * base()).toFixed(1)}px ${(y * base()).toFixed(1)}px`;
+  /** A point of the floor as it is at zoom 1. The layer does the rest. */
+  const at = ([x, y]: Pt) => [`${(x * base()).toFixed(1)}px`, `${(y * base()).toFixed(1)}px`] as const;
+  const put = (el: HTMLElement, point: Pt) => {
+    el.style.translate = at(point).join(' ');
   };
 
   const Name = (row: { id: string; ref?: (el: HTMLElement) => void }) => {
+    let place!: HTMLDivElement;
     let el!: HTMLButtonElement;
     const agent = kept(() => props.data.agents[row.id]);
     const person = kept(() => people().get(row.id));
@@ -157,43 +159,47 @@ export function OverlayLayer(props: OverlayLayerProps) {
       () => walker() !== undefined,
       () => {
         setErrand(errandOf(walker()));
-        put(el, nameAt(headOf(person(), walker())));
+        place.style.transform = `translate(${at(nameAt(headOf(person(), walker()))).join(', ')})`;
       },
     );
 
+    // Whoever walks is moved in each frame. So their place is an element that has nothing but a
+    // transform: browsers move that without working out the style of the name or painting it again.
     return (
-      <button
-        type="button"
-        class="floor-name"
-        ref={(button) => {
-          el = button;
-          row.ref?.(button);
-        }}
-        style={{ '--floor-ring': statusVar(person().state) }}
-        data-new={comesIn ? 'true' : undefined}
-        aria-pressed={person().selected}
-        onClick={() => props.onPick(row.id)}
-        onMouseEnter={() => setHushed(false)}
-        onFocus={() => setHushed(false)}
-      >
-        <span class="floor-name__token" aria-hidden="true" style={{ background: agent().avatar_tint, color: tintInk(agent().avatar_tint) }}>
-          {initial(agent().name)}
-        </span>
-        <StatusGlyph state={person().state} />
-        <span class="floor-name__text">
-          {text().name}
-          <Show when={text().role}>{(role) => <span aria-hidden="true">{` · ${role()}`}</span>}</Show>
-        </span>
-        <Show when={text().bubble}>
-          {(bubble) => (
-            <>
-              {' '}
-              <span class="floor-name__bubble">{bubble()}</span>
-            </>
-          )}
-        </Show>
-        <span class="visually-hidden">{nameDetails(props.data, agent(), props.now)}</span>
-      </button>
+      <div class="floor-person" data-walking={errand() === undefined ? undefined : 'true'} data-selected={person().selected ? 'true' : undefined} ref={place}>
+        <button
+          type="button"
+          class="floor-name"
+          ref={(button) => {
+            el = button;
+            row.ref?.(button);
+          }}
+          style={{ '--floor-ring': statusVar(person().state) }}
+          data-new={comesIn ? 'true' : undefined}
+          aria-pressed={person().selected}
+          onClick={() => props.onPick(row.id)}
+          onMouseEnter={() => setHushed(false)}
+          onFocus={() => setHushed(false)}
+        >
+          <span class="floor-name__token" aria-hidden="true" style={{ background: agent().avatar_tint, color: tintInk(agent().avatar_tint) }}>
+            {initial(agent().name)}
+          </span>
+          <StatusGlyph state={person().state} />
+          <span class="floor-name__text">
+            {text().name}
+            <Show when={text().role}>{(role) => <span aria-hidden="true">{` · ${role()}`}</span>}</Show>
+          </span>
+          <Show when={text().bubble}>
+            {(bubble) => (
+              <>
+                {' '}
+                <span class="floor-name__bubble">{bubble()}</span>
+              </>
+            )}
+          </Show>
+          <span class="visually-hidden">{nameDetails(props.data, agent(), props.now)}</span>
+        </button>
+      </div>
     );
   };
 

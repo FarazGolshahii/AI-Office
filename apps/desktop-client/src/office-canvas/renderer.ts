@@ -49,6 +49,21 @@ export interface OfficeRenderer {
   dispose(): void;
 }
 
+/** Whether PixiJS has found WebGL on this page. */
+let known = false;
+
+/**
+ * PixiJS asks for WebGL once and takes the answer for the life of the page. If the browser's
+ * graphics process is only slow to start, or starts again after a crash, no later try could succeed.
+ * So we ask first, and PixiJS only when the answer is yes.
+ */
+function checkWebGL(): void {
+  if (known) return;
+  const context = document.createElement('canvas').getContext('webgl', { stencil: true });
+  if (!context) throw new Error('the browser offers no WebGL');
+  context.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
 /** Puts an empty canvas into `container` and keeps it at the container's size. */
 export function createOfficeRenderer(container: HTMLElement, options: OfficeRendererOptions = {}): OfficeRenderer {
   return new PixiHost(container, options);
@@ -96,10 +111,12 @@ class PixiHost implements OfficeRenderer {
     // PixiJS runs a second loop for its housekeeping. It would keep an idle office busy for good.
     Ticker.system.autoStart = false;
     Ticker.system.stop();
+    const { preference = 'webgl' } = this.options;
     try {
+      if (preference === 'webgl') checkWebGL();
       await this.app.init({
         // As a list: given a plain string, PixiJS quietly takes another renderer instead.
-        preference: [this.options.preference ?? 'webgl'],
+        preference: [preference],
         width: this.container.clientWidth || 1,
         height: this.container.clientHeight || 1,
         antialias: true,
@@ -114,10 +131,13 @@ class PixiHost implements OfficeRenderer {
         gcActive: false,
       });
     } catch (error) {
+      // Not before whoever made this has got hold of it.
+      await null;
       this.fail(error);
       return this.state;
     }
     this.up = true;
+    known ||= preference === 'webgl';
     if (this.state !== 'starting') {
       this.destroy();
       return this.state;

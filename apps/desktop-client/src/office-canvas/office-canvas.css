@@ -3,6 +3,8 @@
 .office-canvas {
   position: absolute;
   inset: 0;
+  /* It covers the padding of its stage, too. The camera keeps that free around a floor that fits. */
+  padding: inherit;
   /* Nothing can scroll it, not even the focus on a name outside of it. */
   overflow: hidden;
   overflow: clip;
@@ -16,6 +18,20 @@
 }
 .office-canvas__picture canvas {
   display: block;
+}
+/* The HUD is on the other side of the stage, and in a narrow one above it. */
+.office-canvas__notice {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 3;
+  max-width: min(400px, calc(100% - 300px));
+}
+@media (max-width: 640px) {
+  .office-canvas__notice {
+    top: 72px;
+    max-width: calc(100% - 32px);
+  }
 }
 
 /* The layer carries the camera's transform (plan P3.6). What is in it sits at its place on the floor
@@ -71,9 +87,27 @@
 
 /* ---------- Names ---------- */
 
-.floor-name {
+/* Where somebody is. Their name hangs there. */
+.floor-person {
+  position: absolute;
+  top: 0;
+  left: 0;
   /* Over chips and questions, as in Office-Iso. */
   z-index: 2;
+}
+.floor-person[data-walking] {
+  will-change: transform;
+}
+.floor-person[data-selected] {
+  z-index: 3;
+}
+.floor-person:hover,
+.floor-person:focus-within,
+.floor-chip:focus-visible {
+  z-index: 4;
+}
+
+.floor-name {
   gap: 5px;
   padding: 0 8px 0 4px;
   border: 1px solid var(--floor-tag-border);
@@ -87,15 +121,9 @@
   transform-origin: 50% 100%;
 }
 .floor-name[aria-pressed='true'] {
-  z-index: 3;
   padding: 0 7px 0 3px;
   border: 2px solid var(--floor-path);
   background: var(--floor-selected-bg);
-}
-.floor-name:hover,
-.floor-name:focus-visible,
-.floor-chip:focus-visible {
-  z-index: 4;
 }
 /* Somebody who was just hired comes in with their desk (plan P3.8). */
 .floor-name[data-new] {

@@ -3,18 +3,20 @@
 // cannot lose the floor, and the one transform the HTML overlay follows.
 
 import { describe, expect, it } from 'vitest';
-import { Camera, SCALE_MAX, wheelFactor, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, ZOOM_STEP_MS } from './camera';
-import { floorBounds, project, type Bounds } from './projection';
-import { random } from './testing';
+import { Camera, SCALE_MAX, wheelFactor, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, ZOOM_STEP_MS, type Margins } from './camera';
+import { floorBounds, project, type Bounds, type Pt } from './projection';
+import { random, repoFile } from './testing';
 
 const ROOM = floorBounds(18, 13);
 const WINGS = [30, 42, 54].map((w) => floorBounds(w, 13));
-/** The stage of the 1440 × 900 reference window. */
+/** What the padding of the stage leaves of it in the 1440 × 900 reference window, and that padding. */
 const STAGE = [934, 624.25] as const;
+const PADDING: Margins = { top: 28, right: 32, bottom: 24, left: 32 };
+const PADDED = [934 + 64, 624.25 + 52] as const;
 
-function camera(floor: Bounds = ROOM, stage: readonly [number, number] = STAGE): Camera {
+function camera(floor: Bounds = ROOM, stage: readonly [number, number] = STAGE, margins?: Margins): Camera {
   const c = new Camera();
-  c.fitToViewport(floor, ...stage);
+  c.fitToViewport(floor, ...stage, margins);
   return c;
 }
 
@@ -25,12 +27,12 @@ function settle(c: Camera, from = 1000): void {
   expect(c.moving).toBe(false);
 }
 
-/** How much of the smaller of floor and stage is in sight, per axis (0 … 1). */
-function inSight(c: Camera, floor: Bounds, [w, h]: readonly [number, number]): [number, number] {
+/** How much of the smaller of floor and stage is in sight within the margins, per axis (0 … 1). */
+function inSight(c: Camera, floor: Bounds, [w, h]: readonly [number, number], { top, right, bottom, left }: Margins = { top: 0, right: 0, bottom: 0, left: 0 }): [number, number] {
   const [x0, y0] = c.worldToScreen(floor.x, floor.y);
   const [x1, y1] = c.worldToScreen(floor.x + floor.w, floor.y + floor.h);
-  const share = (a: number, b: number, stage: number) => (Math.min(b, stage) - Math.max(a, 0)) / Math.min(b - a, stage);
-  return [share(x0, x1, w), share(y0, y1, h)];
+  const share = (a: number, b: number, from: number, to: number) => (Math.min(b, to) - Math.max(a, from)) / Math.min(b - a, to - from);
+  return [share(x0, x1, left, w - right), share(y0, y1, top, h - bottom)];
 }
 
 describe('fitting', () => {
@@ -49,6 +51,12 @@ describe('fitting', () => {
     const c = camera(ROOM, [1900, 1200]);
     expect(ROOM.w * c.scale).toBeCloseTo(1080, 9);
     expect(c.zoom).toBe(1);
+  });
+
+  it('has a stage of the same shape in the Office screen, so that nothing is left over around it', () => {
+    const [, css] = /\.stage__room \{([^}]*)\}/.exec(repoFile('apps/desktop-client/src/screens/office/office.css'))!;
+    expect(css).toContain('max-width: 1080px;');
+    expect(css).toContain(`aspect-ratio: ${ROOM.w} / ${ROOM.h};`);
   });
 
   it('never draws anything larger than the baked pictures are made for', () => {
@@ -73,10 +81,29 @@ describe('fitting', () => {
     expect(WINGS[0].h * c.scale).toBeCloseTo(400, 9);
   });
 
+  // The canvas reaches to the edges of its stage, so that a floor that is moved is not cut off at an
+  // invisible line before them. The room is as large as before, and where it was.
+  it('keeps the padding of the stage free, and only that', () => {
+    for (const floor of [ROOM, ...WINGS]) {
+      const [plain, padded] = [camera(floor), camera(floor, PADDED, PADDING)];
+      expect([padded.base, padded.zoom, padded.x, padded.y]).toEqual([plain.base, plain.zoom, expect.closeTo(plain.x + 32, 9), expect.closeTo(plain.y + 28, 9)]);
+    }
+  });
+
+  it('fits another office into a stage it knows', () => {
+    const c = camera(ROOM);
+    c.zoomTo(1.25);
+    c.fitToViewport(WINGS[0], ...STAGE);
+    expect([c.zoom, c.fitted]).toEqual([c.fitZoom, true]);
+    expect(inSight(c, WINGS[0], STAGE)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+  });
+
   it('waits for a stage that has no size yet', () => {
     const c = new Camera();
     c.fitToViewport(WINGS[1], 0, 0);
     expect(c.resize(0, 500)).toBe(false);
+    // All padding and no room is no size either.
+    expect(c.resize(64, 500, PADDING)).toBe(false);
     expect(c.resize(...STAGE)).toBe(true);
     expect(c.zoom).toBeCloseTo(0.576, 3);
     expect(c.toCssTransform()).not.toMatch(/NaN|Infinity/);
@@ -110,18 +137,43 @@ describe('HUD steps', () => {
     }
   });
 
-  it('takes 240 ms, keeps the middle of the stage still, and starts with the first frame', () => {
+  // Main: `transform: scale(1.12); transform-origin: 50% 46%` on the box with the floor in it.
+  it('zooms about Main’s point, which stays where it is from step to step', () => {
+    const c = camera(ROOM, PADDED, PADDING);
+    const [left, top] = c.worldToScreen(ROOM.x, ROOM.y);
+    const [w, h] = [ROOM.w * c.scale, ROOM.h * c.scale];
+    const origin: Pt = [left + 0.5 * w, top + 0.46 * h];
+    for (const zoom of ZOOM_PRESETS) {
+      for (const [px, py] of [[0, 0], [0.5, 0.46], [0.2, 0.9], [1, 1]]) {
+        const [x, y] = c.worldToScreen(ROOM.x + px * ROOM.w, ROOM.y + py * ROOM.h);
+        expect([x, y]).toEqual([expect.closeTo(origin[0] + (px - 0.5) * w * zoom, 9), expect.closeTo(origin[1] + (py - 0.46) * h * zoom, 9)]);
+      }
+      c.step(1, 0);
+    }
+    // In a stage that is taller than the floor it is a point of the floor, not of the stage.
+    const tall = camera(ROOM, [934, 1200]);
+    const still = tall.screenToWorld(467, 600 - 0.04 * ROOM.h * tall.scale);
+    tall.step(1, 0);
+    expect(tall.worldToScreen(...still)).toEqual([expect.closeTo(467, 9), expect.closeTo(600 - 0.04 * ROOM.h * tall.base, 9)]);
+    // In a larger office it is as far down the floor as that is when all of it shows.
+    const large = camera(WINGS[1]);
+    const at: Pt = [467, STAGE[1] / 2 - 0.04 * WINGS[1].h * large.scale];
+    const point = large.screenToWorld(...at);
+    large.step(1, 0);
+    expect(large.worldToScreen(...point)).toEqual([expect.closeTo(at[0], 9), expect.closeTo(at[1], 9)]);
+  });
+
+  it('takes 240 ms, keeps that point still, and starts with the first frame', () => {
     const c = camera();
-    const middle = c.screenToWorld(STAGE[0] / 2, STAGE[1] / 2);
+    const [sx, sy] = [STAGE[0] / 2, STAGE[1] / 2 - 0.04 * ROOM.h * c.scale];
+    const still = c.screenToWorld(sx, sy);
     expect(c.step(1)).toBe(true);
     expect([c.zoom, c.moving]).toEqual([1, true]);
     let last = 0;
     for (let t = 0; t < ZOOM_STEP_MS; t += 16) {
       expect(c.tick(5000 + t)).toBe(true);
       expect(c.zoom).toBeGreaterThanOrEqual(last);
-      const [x, y] = c.worldToScreen(...middle);
-      expect(x).toBeCloseTo(STAGE[0] / 2, 6);
-      expect(y).toBeCloseTo(STAGE[1] / 2, 6);
+      expect(c.worldToScreen(...still)).toEqual([expect.closeTo(sx, 6), expect.closeTo(sy, 6)]);
       last = c.zoom;
     }
     expect(c.tick(5000 + ZOOM_STEP_MS)).toBe(true);
@@ -223,6 +275,7 @@ describe('panning', () => {
     const rnd = random(42);
     const floors = [ROOM, ...WINGS];
     let stage: [number, number] = [...STAGE];
+    let margins: Margins = { top: 0, right: 0, bottom: 0, left: 0 };
     let floor = ROOM;
     const c = camera(floor, stage);
     let least = 1;
@@ -233,11 +286,11 @@ describe('panning', () => {
       else if (pick < 0.8) c.zoomBy(0.5 + rnd() * 1.5, rnd() * stage[0], rnd() * stage[1], rnd() < 0.3 ? 120 : 0);
       else if (pick < 0.85) c.step(rnd() < 0.5 ? 1 : -1);
       else if (pick < 0.9) c.reveal(...project(rnd() * 54, rnd() * 13), rnd() * 200, rnd() * 200);
-      else if (pick < 0.94) c.resize(...(stage = [200 + rnd() * 1800, 200 + rnd() * 1200]));
+      else if (pick < 0.94) c.resize(...(stage = [200 + rnd() * 1800, 200 + rnd() * 1200]), (margins = { top: rnd() * 60, right: rnd() * 60, bottom: rnd() * 60, left: rnd() * 60 }));
       else if (pick < 0.97) c.setFloor((floor = floors[Math.floor(rnd() * 4)]), rnd() < 0.5 ? 360 : 0);
       else c.fit();
       if (c.moving) settle(c, i * 5000);
-      least = Math.min(least, ...inSight(c, floor, stage));
+      least = Math.min(least, ...inSight(c, floor, stage, margins));
       if (!(c.zoom >= c.minZoom && c.zoom <= ZOOM_MAX)) badZooms++;
     }
     expect(least).toBeGreaterThan(0.88 - 1e-9);
@@ -272,6 +325,88 @@ describe('panning', () => {
   });
 });
 
+// WCAG 2.4.11: what has the focus must not be hidden. The HUD, an alert and a notice lie over the stage.
+describe('what lies over the stage', () => {
+  const box = (x: number, y: number, w: number, h: number): Bounds => ({ x, y, w, h });
+  const HUD = box(PADDED[0] - 172, 16, 156, 40);
+  const ALERT = box(16, PADDED[1] - 64, 420, 48);
+  /** How far inside a cover something of this half size around a point is, in px. */
+  const under = ([x, y]: Pt, w: number, h: number, covers: readonly Bounds[]) =>
+    Math.max(0, ...covers.map((c) => Math.min(x + w - c.x, c.x + c.w - (x - w), y + h - c.y, c.y + c.h - (y - h))));
+
+  it('gives way to what has the focus, by the shortest way out', () => {
+    const at = (sx: number, sy: number) => {
+      const c = camera(ROOM, PADDED, PADDING);
+      c.zoomTo(1.25);
+      const world = c.screenToWorld(sx, sy);
+      const moved = c.reveal(...world, 60, 20, 0, [HUD, ALERT]);
+      const [x, y] = c.worldToScreen(...world);
+      return [moved, Math.round(x), Math.round(y)];
+    };
+    // Below the HUD, to the left of it, above the alert and to the right of it.
+    expect(at(HUD.x + 80, 50)).toEqual([true, HUD.x + 80, 76]);
+    expect(at(HUD.x - 50, 30)).toEqual([true, HUD.x - 60, 30]);
+    expect(at(200, ALERT.y + 4)).toEqual([true, 200, Math.round(ALERT.y - 20)]);
+    expect(at(490, 640)).toEqual([true, 496, 640]);
+    // Beside them, or touching them, it stays.
+    expect(at(HUD.x + 80, 76)).toEqual([false, HUD.x + 80, 76]);
+    expect(at(500, 640)).toEqual([false, 500, 640]);
+  });
+
+  it('is never over it, however things lie, and nothing moves farther than it has to', () => {
+    const rnd = random(11);
+    const problems: string[] = [];
+    let [moved, blocked] = [0, 0];
+    for (let i = 0; i < 1500; i++) {
+      const floor = [ROOM, ...WINGS][i % 4];
+      const c = camera(floor, PADDED, PADDING);
+      c.zoomTo(0.8 + rnd() * 0.7, rnd() * PADDED[0], rnd() * PADDED[1]);
+      const covers = Array.from({ length: Math.floor(rnd() * 4) }, () => box(rnd() * 900, rnd() * 600, 20 + rnd() * 400, 20 + rnd() * 160));
+      const [w, h] = [10 + rnd() * 90, 10 + rnd() * 20];
+      const from: Pt = [rnd() * 1100 - 50, rnd() * 780 - 50];
+      const world = c.screenToWorld(...from);
+      const { x: x0, y: y0 } = c;
+      const did = c.reveal(...world, w, h, 0, covers);
+      const to = c.worldToScreen(...world);
+      const far = Math.hypot(to[0] - from[0], to[1] - from[1]);
+      if (did !== far > 1e-9) problems.push(`${i}: says ${did} after ${far} px`);
+      if (did) moved++;
+      // Every spot on a grid of 6 px that dragging the floor could bring it to.
+      const limits = [1e6, -1e6].map((all): Pt => {
+        const dragged = camera(floor, PADDED, PADDING);
+        dragged.zoomTo(c.zoom);
+        dragged.panBy(all, all);
+        return [from[0] + dragged.x - x0, from[1] + dragged.y - y0];
+      });
+      let least = Infinity;
+      for (let sx = w; sx <= PADDED[0] - w; sx += 6) {
+        for (let sy = h; sy <= PADDED[1] - h; sy += 6) {
+          if (sx > limits[0][0] || sx < limits[1][0] || sy > limits[0][1] || sy < limits[1][1]) continue;
+          const d = Math.hypot(sx - from[0], sy - from[1]);
+          if (d < least && !under([sx, sy], w, h, covers)) least = d;
+        }
+      }
+      if (least === Infinity) {
+        blocked++;
+        continue;
+      }
+      if (far > least + 1e-6) problems.push(`${i}: ${far.toFixed(1)} px, but ${least.toFixed(1)} is enough`);
+      if (under(to, w, h, covers) > 1e-6) problems.push(`${i}: still under something`);
+      if (to[0] < w - 1e-6 || to[0] > PADDED[0] - w + 1e-6 || to[1] < h - 1e-6 || to[1] > PADDED[1] - h + 1e-6) problems.push(`${i}: over the edge`);
+    }
+    expect(problems).toEqual([]);
+    expect([moved > 500, blocked < 300]).toEqual([true, true]);
+  });
+
+  it('does not count where it covers all there is', () => {
+    const c = camera(WINGS[2], PADDED, PADDING);
+    c.zoomTo(1);
+    const far = project(4, 5);
+    c.reveal(...far, 60, 20, 0, [box(-10, -10, 2000, 2000)]);
+    expect(c.worldToScreen(...far)[0]).toBeCloseTo(60, 6);
+  });
+});
+
 describe('the stage and the office change size', () => {
   it('refits a view nobody moved', () => {
     const c = camera();
@@ -297,6 +432,23 @@ describe('the stage and the office change size', () => {
     const now = c.screenToWorld(400, 350);
     expect(now[0]).toBeCloseTo(middle[0], 6);
     expect(now[1]).toBeCloseTo(middle[1], 6);
+  });
+
+  it('takes on other margins, too: whatever was in the middle between them still is', () => {
+    const c = camera(ROOM, PADDED, PADDING);
+    const narrow: Margins = { top: 16, right: 16, bottom: 16, left: 16 };
+    expect([c.resize(...PADDED, PADDING), c.resize(...PADDED, { ...PADDING })]).toEqual([false, false]);
+    expect(c.resize(...PADDED, narrow)).toBe(true);
+    expect(inSight(c, ROOM, PADDED, narrow)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+    // Whoever knows only of the size leaves them as they are.
+    c.zoomTo(1.25);
+    const middle = c.screenToWorld(PADDED[0] / 2, PADDED[1] / 2);
+    c.resize(700, 600);
+    expect(c.worldToScreen(...middle)).toEqual([expect.closeTo(350, 6), expect.closeTo(300, 6)]);
+    c.resize(700, 600, PADDING);
+    expect(c.worldToScreen(...middle)).toEqual([expect.closeTo(350, 6), expect.closeTo(302, 6)]);
+    c.fit();
+    expect(inSight(c, ROOM, [700, 600], PADDING)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
   });
 
   it('drops a running move when the stage is resized: it ends at its goal in the new size', () => {

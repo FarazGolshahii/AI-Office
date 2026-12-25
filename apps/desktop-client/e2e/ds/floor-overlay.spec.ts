@@ -64,6 +64,9 @@ test('names stay over their heads when the floor is larger than its stage, and M
   for (let i = 0; i < 2; i++) await choose(page, 'Zoom', 'In');
   await expect.poll(() => zoomOf(stage)).toBe(1.25);
   await expect(named(stage, 'Mia → Ravi')).toBeVisible();
+  // Hers alone is moved without being painted again.
+  const moved = await layerOf(stage).evaluate((el) => [...el.querySelectorAll('*')].filter((x) => getComputedStyle(x).willChange !== 'auto').map((x) => x.querySelector('.floor-name__text')?.textContent));
+  expect(moved).toEqual(['Mia → Ravi']);
   await expect(stage).toHaveScreenshot('names-close-day.png');
 });
 
