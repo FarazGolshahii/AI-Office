@@ -149,6 +149,14 @@ export class DynamicScene {
     return this.entries.size > 0 ? now : due;
   }
 
+  /**
+   * Has everyone who walks go on, without showing it: what the plan needs of this scene. Gives when
+   * somebody is somewhere else next.
+   */
+  pass(now: number): number {
+    return this.walks.update(now);
+  }
+
   /** Shows as much of a desk that is coming in as there is by now. Gives how much that is. */
   private enter(desk: string | null, now: number): number {
     const since = desk === null ? undefined : this.entries.get(desk);

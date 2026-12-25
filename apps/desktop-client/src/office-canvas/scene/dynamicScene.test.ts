@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
 import { floorLayoutFor, OFFICE_SCENES, officeScene, type OfficeScene } from '../fixtures';
-import { floorModel, PAPERS_MAX, type FloorModel, type Look, type PersonModel } from '../floorModel';
+import { floorModel, type FloorModel, type Look, type PersonModel } from '../floorModel';
 import { getFloorPalette, parseColor, type FloorMode, type HairStyle } from '../palette';
 import { BURST_MS, PAUSE_MS, STOP_FADE_MS, VISIT_FADE_MS, WALK_MS_PER_TILE } from '../pathfinding/walker';
 import { diffLayout, ENTRY_MS, entryAt } from '../growth';
@@ -15,7 +15,7 @@ import { depthKey, project, TH } from '../projection';
 import { BLINK_MS, Signals } from '../signals';
 import { artboardParts, artboardTables, artboardWalk, random, ROOM_THINGS, WALKING_MIA, type ArtboardShape } from '../testing';
 import { avatarPictures } from './avatars';
-import { deskPictures } from './desks';
+import { deskPictures, PAPERS_MAX } from './desks';
 import { DynamicScene } from './dynamicScene';
 import { routePictures } from './routes';
 import { difference, moved, NONE, paintedBy, printsOf, shapesOf, shownBy, type Shape } from './testing';
@@ -33,7 +33,7 @@ const [SEAT, BESIDE] = [{ x: 10, y: 10.15 }, { x: 8.5, y: 10.5 }];
 const FIRST_LEG = Math.ceil(WALK_MS_PER_TILE * Math.hypot(BESIDE.x - SEAT.x, BESIDE.y - SEAT.y));
 
 function drawnModel(name: OfficeScene, mode: FloorMode = 'day', over: Partial<FloorModel> = {}, selectedId: string | null = null): FloorModel {
-  const model = floorModel(officeScene(name), { mode, selectedId, reducedMotion: false });
+  const model = floorModel(officeScene(name), { mode, perspective: 'iso', selectedId, reducedMotion: false });
   return { ...model, people: model.people.map((p) => ({ ...p, look: LOOKS[IDS.indexOf(p.id)] })), ...over };
 }
 
@@ -180,7 +180,7 @@ describe('what changes', () => {
 describe('a new colleague', () => {
   const NOW = Date.UTC(2026, 0, 5, 9);
   /** An office with nine people at desks, and one more for each of `hires`. The next one is Ben. */
-  const staff = (hires: number[] = [], over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('done', 9, NOW, hires), { mode: 'day', selectedId: 'ben', reducedMotion: false }), ...over });
+  const staff = (hires: number[] = [], over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('done', 9, NOW, hires), { mode: 'day', perspective: 'iso', selectedId: 'ben', reducedMotion: false }), ...over });
   /** Shows `next` in a scene that has shown `last`, as the floor does. */
   const change = (scene: DynamicScene, last: FloorModel, next: FloorModel, now = NOW) => scene.show(next, now, diffLayout(last.layout, next.layout));
   /** The office has just heard of Ben. */
@@ -257,7 +257,7 @@ describe('a new colleague', () => {
     scene.update(NOW + 250);
     expect(fading(scene.standing)).toEqual([1 - entryAt(100), entryAt(100), entryAt(100)]);
     // And when its whole wing goes with it.
-    const small = floorModel(officeScene('done', 8, NOW), { mode: 'day', selectedId: null, reducedMotion: false });
+    const small = floorModel(officeScene('done', 8, NOW), { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false });
     change(scene, staff([NOW + 150]), small, NOW + 260);
     expect(scene.update(NOW + 260)).toBe(Infinity);
     expect(wrong(scene, small)).toEqual([]);
@@ -321,7 +321,7 @@ describe('walks', () => {
   }
   const crowd = () => {
     const office = officeScene('done', 16);
-    return { scene: open(floorModel(office, { mode: 'day', selectedId: null, reducedMotion: false })), people: Object.keys(office.agents).filter((id) => id !== 'theo') };
+    return { scene: open(floorModel(office, { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false })), people: Object.keys(office.agents).filter((id) => id !== 'theo') };
   };
 
   it('keep the painter’s order in every frame', () => {

@@ -8,7 +8,7 @@ import type { OfficeData, WalkInfo } from '../../data/state';
 import type { FloorView, RendererState } from '../../office-canvas';
 import { Camera } from '../../office-canvas/camera';
 import { drawnLayout, officeScene, type OfficeScene } from '../../office-canvas/fixtures';
-import { floorModel } from '../../office-canvas/floorModel';
+import { floorModel, type FloorPerspective } from '../../office-canvas/floorModel';
 import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
 import { now } from '../../stores/office';
 import { applyTheme, theme as appTheme, type Theme } from '../../stores/ui';
@@ -18,6 +18,11 @@ import './FloorLab.css';
 const THEMES = [
   ['day', 'Day'],
   ['night', 'Night'],
+] as const;
+/** Office-Iso's room, and the plan of the Floor artboard. */
+const VIEWS = [
+  ['iso', 'Room'],
+  ['plan', 'Plan'],
 ] as const;
 /** Office-Iso's five. */
 const SCENES: readonly (readonly [OfficeScene, string])[] = [
@@ -49,7 +54,10 @@ const NAMES = [
   [false, 'Hidden'],
 ] as const;
 /** What they bring each other: blue packets and red ones. */
-const HANDOFFS = ['DEV_DONE', 'QA_REJECT'];
+const HANDOFFS = [
+  ['Code for review', 'CODE_SUBMIT'],
+  ['Bug report', 'QA_REJECT'],
+] as const;
 /** Everybody is home again by then, wherever they went. */
 const WALK_MS = 30_000;
 
@@ -77,6 +85,7 @@ export default function FloorLab() {
   // Nothing until there is a canvas.
   const [state, setState] = createSignal<RendererState>();
   const [theme, setTheme] = createSignal<Theme>(appTheme());
+  const [view, setView] = createSignal<FloorPerspective>('iso');
   // The button of a scene that is on starts its walks once more.
   const [scene, setScene] = createSignal<OfficeScene>('kickoff', { equals: false });
   const [people, setPeople] = createSignal(8);
@@ -119,13 +128,14 @@ export default function FloorLab() {
    * you.
    */
   const send = (count: number) => {
-    const { people } = floorModel(office(), { mode: theme(), selectedId: null, reducedMotion: false });
+    const { people } = floorModel(office(), { mode: theme(), perspective: view(), selectedId: null, reducedMotion: false });
     const able = people.filter((p) => p.desk && p.state !== 'paused' && p.state !== 'error');
     const startedAt = Date.now();
     const sent = able.slice(0, count).map((from, i): WalkInfo => {
       const to = able[(i + 5) % able.length];
       const trip = { from: from.at, to: to.at, startedAt, until: startedAt + WALK_MS };
-      return { ...trip, agentId: from.id, toAgentId: to.id, label: '', handoffType: HANDOFFS[i % 2], escalation: i % 6 === 5 };
+      const [[what, handoffType], escalation] = [HANDOFFS[i % 2], i % 6 === 5];
+      return { ...trip, agentId: from.id, toAgentId: to.id, label: `${escalation ? 'Escalation' : what} · TSK-${i + 1}`, handoffType, escalation };
     });
     setWalks((all) => [...all, ...sent]);
   };
@@ -143,11 +153,12 @@ export default function FloorLab() {
         </div>
         <h1 class="t-title-xl">The office floor, on its own</h1>
         <p class="t-body-lg dsg-lede">
-          The canvas of the Office screen without a daemon behind it. Compare with the Office-Iso and DS-Floor-Kit
-          artboards in <span class="mono">design/</span>.
+          The canvas of the Office screen without a daemon behind it. Compare with the Office-Iso, Floor and
+          DS-Floor-Kit artboards in <span class="mono">design/</span>.
         </p>
         <div class="floor-lab__controls">
           <Choice label="Theme" options={THEMES} value={theme()} onPick={pickTheme} />
+          <Choice label="View" options={VIEWS} value={view()} onPick={setView} />
           <Choice label="Scene" options={SCENES} value={scene()} onPick={pickScene} />
           <Choice label="People" options={PEOPLE} value={people()} onPick={(n) => open(() => setPeople(n))} />
           <div class="floor-lab__choice">
@@ -193,6 +204,7 @@ export default function FloorLab() {
         <OfficeCanvas
           data={data()}
           mode={theme()}
+          perspective={view()}
           now={now()}
           selectedId={selected()}
           camera={camera}

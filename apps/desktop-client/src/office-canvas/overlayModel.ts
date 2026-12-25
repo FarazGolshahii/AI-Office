@@ -8,7 +8,7 @@ import { agentActivity, agentName, shortRole, stateLabel, visibleState } from '.
 import type { Camera } from './camera';
 import type { DeskModel, FloorModel, PersonModel } from './floorModel';
 import { SITS_BACK, whereabouts } from './hitTest';
-import type { Walker } from './pathfinding/walker';
+import type { PacketTone, Walker } from './pathfinding/walker';
 import { project, type Pt } from './projection';
 
 /**
@@ -21,8 +21,8 @@ export type NameLevel = 'tag' | 'token' | 'dot';
  * "Below 75% zoom, name tags give way to tokens; below 50%, tokens become state dots."
  * (DS-Floor-Kit)
  */
-export const TOKENS_BELOW = 0.75;
-export const DOTS_BELOW = 0.5;
+const TOKENS_BELOW = 0.75;
+const DOTS_BELOW = 0.5;
 
 export function nameLevel(zoom: number): NameLevel {
   if (zoom < DOTS_BELOW) return 'dot';
@@ -32,10 +32,10 @@ export function nameLevel(zoom: number): NameLevel {
 /**
  * The layer's whole style, so that a move of the camera is one write however much lies in it. Below
  * zoom 1 names and chips grow by as much as the layer shrinks: they stay large enough to read and
- * to hit.
+ * to hit. What is as large as something on the floor needs `base`, too.
  */
-export function layerStyle(camera: Pick<Camera, 'zoom' | 'toCssTransform'>): string {
-  return `transform: ${camera.toCssTransform()}; --floor-label-scale: ${+Math.max(1, 1 / camera.zoom).toFixed(5)};`;
+export function layerStyle(camera: Pick<Camera, 'base' | 'zoom' | 'toCssTransform'>): string {
+  return `transform: ${camera.toCssTransform()}; --floor-base: ${+camera.base.toFixed(5)}; --floor-label-scale: ${+Math.max(1, 1 / camera.zoom).toFixed(5)};`;
 }
 
 /**
@@ -136,6 +136,15 @@ export interface NameText {
    * back, or if the name says it.
    */
   readonly bubble: string | null;
+  /** What they are on their way with, in the plan. In the room one sees them carry it. */
+  readonly parcel: Parcel | null;
+}
+
+export interface Parcel {
+  /** "Bug report", and which one it is, and for whom: "TSK-108 → Ravi". */
+  readonly what: string;
+  readonly which: string | null;
+  readonly tone: PacketTone;
 }
 
 export function nameText(d: OfficeData, a: Agent, selected: boolean, errand: Errand): NameText {
@@ -145,6 +154,7 @@ export function nameText(d: OfficeData, a: Agent, selected: boolean, errand: Err
     name: to ? `${a.name} → ${agentName(d, to)}` : a.name,
     role: selected ? shortRole(a) : null,
     bubble: to || errand === null || visibleState(a) === 'idle' ? null : a.status_bubble,
+    parcel: null,
   };
 }
 
@@ -182,11 +192,17 @@ export function consultText(d: OfficeData, c: Consult): string {
 /** What a name covers of the floor. */
 export type Box = readonly [left: number, top: number, right: number, bottom: number];
 
-/** The name over `head`, which is `width` × `height` world px large. */
-export function nameBox(head: Pt, width: number, height: number): Box {
+/** So many CSS px. */
+export type Size = readonly [width: number, height: number];
+
+/** The name over `head`, if it is so large. A CSS px is `px` world px. */
+export function nameBoxes(_: Pick<PersonModel, 'desk'>, head: Pt, px: number, [width, height]: Size): Box[] {
   const [x, y] = nameAt(head);
-  return [x - width / 2, y - height, x + width / 2, y];
+  return [[x - (width * px) / 2, y - height * px, x + (width * px) / 2, y]];
 }
+
+/** How far down the floor the bubble between two heads belongs: over the higher one. */
+export const levelOf = (from: Pt, to: Pt): number => Math.min(from[1], to[1]);
 
 /** Around the middle of a question's bubble, in CSS px: its sign, and the bubble without its rim. */
 const SIGN = 6;
@@ -207,11 +223,12 @@ function liftOver([x, y]: Pt, names: readonly Box[], px: number): number {
 }
 
 /**
- * The dotted line between two heads, and the middle of its bubble: as low as the drawing has it, or
- * as high as the names around it need it. `px` is a CSS px of the bubble in world px.
+ * The dotted line between two heads, and the middle of its bubble over `level`: as low as the
+ * drawing has it, or as high as the names around it need it. `px` is a CSS px of the bubble in world
+ * px.
  */
-export function consultLine(from: Pt, to: Pt, names: readonly Box[] = [], px = 1): { path: string; bubble: Pt } {
-  const [x, top] = [(from[0] + to[0]) / 2, Math.min(from[1], to[1])];
+export function consultLine(from: Pt, to: Pt, level: number, names: readonly Box[] = [], px = 1): { path: string; bubble: Pt } {
+  const [x, top] = [(from[0] + to[0]) / 2, level];
   const lift = liftOver([x, top - 14], names, px);
   const round = (v: number) => +v.toFixed(1);
   // A curve goes half as far up as the point that pulls it.

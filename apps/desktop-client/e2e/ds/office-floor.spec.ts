@@ -82,17 +82,27 @@ async function clickBelow(page: Page, what: Locator, px: number): Promise<void> 
   await page.mouse.click(x + width / 2, y + height + px);
 }
 
+/** Shows the room or the plan of it. */
+const lookAt = async (page: Page, view: 'Isometric' | 'Plan') => {
+  await page.getByRole('button', { name: `${view} view` }).click();
+  await expect(page.locator('.floor-overlay')).toHaveAttribute('data-view', view === 'Plan' ? 'plan' : 'iso');
+  await drawn(page);
+};
+
 // ---------------------------------------------------------------- What it looks like
 
 for (const theme of ['day', 'night'] as const) {
-  test(`the Office screen, ${theme}`, async ({ page }) => {
-    await open(page);
-    await named(page, /^Kai/).click();
-    await page.getByRole('button', { name: `${theme === 'day' ? 'Day' : 'Night'} lighting` }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await drawn(page);
-    await expect(page).toHaveScreenshot(`office-${theme}.png`, { fullPage: true });
-  });
+  for (const view of ['Isometric', 'Plan'] as const) {
+    test(`the Office screen, ${theme}${view === 'Plan' ? ', with the plan of the office' : ''}`, async ({ page }) => {
+      await open(page);
+      await named(page, /^Kai/).click();
+      await page.getByRole('button', { name: `${theme === 'day' ? 'Day' : 'Night'} lighting` }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      if (view === 'Plan') await lookAt(page, view);
+      await drawn(page);
+      await expect(page).toHaveScreenshot(`office-${view === 'Plan' ? 'plan-' : ''}${theme}.png`, { fullPage: true });
+    });
+  }
 }
 
 for (const [state, prepare] of [
@@ -100,6 +110,8 @@ for (const [state, prepare] of [
   ['night', (page: Page) => page.getByRole('button', { name: 'Night lighting' }).click()],
   ['reduced motion', (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' })],
   ['somebody selected', (page: Page) => named(page, /^Kai/).click()],
+  ['the plan, day', (page: Page) => lookAt(page, 'Plan')],
+  ['the plan, night', (page: Page) => page.getByRole('button', { name: 'Night lighting' }).click().then(() => lookAt(page, 'Plan'))],
 ] as const) {
   // Issue #11: "verify 0 `axe` violations".
   test(`axe has nothing to say about it: ${state}`, async ({ page }) => {
@@ -190,36 +202,74 @@ test('the floor is as one left it after a look at another page', async ({ page }
   await expect(named(page, /^Kai/)).toHaveAttribute('aria-pressed', 'true');
 });
 
-// WCAG 2.4.11. The alert and the buttons for light and zoom lie over the floor.
-test('nothing that gets the focus hides under what lies over the floor', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await open(page);
-  await expect(page.getByRole('button', { name: /^Failure loop on TSK-11/ })).toBeVisible();
-  await stageOf(page).hover();
-  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -400);
-  await expect.poll(() => zoomOf(page)).toBe(ZOOM_MAX);
-  await page.getByRole('button', { name: 'Day lighting' }).focus();
-  const hidden: string[] = [];
-  const names = await named(page, /./).count();
-  // Backwards through everything on the floor: it comes before the buttons.
-  for (let i = 0; i < 8 + 2 + 5; i++) {
-    await page.keyboard.press('Shift+Tab');
-    await frames(page);
-    const found = await page.evaluate(() => {
-      const [focus, stage] = [document.activeElement!, document.querySelector('.stage')!];
-      const at = focus.getBoundingClientRect();
-      const all = stage.getBoundingClientRect();
-      const under = [...document.querySelectorAll('.stage__hud, .stage__alert')].filter((cover) => {
-        const c = cover.getBoundingClientRect();
-        return at.left < c.right && at.right > c.left && at.top < c.bottom && at.bottom > c.top;
-      });
-      return { name: focus.textContent!, onFloor: !!focus.closest('.floor-overlay'), under: under.length, inside: at.left >= all.left && at.right <= all.right && at.top >= all.top && at.bottom <= all.bottom };
+// WCAG 2.4.11. The alert and the buttons for view, light and zoom lie over the floor.
+for (const view of ['Isometric', 'Plan'] as const) {
+  for (const zoom of [1, ZOOM_MAX]) {
+    test(`nothing that gets the focus hides under what lies over the floor: ${view.toLowerCase()} view, zoom ${zoom}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await open(page);
+      await lookAt(page, view);
+      await expect(page.getByRole('button', { name: /^Failure loop on TSK-11/ })).toBeVisible();
+      await stageOf(page).hover();
+      if (zoom > 1) for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -400);
+      await expect.poll(() => zoomOf(page)).toBe(zoom);
+      await page.getByRole('button', { name: 'Isometric view' }).focus();
+      const hidden: string[] = [];
+      const names = await named(page, /./).count();
+      // Backwards through everything on the floor: it comes before the buttons.
+      for (let i = 0; i < 8 + 2 + 5; i++) {
+        await page.keyboard.press('Shift+Tab');
+        await frames(page);
+        const found = await page.evaluate(() => {
+          const [focus, stage] = [document.activeElement!, document.querySelector('.stage')!];
+          const at = focus.getBoundingClientRect();
+          const all = stage.getBoundingClientRect();
+          const under = [...document.querySelectorAll('.stage__hud, .stage__alert')].filter((cover) => {
+            const c = cover.getBoundingClientRect();
+            return at.left < c.right && at.right > c.left && at.top < c.bottom && at.bottom > c.top;
+          });
+          const inside = at.left >= all.left && at.right <= all.right && at.top >= all.top && at.bottom <= all.bottom;
+          return { name: focus.textContent!, onFloor: !!focus.closest('.floor-overlay'), under: under.length, inside };
+        });
+        if (!found.onFloor || found.under || !found.inside) hidden.push(JSON.stringify(found));
+      }
+      expect(hidden).toEqual([]);
+      // What is on the floor, two buttons each for the view, the light and the zoom, and the alert.
+      expect(names).toBe(8 + 2 + 5 + 7);
     });
-    if (!found.onFloor || found.under || !found.inside) hidden.push(JSON.stringify(found));
   }
-  expect(hidden).toEqual([]);
-  // What is on the floor, two buttons for the light, two for the zoom, and the alert.
-  expect(names).toBe(8 + 2 + 5 + 5);
+}
+
+// Plan P3.11: "a subtle Iso / Plan view toggle in the floor HUD (persisted in UI preferences)".
+test('the plan of the office is there at a click, with whoever was picked, and again the next time', async ({ page }) => {
+  await open(page);
+  const pressed = async () => Promise.all((['Isometric', 'Plan'] as const).map((view) => page.getByRole('button', { name: `${view} view` }).getAttribute('aria-pressed')));
+  const view = () => page.locator('.floor-overlay').getAttribute('data-view');
+  expect([await pressed(), await view()]).toEqual([['true', 'false'], 'iso']);
+  await named(page, /^Kai/).click();
+  await lookAt(page, 'Plan');
+  expect([await pressed(), await view()]).toEqual([['false', 'true'], 'plan']);
+  await expect(named(page, /^Kai/)).toHaveAttribute('aria-pressed', 'true');
+  await expect(inspector(page)).toContainText('Kai');
+  // In the plan one picks people, opens places and hires, too.
+  await named(page, /^Omar/).click();
+  await expect(inspector(page)).toContainText('Omar');
+  await named(page, 'Open desk E1, hire someone for it').click();
+  await expect(page).toHaveURL(/#\/office\?dialog=hire&step=1&slot=E1$/);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // On another page and back, and after the app was closed.
+  await goTo(page, '/board', (p) => p.getByRole('heading', { name: 'Sprint board', exact: true }));
+  await goTo(page, '/office', title);
+  expect([await pressed(), await view()]).toEqual([['false', 'true'], 'plan']);
+  await page.reload();
+  await settle(page, title(page));
+  expect([await pressed(), await view()]).toEqual([['false', 'true'], 'plan']);
+  await lookAt(page, 'Isometric');
+  await page.reload();
+  await settle(page, title(page));
+  expect([await pressed(), await view()]).toEqual([['true', 'false'], 'iso']);
 });
 
 // ---------------------------------------------------------------- What the office tells it

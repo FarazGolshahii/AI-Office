@@ -239,6 +239,137 @@ export function getFloorPalette(mode: FloorMode): Readonly<FloorPalette> {
   return mode === 'night' ? NIGHT_PALETTE : DAY_PALETTE;
 }
 
+/**
+ * The plan's own colours (plan P3.11): by day those of the Floor artboard, at night what Office-Iso
+ * has for the same things.
+ */
+export interface PlanPalette {
+  /** Floor and its grid, outer walls, glass with its pane, and the office door with its way. */
+  floor: string;
+  grid: string;
+  wall: string;
+  glass: string;
+  pane: string;
+  door: string;
+  /** Zones: your office, the library, the sprint board with its edge, all others, a wing to come. */
+  ceo: string;
+  library: string;
+  board: string;
+  boardEdge: string;
+  zone: string;
+  wing: string;
+  wingEdge: string;
+  /** Desks and tables with their edge and shadow, monitor and keyboard. */
+  desk: string;
+  deskEdge: string;
+  shadow: string;
+  monitor: string;
+  /** A screen that is off. */
+  off: string;
+  key: string;
+  keyEdge: string;
+  paper: string;
+  paperEdge: string;
+  ink: string;
+  /** Open desks and empty chairs. */
+  open: string;
+  openEdge: string;
+  /** Sofa and lamp, books and plants. */
+  soft: string;
+  softEdge: string;
+  books: readonly string[];
+  leaf: string;
+  leaf2: string;
+  /** Columns of the sprint board: head, cards and their edges. */
+  columns: readonly (readonly [head: string, card: string, edge: string])[];
+}
+
+const PLAN_DAY: Readonly<PlanPalette> = {
+  floor: '#F1EEE7',
+  grid: 'rgba(23,24,28,0.045)',
+  wall: '#2B2D33',
+  glass: '#DCE8F7',
+  pane: '#8FAEDC',
+  door: '#A8A397',
+  ceo: 'rgba(120,96,60,0.07)',
+  library: 'rgba(140,100,50,0.08)',
+  board: 'rgba(60,90,170,0.07)',
+  boardEdge: 'rgba(60,90,170,0.20)',
+  zone: 'rgba(23,24,28,0.025)',
+  wing: 'rgba(255,255,255,0.35)',
+  wingEdge: '#BDB8AC',
+  desk: '#FFFFFF',
+  deskEdge: '#D2CDC1',
+  shadow: 'rgba(23,24,28,0.06)',
+  monitor: '#23252B',
+  off: '#44474E',
+  key: '#ECEAE4',
+  keyEdge: '#D9D5CB',
+  paper: '#FFFFFF',
+  paperEdge: '#CFCABD',
+  ink: '#BDB8AC',
+  open: 'rgba(255,255,255,0.5)',
+  openEdge: '#A8A397',
+  soft: '#E2DDD2',
+  softEdge: '#D2CCBF',
+  books: ['#A9BFAE', '#C9B79A', '#A9B8C9'],
+  leaf: '#A9C7B0',
+  leaf2: '#8DB497',
+  columns: [
+    ['#BDB8AC', '#F4F3EF', '#DAD6CC'],
+    ['#BDB8AC', '#F4F3EF', '#DAD6CC'],
+    ['#E3A008', '#FFF4D6', '#E9C46A'],
+    ['#5374DF', '#E9EEFD', '#9AB0F0'],
+    ['#D63030', '#FDE4E4', '#E8A0A0'],
+    ['#2E9B55', '#E4F4EA', '#9ED3B1'],
+  ],
+};
+
+const PLAN_NIGHT: Readonly<PlanPalette> = {
+  floor: NIGHT_PALETTE.floor,
+  grid: NIGHT_PALETTE.grid,
+  wall: NIGHT_PALETTE.cap,
+  glass: NIGHT_PALETTE.sky2,
+  pane: NIGHT_PALETTE.glassS,
+  door: NIGHT_PALETTE.dash,
+  ceo: NIGHT_PALETTE.ceoFloor,
+  library: NIGHT_PALETTE.rug2,
+  board: NIGHT_PALETTE.glassF,
+  boardEdge: 'rgba(140,175,240,0.20)',
+  zone: NIGHT_PALETTE.rug,
+  wing: NIGHT_PALETTE.ghost,
+  wingEdge: NIGHT_PALETTE.dash,
+  desk: NIGHT_PALETTE.deskTop,
+  deskEdge: NIGHT_PALETTE.keyT,
+  shadow: NIGHT_PALETTE.shade,
+  monitor: NIGHT_PALETTE.mon,
+  off: '#1E2128',
+  key: NIGHT_PALETTE.keyT,
+  keyEdge: NIGHT_PALETTE.keyS,
+  paper: NIGHT_PALETTE.paper,
+  paperEdge: NIGHT_PALETTE.paperS,
+  ink: NIGHT_PALETTE.paperS,
+  open: NIGHT_PALETTE.ghost,
+  openEdge: NIGHT_PALETTE.dash,
+  soft: NIGHT_PALETTE.potT,
+  softEdge: NIGHT_PALETTE.potR,
+  books: ['#5B6E5E', '#7A6A52', '#56657A'],
+  leaf: NIGHT_PALETTE.leaf2,
+  leaf2: NIGHT_PALETTE.leaf,
+  columns: [
+    ['#BDB8AC', '#2B303D', '#3C4459'],
+    ['#BDB8AC', '#2B303D', '#3C4459'],
+    ['#E3A008', '#4A3B12', '#8F680E'],
+    ['#5374DF', '#24305E', '#394F98'],
+    ['#D63030', '#4A2023', '#892729'],
+    ['#2E9B55', '#1B3A28', '#24663C'],
+  ],
+};
+
+export function getPlanPalette(mode: FloorMode): Readonly<PlanPalette> {
+  return mode === 'night' ? PLAN_NIGHT : PLAN_DAY;
+}
+
 export interface StateColor {
   /** The halo, and the dot on the name tag. */
   readonly ring: string;
@@ -293,11 +424,15 @@ export function parseColor(cssColor: string): ParsedColor {
 
 const toCss = (channels: readonly number[]) => `#${channels.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 
-/** The opaque colour that looks like a translucent `css` on an opaque `ground`. */
-export function opaqueOn(css: string, ground: string): string {
+/**
+ * The opaque colour that looks like `css` on an opaque `ground`, if `css` is translucent or shown at
+ * less than full `opacity`.
+ */
+export function opaqueOn(css: string, ground: string, opacity = 1): string {
   const { hex, alpha } = parseColor(css);
   const under = parseColor(ground).hex;
-  return toCss([16, 8, 0].map((shift) => ((hex >> shift) & 255) * alpha + ((under >> shift) & 255) * (1 - alpha)));
+  const share = alpha * opacity;
+  return toCss([16, 8, 0].map((shift) => ((hex >> shift) & 255) * share + ((under >> shift) & 255) * (1 - share)));
 }
 
 /**

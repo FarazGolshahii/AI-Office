@@ -7,14 +7,14 @@ import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfficeData, WalkInfo } from '../data/state';
-import type { FloorLayout } from '../protocol';
 import { Camera } from './camera';
 import { officeScene } from './fixtures';
 import type { FloorOptions, FloorView } from './floor';
-import type { FloorModel } from './floorModel';
+import type { FloorModel, FloorPerspective } from './floorModel';
 import { OfficeCanvas, type OfficeCanvasHandle } from './OfficeCanvas';
 import type { Walker } from './pathfinding/walker';
-import { floorBounds, project, type Pt } from './projection';
+import { PLAN, planBounds } from './planView';
+import { floorBounds, ISOMETRIC, project, type Bounds, type Pt } from './projection';
 import type { RendererState } from './renderer';
 import { FakeResizeObserver } from './testingDom';
 
@@ -23,7 +23,7 @@ const NOW = Date.UTC(2026, 0, 5, 9);
 class FakeFloor implements FloorView {
   state: RendererState = 'starting';
   readonly builds = 0;
-  layout: FloorLayout | null = null;
+  model: FloorModel | null = null;
   readonly walkers = new Map<string, Walker>();
   readonly models: FloorModel[] = [];
   /** What it was told, apart from models. */
@@ -71,7 +71,7 @@ class FakeFloor implements FloorView {
   }
   frame(now: number) {
     this.wanted = false;
-    if (!this.baking) this.layout = this.models[this.models.length - 1].layout;
+    if (!this.baking) this.model = this.models[this.models.length - 1];
     this.options.camera.tick(now);
     this.options.onFrame?.(this);
   }
@@ -107,7 +107,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(office: () => OfficeData = () => officeScene('live', 8, NOW), camera = new Camera(), covers?: () => Element[]) {
+function show(office: () => OfficeData = () => officeScene('live', 8, NOW), camera = new Camera(), covers?: () => Element[], first: FloorPerspective = 'iso') {
+  const [perspective, turn] = createSignal(first);
   const [selected, select] = createSignal<string | null>(null);
   const asked: string[] = [];
   const states: RendererState[] = [];
@@ -117,6 +118,7 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW), came
     <OfficeCanvas
       data={office()}
       mode="day"
+      perspective={perspective()}
       now={NOW}
       selectedId={selected()}
       camera={camera}
@@ -146,7 +148,7 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW), came
   const button = (name: string) => [...stage.querySelectorAll('button')].find((b) => b.textContent?.includes(name))!;
   /** Where somebody's name hangs. */
   const over = (name: string) => button(name).parentElement!.style.transform;
-  return { container, stage, picture, layer, camera, look: handle.look, asked, states, views, select, together, click, at, button, over, unmount };
+  return { container, stage, picture, layer, camera, look: handle.look, asked, states, views, select, together, click, at, button, over, unmount, turn };
 }
 
 /** Lets the canvas load and start: the first one, or one that comes after others. */
@@ -417,6 +419,92 @@ describe('with the canvas', () => {
     expect([floor.told.pop(), FakeResizeObserver.watched()]).toEqual(['dispose', 0]);
     click(at(4, 10.07, 74));
     expect([asked, stage.isConnected]).toEqual([[], false]);
+  });
+});
+
+// Plan P3.11: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or
+// state."
+describe('the plan of the office', () => {
+  /** How many names, tokens, chips and open desks there are. */
+  const kinds = (stage: Element) => ['.floor-name', '.floor-person .floor-token', '.floor-chip--hire', '.floor-open'].map((c) => stage.querySelectorAll(c).length);
+  const [IN_THE_ROOM, IN_THE_PLAN] = [[9, 0, 2, 0], [0, 9, 0, 2]];
+  /** Where a point of the plan is on the stage. */
+  const seen = (camera: Camera, x: number, y: number) => camera.worldToScreen(...PLAN.project(x, y));
+
+  // Tokens over the room would be anywhere but where people are.
+  it('comes with the frame that shows it, tokens and all, and so does the room', async () => {
+    const { stage, camera, turn, over, button, click, at, asked, select, look, together } = show();
+    const floor = await start();
+    floor.frame(0);
+    select('omar');
+    const [before, there] = [over('Kai'), at(4, 10.07, 74)];
+    const kai = button('Kai');
+    kai.focus();
+    turn('plan');
+    expect(floor.models[floor.models.length - 1].perspective).toBe('plan');
+    expect([kinds(stage), over('Kai')]).toEqual([IN_THE_ROOM, before]);
+    click(there);
+    expect(asked.splice(0)).toEqual(['pick kai']);
+    // The canvas aims the camera at what it shows.
+    look((c) => c.setFloor(planBounds(18, 13), 0, PLAN));
+    floor.frame(16);
+    expect([kinds(stage), together(), document.activeElement]).toEqual([IN_THE_PLAN, true, kai]);
+    expect(button('Omar').getAttribute('aria-pressed')).toBe('true');
+    click(seen(camera, 4, 10.15));
+    click(seen(camera, 16.2, 5.5));
+    // Between two desks there is nobody to click.
+    click(seen(camera, 5.5, 7));
+    expect(asked.splice(0)).toEqual(['pick kai', 'hire E1']);
+
+    turn('iso');
+    expect(kinds(stage)).toEqual(IN_THE_PLAN);
+    look((c) => c.setFloor(floorBounds(18, 13), 0, ISOMETRIC));
+    floor.frame(32);
+    expect([kinds(stage), over('Kai'), document.activeElement]).toEqual([IN_THE_ROOM, before, kai]);
+  });
+
+  it('has whoever is on their way where they are, and a click finds them there', async () => {
+    const { camera, over, click, asked } = show(undefined, undefined, undefined, 'plan');
+    const floor = await start();
+    floor.walkers.set('mia', { walk: officeScene('live', 8, NOW).walks[0], phase: 'out', x: 8.5, y: 11.5, away: 1 } as Walker);
+    floor.frame(0);
+    const [x, y] = PLAN.project(8.5, 11.5).map((v) => (v * camera.base).toFixed(1));
+    expect(over('Mia')).toBe(`translate(${x}px, ${y}px)`);
+    click(seen(camera, 8.5, 11.5));
+    click(seen(camera, 10, 10.15));
+    expect(asked).toEqual(['pick mia']);
+  });
+
+  it('is there at once where nothing is drawn, before the canvas has come and when it has gone', async () => {
+    const { stage, camera, turn, together, click, asked } = show(undefined, undefined, undefined, 'plan');
+    /** The middle of the floor is in the middle of the stage. */
+    const centred = ({ x, y, w, h }: Bounds) => expect(camera.worldToScreen(x + w / 2, y + h / 2)).toEqual([467, 312].map((v) => expect.closeTo(v, 6)));
+    const inThePlan = () => {
+      const { w, h } = planBounds(18, 13);
+      expect([kinds(stage), camera.base, camera.zoom, together()]).toEqual([IN_THE_PLAN, Math.min(934 / w, 624 / h), 1, true]);
+      centred(planBounds(18, 13));
+      click(seen(camera, 4, 10.15));
+      expect(asked.splice(0)).toEqual(['pick kai']);
+    };
+    const inTheRoom = () => {
+      const { w, h } = floorBounds(18, 13);
+      expect([kinds(stage), camera.base, camera.zoom, together()]).toEqual([IN_THE_ROOM, Math.min(934 / w, 624 / h), 1, true]);
+      centred(floorBounds(18, 13));
+    };
+    inThePlan();
+    turn('iso');
+    inTheRoom();
+    turn('plan');
+    inThePlan();
+    const floor = await start();
+    floor.frame(0);
+    // One that has not been drawn any more when the canvas goes.
+    turn('iso');
+    expect(kinds(stage)).toEqual(IN_THE_PLAN);
+    floor.become('lost');
+    inTheRoom();
+    turn('plan');
+    inThePlan();
   });
 });
 

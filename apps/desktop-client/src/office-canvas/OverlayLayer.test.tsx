@@ -7,14 +7,18 @@ import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deskOrder, type OfficeData } from '../data/state';
+import { STATUS, statusVar } from '../design/status';
 import type { Agent } from '../protocol';
+import { shortRole, tintInk } from '../stores/selectors';
 import { Camera } from './camera';
 import { OFFICE_SCENES, officeScene, type OfficeScene } from './fixtures';
-import { floorModel } from './floorModel';
+import { floorModel, type FloorPerspective } from './floorModel';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
-import { consultLine, headOf, hireAt, layerStyle, nameAt, spotAt, spotsOf } from './overlayModel';
+import { consultLine, headOf, hireAt, layerStyle, levelOf, nameAt, spotAt, spotsOf } from './overlayModel';
 import type { Walker } from './pathfinding/walker';
-import { floorBounds, type Pt } from './projection';
+import { PERSPECTIVES } from './perspective';
+import { PLAN, planHireAt, planSpotAt, queueAt, tokenBoxes, wingNames, WORDS_FROM } from './planView';
+import type { Pt } from './projection';
 import { FakeResizeObserver } from './testingDom';
 
 const NOW = Date.UTC(2026, 0, 5, 9);
@@ -127,9 +131,16 @@ function nameOf(button: Element): string {
 }
 
 /** The layer over an office that is given as a value, as on the dev page, or as the app's store. */
-function show(office: () => OfficeData) {
+function show(office: () => OfficeData, first: FloorPerspective = 'iso') {
+  const [perspective, setPerspective] = createSignal(first);
   const camera = new Camera();
-  camera.fitToViewport(floorBounds(office().layout.tiles_w, 13), ...STAGE);
+  /** The camera has the floor as it is. */
+  const aim = () => {
+    const { projection, bounds } = PERSPECTIVES[perspective()];
+    camera.setFloor(bounds(office().layout.tiles_w, 13), 0, projection);
+  };
+  aim();
+  camera.resize(...STAGE);
   const [selected, select] = createSignal<string | null>(null);
   const [now, setNow] = createSignal(NOW);
   const walkers = new Map<string, Walker>();
@@ -137,7 +148,7 @@ function show(office: () => OfficeData) {
   const lookedFor = new Set<string>();
   const asked: string[] = [];
   let overlay!: OverlayHandle;
-  const model = () => floorModel(office(), { mode: 'day', selectedId: selected(), reducedMotion: false });
+  const model = () => floorModel(office(), { mode: 'day', perspective: perspective(), selectedId: selected(), reducedMotion: false });
   const { container } = render(() => (
     <OverlayLayer
       data={office()}
@@ -155,6 +166,12 @@ function show(office: () => OfficeData) {
     />
   ));
   overlay.follow();
+  /** Shows the office from somewhere else, or as large as it is now. */
+  const turn = (next: FloorPerspective) => {
+    setPerspective(next);
+    aim();
+    overlay.follow();
+  };
   const layer = container.querySelector<HTMLElement>('.floor-overlay')!;
   const buttons = () => [...layer.querySelectorAll('button')];
   const button = (name: string) => {
@@ -168,7 +185,7 @@ function show(office: () => OfficeData) {
     const { e, f } = matrixOf(button(name).parentElement!);
     return `${e}px ${f}px`;
   };
-  return { camera, overlay, layer, buttons, button, place, nameOver, model, select, setNow, walkers, lookedFor, asked };
+  return { camera, overlay, layer, buttons, button, place, nameOver, model, select, setNow, walkers, lookedFor, asked, turn };
 }
 
 /** Whether these are the very same elements, in the same order. */
@@ -179,6 +196,9 @@ function matrixOf(el: HTMLElement): { e: number; f: number } {
   const [, e, f] = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\)$/.exec(el.style.transform) ?? [];
   return { e: Number(e), f: Number(f) };
 }
+
+/** A colour as jsdom gives it back. */
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
 /** Somebody on their way. */
 const onTheWay = (office: OfficeData, over: Partial<Walker> = {}) => ({ walk: office.walks[0], phase: 'out', x: 9.2, y: 11.05, away: 1, ...over }) as Walker;
@@ -275,7 +295,7 @@ describe('names and chips', () => {
   });
 
   // An element that is taken out of the page and put back loses the focus, and nobody hears of it.
-  it('keep the focus whatever comes and goes around them at once', () => {
+  it.each(['iso', 'plan'] as const)('keep the focus whatever comes and goes around them at once: %s', (perspective) => {
     const full = officeScene('live', 8, NOW);
     const without = (...ids: string[]) => ({
       ...full,
@@ -283,7 +303,7 @@ describe('names and chips', () => {
       agents: Object.fromEntries(Object.entries(full.agents).filter(([id]) => !ids.includes(id))),
     });
     const [office, setOffice] = createSignal<OfficeData>(full);
-    const { button, buttons, walkers, overlay, layer } = show(office);
+    const { button, buttons, walkers, overlay, layer } = show(office, perspective);
     // Whoever is alone between two others, and each of two neighbours.
     const others = { Omar: ['nora', 'lena'], Kai: ['theo', 'ravi'], Ravi: ['kai', 'mia'], Mia: ['ravi', 'sara'] };
     for (const [name, around] of Object.entries(others)) {
@@ -310,16 +330,17 @@ describe('names and chips', () => {
     expect(buttons()).toHaveLength(15);
   });
 
-  it('hand the focus on when somebody is hired for a desk or leaves it', () => {
+  it.each(['iso', 'plan'] as const)('hand the focus on when somebody is hired for a desk or leaves it: %s', (perspective) => {
     const empty = officeScene('kickoff', 8, NOW);
     const full = officeScene('done', 8, NOW);
     const [office, setOffice] = createSignal(empty);
-    const { button, buttons } = show(office);
-    button('Hire someone for open desk A4').focus();
+    const { button, buttons } = show(office, perspective);
+    const openDesk = perspective === 'iso' ? 'Hire someone for open desk A4' : 'Open desk A4';
+    button(openDesk).focus();
     setOffice(full);
     expect(document.activeElement).toBe(button('Theo'));
     setOffice(empty);
-    expect(document.activeElement).toBe(button('Hire someone for open desk A4'));
+    expect(document.activeElement).toBe(button(openDesk));
     // Whoever has no focus does not take it, and what is gone takes it along.
     button('Kai').focus();
     setOffice(full);
@@ -339,15 +360,16 @@ describe('the layer', () => {
     for (const spot of spotsOf(office.layout.hotspots)) expect(button(spot.label).style.translate).toBe(place(spotAt(spot)));
   });
 
-  it('moves with the camera by a single write, however much is in it', () => {
-    const { camera, overlay, layer } = show(() => officeScene('live', 32, NOW));
+  it.each(['iso', 'plan'] as const)('moves with the camera by a single write, however much is in it: %s', (perspective) => {
+    const { camera, overlay, layer } = show(() => officeScene('live', 32, NOW), perspective);
     const moves = [() => camera.zoomTo(1.2), () => camera.panBy(-40, 12), () => camera.zoomBy(1.1, 100, 500), () => camera.reveal(0, 0, 50, 50)];
     for (const move of moves) {
       // The first of them ends at another level. That is an attribute of its own.
       move();
       overlay.follow();
-      // The page writes the depth with its unit.
-      expect(layer.getAttribute('style')).toBe(layerStyle(camera).replace(', 0)', ', 0px)'));
+      // The page writes the depth with its unit, and six digits of each number.
+      const written6 = (style: string) => style.replace(/-?\d+\.\d+/g, (v) => String(+Number(v).toPrecision(6)));
+      expect(layer.getAttribute('style')).toBe(written6(layerStyle(camera).replace(', 0)', ', 0px)')));
       camera.panBy(-3, 2);
       expect(written(layer, overlay.follow)).toEqual(['style of floor-overlay']);
     }
@@ -372,7 +394,7 @@ describe('the layer', () => {
       camera.zoomTo(zoom);
       overlay.follow();
       expect([layer.dataset.level, camera.zoom]).toEqual([level, zoom]);
-      expect(buttons()).toEqual(before);
+      expect(same(buttons(), before)).toBe(true);
       expect(document.activeElement).toBe(button('Kai'));
     }
     // Only a large office fits below 50%.
@@ -505,6 +527,244 @@ describe('somebody on their way', () => {
   });
 });
 
+// Plan P3.11: the tokens, desks and cards of the Floor artboard. Acceptance of #12: "Toggling Iso ↔
+// Plan switches instantaneously with zero lost selections, walks, or state."
+describe('over the plan of the office', () => {
+  it.each(OFFICE_SCENES)('are the same buttons in the same order, which say the same, and keep the focus: %s', (scene) => {
+    const { buttons, layer, setNow, select, turn } = show(() => officeScene(scene, 8, NOW));
+    setNow(NOW + 7 * 60_000);
+    select('kai');
+    const [before, names] = [buttons(), buttons().map(nameOf)];
+    for (const button of before) {
+      button.focus();
+      turn('plan');
+      expect([same(buttons(), before), document.activeElement === button, layer.dataset.view]).toEqual([true, true, 'plan']);
+      // What somebody is doing is in the second half of each name, too.
+      expect(buttons().map(nameOf)).toEqual(
+        names.map((name) => name.replace(/^(\w+) [^,]*(?=, .* Show in the inspector$)/, '$1').replace(/^Hire someone for open desk (\w+)$/, 'Open desk $1, hire someone for it')),
+      );
+      expect(buttons().filter((b) => b.getAttribute('aria-pressed') === 'true').map(nameOf)).toEqual([expect.stringMatching(/^Kai, Frontend, /)]);
+      turn('iso');
+      expect([same(buttons(), before), document.activeElement === button, layer.dataset.view]).toEqual([true, true, 'iso']);
+    }
+    expect(buttons().map(nameOf)).toEqual(names);
+  });
+
+  it('are tokens where people are, in the colour of their state, with their names', () => {
+    const office = officeScene('live', 16, NOW);
+    const { button, layer, place, nameOver, model, turn } = show(() => office, 'plan');
+    const { people, desks } = model();
+    expect(people).toHaveLength(17);
+    for (const { id, state, at } of people) {
+      const { name, avatar_tint } = office.agents[id];
+      const token = button(name);
+      expect([name, nameOver(name), token.className, token.dataset.state]).toEqual([name, place(PLAN.project(at.x, at.y)), 'floor-token', state]);
+      expect(token.style.getPropertyValue('--floor-ring')).toBe(statusVar(state));
+      const disc = token.querySelector<HTMLElement>('.floor-token__disc')!;
+      expect([disc.textContent, disc.style.background, disc.style.color]).toEqual([name[0], rgb(avatar_tint), rgb(tintInk(avatar_tint))]);
+      const [circle, glyph] = token.querySelectorAll('.floor-token__face svg > *');
+      expect([circle.getAttribute('fill'), glyph.getAttribute('d')]).toEqual([statusVar(state), STATUS[state].glyph]);
+      expect(token.querySelector('.floor-token__name')!.textContent).toBe(`${name} ${shortRole(office.agents[id])}`);
+      expect(token.parentElement!.dataset.standing).toBe(id === 'sam' ? 'true' : undefined);
+    }
+    const open = desks.filter((d) => d.state === null);
+    expect(open).toHaveLength(2);
+    for (const desk of open) expect([button(`Open desk ${desk.id}`).className, button(`Open desk ${desk.id}`).style.translate]).toEqual(['floor-open', place(planHireAt(desk))]);
+    const you = button('Your desk');
+    expect([you.className, you.querySelector('.floor-token__disc')!.textContent, you.querySelector('.floor-token__name')!.textContent]).toEqual(['floor-token floor-token--you', 'You', 'Your desk']);
+    for (const spot of spotsOf(office.layout.hotspots)) {
+      const { className, style, dataset } = button(spot.label);
+      expect([spot.kind, className.split(' ')[0], style.translate]).toEqual([dataset.kind, spot.kind === 'YOUR_DESK' ? 'floor-token' : 'floor-chip', place(planSpotAt(spot))]);
+    }
+    // The room has nothing of all this.
+    turn('iso');
+    expect(layer.querySelectorAll('[class*="floor-token"], .floor-open, .floor-queue, .floor-wing')).toHaveLength(0);
+  });
+
+  it('pick, hire and open as they do in the room', () => {
+    const { button, asked } = show(() => officeScene('kickoff', 8, NOW), 'plan');
+    for (const name of ['Kai', 'Open desk B4', 'Sandbox', 'Your desk', 'Sprint board', 'Library']) button(name).click();
+    expect(asked).toEqual(['pick kai', 'hire B4', 'open /settings#sandbox', 'open /desk', 'open /board', 'open /library']);
+  });
+
+  it('show what somebody carries in place of their name, which stays where they belong', () => {
+    const office = officeScene('live', 8, NOW);
+    const { walkers, overlay, layer, button, place, nameOver, turn } = show(() => office, 'plan');
+    const mia = button('Mia');
+    const all = () => {
+      const card = mia.querySelector('.floor-token__card');
+      const seats = [...layer.querySelectorAll<HTMLElement>('.floor-seat')].map((seat) => [seat.style.translate, seat.textContent]);
+      return [card && card.textContent, mia.parentElement!.dataset.card, seats];
+    };
+    const { x, y } = office.layout.desk_slots.find((s) => s.agent_id === 'mia')!.seat;
+    const seat = place(PLAN.project(x, y));
+    expect(all()).toEqual([null, undefined, []]);
+
+    walkers.set('mia', onTheWay(office));
+    overlay.follow();
+    expect(all()).toEqual(['Bug report TSK-11 → Ravi', 'right', [[seat, 'Mia away from desk']]]);
+    expect(nameOver('Mia')).toBe(place(PLAN.project(9.2, 11.05)));
+    expect(mia.querySelector<SVGElement>('.floor-token__card svg')!.style.stroke).toBe('var(--error-ink)');
+    // What the card says is part of her button. The empty seat is only there to be seen.
+    expect(nameOf(mia)).toBe('Mia Bug report TSK-11 → Ravi, QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector');
+    expect(layer.querySelector('.floor-seat')!.getAttribute('aria-hidden')).toBe('true');
+
+    // A step moves her token and nothing else.
+    walkers.set('mia', onTheWay(office, { x: 9.4 }));
+    expect(written(layer, overlay.follow)).toEqual(['style of floor-person']);
+    // There is no room for the card before the east wall.
+    for (const [x, side] of [[16, 'left'], [17.5, 'left'], [8, 'right'], [1, 'right']] as const) {
+      walkers.set('mia', onTheWay(office, { x }));
+      overlay.follow();
+      expect([x, mia.parentElement!.dataset.card]).toEqual([x, side]);
+    }
+    walkers.set('mia', onTheWay(office, { phase: 'home' }));
+    overlay.follow();
+    expect(all()).toEqual([null, undefined, [[seat, '']]]);
+    // The room has none of this.
+    turn('iso');
+    expect(all()).toEqual([null, undefined, []]);
+    turn('plan');
+    walkers.delete('mia');
+    overlay.follow();
+    expect(all()).toEqual([null, undefined, []]);
+  });
+
+  it('leave a place at the board, too', () => {
+    const office = officeScene('live', 8, NOW);
+    const { walkers, overlay, layer, button, place } = show(() => office, 'plan');
+    const walk = { ...office.walks[0], agentId: 'sam', toAgentId: null, label: 'Escalation · TSK-11', escalation: true };
+    walkers.set('sam', { ...onTheWay(office), walk });
+    overlay.follow();
+    const seat = layer.querySelector<HTMLElement>('.floor-seat')!;
+    const { x, y } = office.layout.board_station;
+    expect([seat.textContent, seat.style.translate]).toEqual(['Sam away from the board', place(PLAN.project(x, y))]);
+    expect(button('Sam').querySelector('.floor-token__card')!.textContent).toBe('Escalation TSK-11');
+    expect(button('Sam').querySelector<SVGElement>('.floor-token__card svg')!.style.stroke).toBe('var(--decision-ink)');
+  });
+
+  it('fade from one place to another when nobody walks, which in the room is a matter of the canvas', () => {
+    const office = officeScene('live', 8, NOW);
+    const { walkers, overlay, button, turn, place, nameOver } = show(() => office, 'plan');
+    const { x, y } = office.layout.desk_slots.find((s) => s.agent_id === 'mia')!.seat;
+    const [here, there] = [place(PLAN.project(x, y)), place(PLAN.project(9.2, 11.05))];
+    const strength = () => {
+      const { opacity } = button('Mia').parentElement!.style;
+      return opacity === '' ? 1 : Number(opacity);
+    };
+    for (const [away, at, strong] of [[0, here, 1], [0.25, here, 0.5], [0.499, here, 0.002], [0.5, there, 0], [0.75, there, 0.5], [1, there, 1]] as const) {
+      walkers.set('mia', onTheWay(office, { phase: 'burst', away }));
+      overlay.follow();
+      expect([away, nameOver('Mia'), strength()]).toEqual([away, at, strong]);
+    }
+    walkers.set('mia', onTheWay(office, { phase: 'burst', away: 0.75 }));
+    overlay.follow();
+    turn('iso');
+    expect(strength()).toBe(1);
+    turn('plan');
+    expect(strength()).toBe(0.5);
+    walkers.delete('mia');
+    overlay.follow();
+    expect(strength()).toBe(1);
+  });
+
+  it('count the tasks that wait on a desk', () => {
+    const [office, setOffice] = createStore(officeScene('live', 8, NOW));
+    const { layer, model, place, turn } = show(() => office, 'plan');
+    const badges = () => [...layer.querySelectorAll<HTMLElement>('.floor-queue')].map((el) => [el.getAttribute('role'), el.getAttribute('aria-label'), el.textContent, el.style.translate]);
+    const badge = (desk: string, count: string, whose: string) => ['img', `${count} waiting for ${whose}`, count.split(' ')[0], place(queueAt(model().desks.find((d) => d.id === desk)!))];
+    expect(badges()).toEqual([badge('A2', '1 task', 'Omar'), badge('B1', '1 task', 'Kai'), badge('B2', '3 tasks', 'Ravi')]);
+    const [first] = layer.querySelectorAll('.floor-queue');
+    setOffice(produce((d) => Object.values(d.tasks).filter((t) => t.status === 'DONE').slice(0, 2).forEach((t) => Object.assign(t, { status: 'READY', assigned_agent_id: 'omar' }))));
+    expect([badges()[0], layer.querySelector('.floor-queue') === first]).toEqual([badge('A2', '3 tasks', 'Omar'), true]);
+    setOffice(produce((d) => Object.values(d.tasks).filter((t) => t.assigned_agent_id === 'ravi').forEach((t) => (t.status = 'DONE'))));
+    expect(badges().map((b) => b[1])).toEqual(['3 tasks waiting for Omar', '1 task waiting for Kai']);
+    turn('iso');
+    expect(badges()).toEqual([]);
+  });
+
+  it('come after the names of the wings, the one to come among them', () => {
+    const [office, setOffice] = createSignal(officeScene('live', 8, NOW));
+    const { layer, place, turn } = show(office, 'plan');
+    const wings = () => [...layer.children].filter((el): el is HTMLElement => el.classList.contains('floor-wing'));
+    const all = () => wings().map((el) => ({ name: el.textContent, coming: el.dataset.coming === 'true', at: el.style.translate, width: Number(el.style.getPropertyValue('--floor-room')) }));
+    for (const staff of [8, 16, 32]) {
+      setOffice(officeScene('live', staff, NOW));
+      turn('plan');
+      expect(all()).toEqual(wingNames(office().layout).map((wing) => ({ ...wing, at: place(wing.at) })));
+      expect(wings().map((el) => el.textContent)).toEqual([...['Wing 1', 'Wing 2', 'Wing 3'].slice(0, staff / 8 - 1), 'Expansion wing']);
+      expect(same(wings(), [...layer.children].slice(0, staff / 8))).toBe(true);
+    }
+    turn('iso');
+    expect(wings()).toEqual([]);
+  });
+
+  it('say "Open desk" as long as an open desk has room for that', () => {
+    const { camera, overlay, layer, turn } = show(() => officeScene('live', 8, NOW), 'plan');
+    const { w } = PERSPECTIVES.plan.bounds(18, 13);
+    for (const [scale, tight] of [[WORDS_FROM + 0.01, undefined], [WORDS_FROM - 0.01, 'true']] as const) {
+      camera.resize(scale * w, 2000);
+      overlay.follow();
+      expect([camera.scale, layer.dataset.tight]).toEqual([expect.closeTo(scale, 9), tight]);
+    }
+    // On such a stage the chips of the room have more of it.
+    camera.resize(934, 624);
+    turn('iso');
+    expect(layer.dataset.tight).toBeUndefined();
+  });
+
+  it('have a question between two tokens, over no name', () => {
+    const office = officeScene('live', 8, NOW);
+    const { camera, layer, model, turn, walkers, overlay } = show(() => office, 'plan');
+    const bubble = layer.querySelector<HTMLElement>('.floor-question')!;
+    const middle = () => bubble.style.translate.split(' ').map((v) => parseFloat(v) / camera.base);
+    const seat = (id: string) => model().people.find((p) => p.id === id)!.at;
+    const tokenOf = (id: string) => {
+      const { x, y } = walkers.get(id) ?? seat(id);
+      return PLAN.project(x, y);
+    };
+    const half = () => {
+      const [a, b] = [tokenOf('kai'), tokenOf('omar')];
+      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    };
+    const [x, y] = half();
+    expect(middle()).toEqual([expect.closeTo(x, 0), expect.closeTo(y - 14, 0)]);
+    walkers.set('omar', onTheWay(office, { x: 8.5, y: 7.6 }));
+    overlay.follow();
+    expect(middle()[0]).toBeCloseTo(half()[0], 0);
+    walkers.clear();
+    overlay.follow();
+
+    // It hears how large the words are, and not of their tokens, which are all the same. In the room
+    // it is the whole name.
+    const measured = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
+    const asked = () => {
+      measured.mockClear();
+      FakeResizeObserver.report();
+      expect([measured.mock.contexts.length, FakeResizeObserver.watched()]).toEqual([9, 9]);
+      return [...new Set(measured.mock.contexts.map((el) => (el as HTMLElement).className))];
+    };
+    expect(asked()).toEqual(['floor-token__name']);
+    turn('iso');
+    expect(asked()).toEqual(['floor-name']);
+    turn('plan');
+    expect(asked()).toEqual(['floor-token__name']);
+
+    // Omar's words hang below him, where the bubble would be. It goes up to above them.
+    measured.mockReturnValue(200);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(22);
+    FakeResizeObserver.report();
+    walkers.set('omar', onTheWay(office, { x: 8.3, y: 8 }));
+    overlay.follow();
+    const px = 1 / camera.base;
+    const boxes = model().people.flatMap((p) => tokenBoxes(p, tokenOf(p.id), px, [200, 22], 'tag'));
+    const [kai, omar] = [tokenOf('kai'), tokenOf('omar')];
+    const { bubble: wanted } = consultLine(kai, omar, (kai[1] + omar[1]) / 2, boxes, px);
+    expect(half()[1] - 14 - wanted[1]).toBeGreaterThan(20);
+    expect(middle()).toEqual(wanted.map((v) => expect.closeTo(v, 0)));
+  });
+});
+
 describe('a question', () => {
   it('hangs on a line between two heads, and goes with them', () => {
     const office = officeScene('live', 8, NOW);
@@ -512,7 +772,10 @@ describe('a question', () => {
     const [kai, omar] = ['kai', 'omar'].map((id) => model().people.find((p) => p.id === id)!);
     const bubble = layer.querySelector<HTMLElement>('.floor-question')!;
     const path = layer.querySelector('path[transform]')!;
-    const expected = () => consultLine(headOf(kai, walkers.get('kai')), headOf(omar, walkers.get('omar')));
+    const expected = () => {
+      const [from, to] = [headOf(kai, walkers.get('kai')), headOf(omar, walkers.get('omar'))];
+      return consultLine(from, to, levelOf(from, to));
+    };
     const check = () => {
       expect([path.getAttribute('d'), bubble.style.translate]).toEqual([expected().path, place(expected().bubble)]);
       expect(path.getAttribute('transform')).toBe(`scale(${camera.base})`);
@@ -538,7 +801,8 @@ describe('a question', () => {
     const [kai, omar] = ['kai', 'omar'].map((id) => model().people.find((p) => p.id === id)!);
     /** How far the bubble is above the place it has in the drawing, in CSS px. */
     const lift = () => {
-      const { bubble: drawn } = consultLine(headOf(kai, walkers.get('kai')), headOf(omar, walkers.get('omar')));
+      const [from, to] = [headOf(kai, walkers.get('kai')), headOf(omar, walkers.get('omar'))];
+      const { bubble: drawn } = consultLine(from, to, levelOf(from, to));
       return drawn[1] * camera.base - parseFloat(bubble.style.translate.split(' ')[1]);
     };
     expect(lift()).toBeCloseTo(0, 1);

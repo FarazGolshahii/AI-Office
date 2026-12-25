@@ -10,7 +10,7 @@ import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/Offic
 import type { Alert, Hotspot } from '../../protocol';
 import { now, office } from '../../stores/office';
 import { agentName, floorStatusLine, officeFrozen, pipeline, topAlert } from '../../stores/selectors';
-import { setThemeChoice, theme } from '../../stores/ui';
+import { floorView, setFloorView, setThemeChoice, theme } from '../../stores/ui';
 import { floorCamera, selectAgent } from '../../stores/view';
 import { inspectedAgent, SidePanel } from './SidePanel';
 import './office.css';
@@ -82,6 +82,7 @@ function OfficeFloor() {
             <OfficeCanvas
               data={office}
               mode={theme()}
+              perspective={floorView()}
               now={now()}
               selectedId={inspectedAgent()?.id ?? null}
               camera={floorCamera}
@@ -95,6 +96,18 @@ function OfficeFloor() {
           </Show>
 
           <div class="stage__hud">
+            <div class="hud-group" role="group" aria-label="Floor view">
+              <button type="button" aria-pressed={floorView() === 'iso'} aria-label="Isometric view" title="Isometric view" onClick={() => setFloorView('iso')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3.5 20 8v8l-8 4.5L4 16V8zM4 8l8 4.5L20 8M12 12.5v8" />
+                </svg>
+              </button>
+              <button type="button" aria-pressed={floorView() === 'plan'} aria-label="Plan view" title="Plan view" onClick={() => setFloorView('plan')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 4.5h16v15H4zM11 4.5v6H4M11 15v4.5M15 13h5" />
+                </svg>
+              </button>
+            </div>
             <div class="hud-group" role="group" aria-label="Office lighting">
               <button type="button" aria-pressed={theme() === 'day'} aria-label="Day lighting" title="Day lighting" onClick={() => setThemeChoice('day')}>
                 <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">

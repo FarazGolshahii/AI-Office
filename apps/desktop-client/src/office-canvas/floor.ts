@@ -1,19 +1,19 @@
-// The office floor as its host sees it (plan P3): a canvas that shows the model it was given last.
-// The host turns changes of the office into `update` calls and never runs per frame; what moves in
-// between is worked out here.
+// The office floor as its host sees it (plan P3): a canvas that shows the model it was given last, as
+// a room or as a plan of it. The host turns changes of the office into `update` calls and never runs
+// per frame; what moves in between is worked out here.
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../data/state';
 import { frameClaimed } from '../lib/frames';
-import type { FloorLayout } from '../protocol';
 import type { Camera } from './camera';
 import type { FloorModel } from './floorModel';
 import { diffLayout, REFIT_MS } from './growth';
 import type { Walker } from './pathfinding/walker';
-import { floorBounds } from './projection';
+import { PERSPECTIVES } from './perspective';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions, type RendererState } from './renderer';
 import { BAKE_MS } from './scene/bake';
 import { DynamicScene } from './scene/dynamicScene';
+import { PlanScene } from './scene/planScene';
 import { StaticScene } from './scene/staticScene';
 import { Signals, SignalTicker } from './signals';
 import { Telemetry } from './telemetry';
@@ -49,10 +49,13 @@ export interface FloorView {
   readonly state: RendererState;
   /** How often the room was built. */
   readonly builds: number;
-  /** Whether a change of the room is still being baked. Until it is ready the old one is shown. */
+  /**
+   * Whether a change of the room is still being baked. Until it is ready the old one is shown. The
+   * plan has nothing to wait for.
+   */
   readonly pending: boolean;
-  /** The floor plan that is on the canvas, with its desks and people. Null before there is any. */
-  readonly layout: FloorLayout | null;
+  /** The office as it is on the canvas. Null before there is any. */
+  readonly model: FloorModel | null;
   /** Shows this from now on. */
   update(model: FloorModel): void;
   /** Somebody brings a colleague something: they walk there and back. */
@@ -80,16 +83,20 @@ class Floor implements FloorView {
    * again.
    */
   private readonly world = new Container({ isRenderGroup: true });
+  /**
+   * The room with everybody in it. It goes on under the plan, so that one frame is enough to come
+   * back to it.
+   */
+  private readonly room = this.world.addChild(new Container());
   private readonly scene = new StaticScene();
   private readonly signals = new Signals();
   private readonly people = new DynamicScene(this.scene.prints, this.signals);
+  private readonly plan = new PlanScene();
   private readonly telemetry = COUNTING ? new Telemetry(() => this.scene.bytes) : null;
   /** Asks for every frame there is. */
   private readonly ticker = new SignalTicker(() => this.renderer.requestRender());
-  private model: FloorModel | null = null;
-  /**
-   * What desks and people show. The model may be ahead of it, by a wing that is still to be built.
-   */
+  /** What to show. It may be ahead of what is shown, by a wing that is still to be built. */
+  private wanted: FloorModel | null = null;
   private shown: FloorModel | null = null;
   /** Whether desks and people have yet to hear of a change. */
   private news = false;
@@ -126,12 +133,15 @@ class Floor implements FloorView {
       onContextLost: changed,
       onContextRestored: () => {
         this.scene.contextRestored();
+        // The canvas is empty now. The room is back once it has been baked, the plan with the next frame.
+        this.changed ||= this.plan.node.visible;
         changed();
       },
       onFailed: changed,
       onWorked: this.telemetry ? (now, ms, last) => this.telemetry?.frame(now, ms, last) : undefined,
     });
-    this.world.addChild(this.scene.back, this.people.marks, this.people.standing);
+    this.room.addChild(this.scene.back, this.people.marks, this.people.standing);
+    this.world.addChild(this.plan.node);
     this.renderer.stage.addChild(this.world);
     void this.renderer.ready.then((state) => state === 'ready' && changed());
     if (this.telemetry) globalThis.__officeFloor = this.telemetry;
@@ -146,11 +156,11 @@ class Floor implements FloorView {
   }
 
   get pending(): boolean {
-    return this.scene.pending;
+    return this.wanted?.perspective !== 'plan' && this.scene.pending;
   }
 
-  get layout(): FloorLayout | null {
-    return this.shown?.layout ?? null;
+  get model(): FloorModel | null {
+    return this.shown;
   }
 
   /** Nothing will ever be drawn again. */
@@ -160,7 +170,7 @@ class Floor implements FloorView {
 
   update(model: FloorModel): void {
     if (this.over) return;
-    this.model = model;
+    this.wanted = model;
     this.news = true;
     this.setScene();
     this.scene.setBoard(model.board);
@@ -202,7 +212,7 @@ class Floor implements FloorView {
   }
 
   private setScene(): void {
-    if (this.model) this.scene.setScene(this.model.layout, this.model.mode, this.density);
+    if (this.wanted) this.scene.setScene(this.wanted.layout, this.wanted.mode, this.density);
   }
 
   private redraw(): void {
@@ -230,29 +240,36 @@ class Floor implements FloorView {
       // The room was built: its furniture takes its place.
       this.arranged = this.scene.builds;
       this.people.furnish(this.scene.standing);
-      changed = true;
+      changed ||= this.room.visible;
     }
     const before = this.time;
     const time = this.tell();
     // The same office at the same moment is the same picture, and so is a later moment at which
     // nothing is due.
-    changed ||= time !== before && time >= this.due;
-    if (this.news && this.model && !this.scene.pending) {
+    const due = time !== before && time >= this.due;
+    if (this.news && this.wanted && !this.pending) {
       // Not before their room is there: a new wing comes with its desks.
       this.news = false;
-      this.show(this.model, time);
+      this.show(this.wanted, time);
     }
     changed = this.camera.tick(now) || changed;
-    const signals = this.signals.update(time);
-    this.still = this.people.update(time);
-    this.due = Math.min(signals, this.still);
-    this.scene.setBrightness(this.signals.leds);
-    this.scene.prints.setScale(this.camera.scale * this.density);
+    if (this.room.visible) {
+      changed ||= due;
+      const signals = this.signals.update(time);
+      this.still = this.people.update(time);
+      this.due = Math.min(signals, this.still);
+      this.scene.setBrightness(this.signals.leds);
+      this.scene.prints.setScale(this.camera.scale * this.density);
+      this.telemetry?.look(this.people);
+    } else {
+      // Nothing pulses in the plan. Whoever walks is moved by whoever hears of this frame.
+      this.still = this.due = this.people.pass(time);
+      changed = this.plan.update(this.people.walkers) || changed;
+    }
     this.world.position.set(this.camera.x, this.camera.y);
     this.world.scale.set(this.camera.scale);
     this.ticker.next(this.scene.pending || this.camera.moving ? 0 : this.due - time);
     this.options.onFrame?.(this);
-    this.telemetry?.look(this.people);
     return changed;
   }
 
@@ -273,14 +290,18 @@ class Floor implements FloorView {
 
   /**
    * Desks and people as they are now. What came since the last time comes in, and the view fits a
-   * new wing. The first floor plan is simply there.
+   * new wing. The first floor plan is simply there, and so is the other way to look at it.
    */
   private show(model: FloorModel, time: number): void {
-    const { layout } = model;
+    const { layout, perspective } = model;
     const change = this.shown ? diffLayout(this.shown.layout, layout) : undefined;
     this.shown = model;
     this.signals.show(model, time);
     this.people.show(model, time, change);
-    this.camera.setFloor(floorBounds(layout.tiles_w, layout.tiles_h), change?.resized ? REFIT_MS : 0);
+    this.plan.node.visible = perspective === 'plan';
+    this.room.visible = !this.plan.node.visible;
+    if (this.plan.node.visible) this.plan.show(model);
+    const { projection, bounds } = PERSPECTIVES[perspective];
+    this.camera.setFloor(bounds(layout.tiles_w, layout.tiles_h), change?.resized ? REFIT_MS : 0, projection);
   }
 }

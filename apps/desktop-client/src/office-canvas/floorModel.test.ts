@@ -7,7 +7,7 @@ import { AGENT_STATE_TO_VISIBLE, TASK_STATUS_TO_COLUMN, type BoardColumn } from 
 import type { Agent, AgentState, Task, TaskStatus } from '../protocol';
 import { TASKS } from '../screens/dev/gallery-data';
 import { floorLayout, officeScene } from './fixtures';
-import { boardCounts, floorModel, PAPERS_MAX, type BoardCounts, type FloorSettings } from './floorModel';
+import { boardCounts, floorModel, type BoardCounts, type FloorSettings } from './floorModel';
 import { avatarAppearance, shirtColour, shirtShades } from './palette';
 
 const EMPTY: BoardCounts = { backlog: 0, ready: 0, in_progress: 0, in_review: 0, blocked: 0, done: 0 };
@@ -38,7 +38,7 @@ describe('the cards on the sprint board', () => {
   });
 });
 
-const SETTINGS: FloorSettings = { mode: 'day', selectedId: null, reducedMotion: false };
+const SETTINGS: FloorSettings = { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false };
 
 /** "Live" with some of its people changed. */
 function live(changes: Record<string, Partial<Agent>> = {}, tasks: Record<string, Task> = {}): OfficeData {
@@ -64,14 +64,14 @@ describe('the desks', () => {
     }
   });
 
-  it(`have a sheet for every task that waits, ${PAPERS_MAX} at most, and none for what is done or being done`, () => {
+  it('have a sheet for every task that waits, and none for what is done or being done', () => {
     const [task] = Object.values(officeScene('live').tasks);
     const queue = (...statuses: TaskStatus[]) => Object.fromEntries(statuses.map((status, i) => [`more-${i}`, { ...task, id: `more-${i}`, status, assigned_agent_id: 'lena' }]));
     const papers = (...statuses: TaskStatus[]) => deskOf(live({}, queue(...statuses)), 'lena').papers;
     expect(papers()).toBe(0);
     expect(papers('READY')).toBe(1);
     expect(papers('READY', 'BACKLOG', 'DONE', 'DONE')).toBe(2);
-    expect(papers(...Array.from({ length: 9 }, () => 'READY' as const))).toBe(PAPERS_MAX);
+    expect(papers(...Array.from({ length: 9 }, () => 'READY' as const))).toBe(9);
     // The task she is at is on her screen and not on the pile.
     expect(deskOf(live({ lena: { current_task_id: 'more-0' } }, queue('EXECUTING', 'READY')), 'lena').papers).toBe(1);
   });
@@ -117,9 +117,9 @@ describe('the people', () => {
   });
 
   it('are selected one at a time, and the rest of the settings goes through', () => {
-    const model = floorModel(officeScene('live'), { mode: 'night', selectedId: 'mia', reducedMotion: true });
+    const model = floorModel(officeScene('live'), { mode: 'night', perspective: 'plan', selectedId: 'mia', reducedMotion: true });
     expect(model.people.filter((p) => p.selected).map((p) => p.id)).toEqual(['mia']);
-    expect([model.mode, model.reducedMotion, model.runnersBusy]).toEqual(['night', true, 1]);
+    expect([model.mode, model.perspective, model.reducedMotion, model.runnersBusy]).toEqual(['night', 'plan', true, 1]);
     expect(floorModel(officeScene('live'), { ...SETTINGS, selectedId: 'nobody' }).people.some((p) => p.selected)).toBe(false);
   });
 });

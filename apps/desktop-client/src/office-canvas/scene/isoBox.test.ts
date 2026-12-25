@@ -26,6 +26,15 @@ describe('the drawing helpers', () => {
     expect(drawnBy(g)).toEqual([0, 10].map((x) => ({ kind: 'polygon', at: square(x).flat(), colour: 0xff0000, opacity: 0.25, width: 0 })));
   });
 
+  it('draw nothing where there is nothing to draw, whatever came before', () => {
+    const g = drawing();
+    outlined(g, square(0), '#0000FF', 2);
+    const { length } = g.context.instructions;
+    fill(g, [], '#FF0000');
+    lines(g, [], '#FF0000', 3);
+    expect(g.context.instructions).toHaveLength(length);
+  });
+
   it('draw lines with round ends and corners, as the artboard’s SVG does', () => {
     const g = drawing();
     lines(g, [[[0, 0], [5, 5]], [[9, 9], [9, 0]]], '#00FF00', 3);

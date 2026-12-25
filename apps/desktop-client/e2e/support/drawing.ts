@@ -22,7 +22,7 @@ const pathOf = (points: readonly Pt[]) => points.map(([x, y], i) => `${i ? 'L' :
  */
 export function drawnOffice(scene: OfficeScene, theme: ArtboardTheme, selected = '', walked = 0): DrawnShape[] {
   const office = officeScene(scene);
-  const { layout, people } = floorModel(office, { mode: theme, selectedId: selected, reducedMotion: false });
+  const { layout, people } = floorModel(office, { mode: theme, perspective: 'iso', selectedId: selected, reducedMotion: false });
   const parts = artboardParts(scene, theme, selected, Object.fromEntries(people.map((p) => [p.id, p.look])));
   const { room, route, halos, standing, mia } = artboardWalk(parts, selected);
   // Two plants have sizes of their own in the drawing; `drawnLayout` leaves them out.

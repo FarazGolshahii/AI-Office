@@ -324,6 +324,6 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0, 
         : {},
     // The daemon's own end of it: 280 ms for each of three tiles, there and back, and 400 ms in
     // between.
-    walks: running ? [{ agentId: 'mia', toAgentId: 'ravi', from: mia, to: ravi, label: 'Bug report', handoffType: 'QA_REJECT', escalation: false, startedAt: now, until: now + 2080 }] : [],
+    walks: running ? [{ agentId: 'mia', toAgentId: 'ravi', from: mia, to: ravi, label: 'Bug report · TSK-11 → Ravi', handoffType: 'QA_REJECT', escalation: false, startedAt: now, until: now + 2080 }] : [],
   };
 }

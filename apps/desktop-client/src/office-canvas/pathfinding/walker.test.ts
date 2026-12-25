@@ -6,7 +6,7 @@ import type { FloorPoint } from '../../protocol';
 import { floorLayout } from '../fixtures';
 import { repoFile } from '../testing';
 import { audit, drawn, office, walkTo, type TestFloor, type Walked } from './testing';
-import { BURST_MS, packetColour, PAUSE_MS, STALE_MS, STOP_FADE_MS, VISIT_FADE_MS, WalkController, type Walker, type WalkPhase } from './walker';
+import { BURST_MS, packetColour, packetTone, PAUSE_MS, STALE_MS, STOP_FADE_MS, VISIT_FADE_MS, WalkController, type Walker, type WalkPhase } from './walker';
 
 const FRAME = 16;
 
@@ -251,6 +251,13 @@ describe('escalations', () => {
     const tokens = repoFile('apps/desktop-client/src/design/tokens.css').toUpperCase();
     expect(tokens).toContain('--DECISION: #7445D6');
     expect(tokens).toContain('--ACTION: #2F55D4');
+  });
+
+  it('are called by the names of these colours, which there is an ink of by day and at night', () => {
+    const tones = [packetTone({ handoffType: 'CODE_SUBMIT', escalation: true }), packetTone({ handoffType: 'QA_REJECT', escalation: false }), packetTone({ handoffType: null, escalation: false })];
+    expect(tones).toEqual(['decision', 'error', 'action']);
+    const tokens = repoFile('apps/desktop-client/src/design/tokens.css');
+    for (const tone of tones) expect(tokens.split(`--${tone}-ink: #`), tone).toHaveLength(3);
   });
 });
 

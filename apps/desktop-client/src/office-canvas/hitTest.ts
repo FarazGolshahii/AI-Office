@@ -92,17 +92,23 @@ export function deskTarget(kind: HitTarget['kind'], id: string, x: number, y: nu
   return { kind, id, k: depthKey(x + 1, y + 0.5), at: project(x, y), outlines: kind === 'agent' ? [DESK, MONITOR] : [DESK] };
 }
 
+/** What people and desks look like to the pointer, in one way to look at the floor. */
+export interface Targets {
+  personTarget(id: string, x: number, y: number, pose: Pose): HitTarget;
+  deskTarget(kind: HitTarget['kind'], id: string, x: number, y: number): HitTarget;
+}
+
 /** Everything on the floor that takes a click, where it is right now. */
-export function targetsOf({ desks, people }: Pick<FloorModel, 'desks' | 'people'>, walker: (agentId: string) => Walker | undefined): HitTarget[] {
+export function targetsOf({ desks, people }: Pick<FloorModel, 'desks' | 'people'>, walker: (agentId: string) => Walker | undefined, as: Targets): HitTarget[] {
   const owners = new Map(people.map((p) => [p.desk, p.id]));
   return [
     ...desks.map(({ id, x, y }) => {
       const owner = owners.get(id);
-      return owner === undefined ? deskTarget('open-desk', id, x, y) : deskTarget('agent', owner, x, y);
+      return owner === undefined ? as.deskTarget('open-desk', id, x, y) : as.deskTarget('agent', owner, x, y);
     }),
     ...people.map((p) => {
       const { x, y, pose } = whereabouts(p, walker(p.id));
-      return personTarget(p.id, x, y, pose);
+      return as.personTarget(p.id, x, y, pose);
     }),
   ];
 }

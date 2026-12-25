@@ -4,7 +4,7 @@
 
 import { Container, type Graphics, type Sprite } from 'pixi.js';
 import { VISIBLE_STATES, type VisibleState } from '../../design/status';
-import { PAPERS_MAX, type DeskModel } from '../floorModel';
+import type { DeskModel } from '../floorModel';
 import { entryScale } from '../growth';
 import { DESK_TOP, MONITOR_TOP } from '../hitTest';
 import { getFloorPalette, getStateColors, type FloorMode, type FloorPalette } from '../palette';
@@ -20,9 +20,11 @@ type Palette = Readonly<FloorPalette>;
 /** From a desk to the middle of its chair. */
 export const SEAT = { x: 1, y: 1.55 };
 /** A paused desk is this much of itself. */
-const DIM = 0.72;
+export const DIM = 0.72;
 /** How far a glow spreads: the standard deviation of its blur. */
 const GLOW = 9;
+/** More sheets than this do not pile up on a desk. */
+export const PAPERS_MAX = 4;
 const BEACON = '#F25555';
 const COFFEE = '#6B4A32';
 
@@ -168,7 +170,7 @@ export class Workplace {
     this.chair.node.position.set(...project(seat.x, seat.y));
     this.chair.k = depthKey(seat.x, seat.y);
     if (state) this.prints.show(this.table, `desk-${state}`);
-    if (papers > 0) this.prints.show(this.papers, `papers-${papers}`);
+    if (papers > 0) this.prints.show(this.papers, `papers-${Math.min(PAPERS_MAX, papers)}`);
     this.papers.visible = papers > 0;
     this.beacon.visible = state === 'error';
     this.enter(state ? 1 : 0);

@@ -68,11 +68,11 @@ describe('hitTest', () => {
   });
 
   it('finds people where they are, and their desk or an open one where it stands', () => {
-    const model = floorModel(officeScene('live'), { mode: 'day', selectedId: null, reducedMotion: false });
+    const model = floorModel(officeScene('live'), { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false });
     const { at } = model.people.find((p) => p.id === 'mia')!;
     const away = { x: 4.5, y: 7.6 };
     const hitAt = (walker: Partial<Walker> | null, point: Pt) => {
-      const targets = targetsOf(model, (id) => (id === 'mia' && walker ? (walker as Walker) : undefined));
+      const targets = targetsOf(model, (id) => (id === 'mia' && walker ? (walker as Walker) : undefined), { personTarget, deskTarget });
       expect(targets).toHaveLength(model.desks.length + model.people.length);
       const hit = hitTest(targets, ...point);
       return hit && `${hit.kind} ${hit.id}`;

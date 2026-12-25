@@ -108,7 +108,7 @@ describe('the scenes', () => {
     const drawn = artboardParts(scene, 'day');
     const office = officeScene(scene);
     expect(Object.fromEntries(Object.values(office.agents).map((a) => [a.id, AGENT_STATE_TO_VISIBLE[a.state]]))).toEqual(drawn.st);
-    const { board, desks } = floorModel(office, { mode: 'day', selectedId: null, reducedMotion: false });
+    const { board, desks } = floorModel(office, { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false });
     expect(Object.values(board)).toEqual(drawn.BOARD);
     const papers = desks.flatMap(({ id, papers }) => (papers ? [[office.layout.desk_slots.find((s) => s.id === id)?.agent_id, papers]] : []));
     expect(Object.fromEntries(papers)).toEqual(drawn.queue);

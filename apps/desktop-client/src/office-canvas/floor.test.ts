@@ -10,11 +10,12 @@ import { claimFrame } from '../lib/frames';
 import { Camera } from './camera';
 import { floorLayout, officeScene, type OfficeScene } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
-import { floorModel, type FloorModel, type FloorSettings } from './floorModel';
+import { floorModel, type FloorModel, type FloorPerspective, type FloorSettings } from './floorModel';
 import { ENTRY_MS, REFIT_MS } from './growth';
 import { parseColor } from './palette';
 import { PAUSE_MS, STOP_FADE_MS } from './pathfinding/walker';
-import { depthKey, floorBounds, project } from './projection';
+import { planBounds } from './planView';
+import { depthKey, floorBounds, project, type Pt } from './projection';
 import type { OfficeRenderer, OfficeRendererOptions, RendererState } from './renderer';
 import { LED_BUSY } from './scene/racks';
 import { scenePictures } from './scene/room';
@@ -92,6 +93,7 @@ vi.mock('./renderer', () => ({ createOfficeRenderer: (_: HTMLElement, options: O
 const model = (over: Partial<FloorModel> = {}): FloorModel => ({
   layout: floorLayout(8),
   mode: 'day',
+  perspective: 'iso',
   board: { backlog: 4, ready: 2, in_progress: 2, in_review: 2, blocked: 1, done: 6 },
   runnersBusy: 0,
   desks: [],
@@ -100,7 +102,7 @@ const model = (over: Partial<FloorModel> = {}): FloorModel => ({
   ...over,
 });
 
-const SETTINGS: FloorSettings = { mode: 'day', selectedId: null, reducedMotion: false };
+const SETTINGS: FloorSettings = { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false };
 
 /** A floor in a stage of the reference window's size, whose renderer has started. */
 async function open(options: Partial<FloorOptions> = {}): Promise<FloorView> {
@@ -113,7 +115,19 @@ async function open(options: Partial<FloorOptions> = {}): Promise<FloorView> {
 }
 
 const world = () => renderer.stage.children[0] as Container;
-const standing = () => world().children[2] as Container;
+/** The room, and the plan that takes its place. */
+const room = () => world().children[0] as Container;
+const standing = () => room().children[2] as Container;
+
+/** All that can be seen of a node: what is where, in which colour and how strong. */
+function picture(node: Container, seen: (string | number)[] = []): (string | number)[] {
+  if (!node.visible || node.alpha === 0) return seen;
+  seen.push(node.x, node.y, node.scale.x, node.alpha);
+  if (node instanceof Sprite) seen.push(node.texture.label ?? '', node.texture.source.width, node.tint);
+  if (node instanceof Mesh) seen.push(node.tint, ...(node.geometry as MeshGeometry).positions.slice(0, 4));
+  for (const child of node.children) picture(child as Container, seen);
+  return seen;
+}
 
 beforeEach(() => {
   // A pulse begins.
@@ -174,7 +188,7 @@ describe('the floor', () => {
   it('shows the cards and the running builds of the last model', async () => {
     const floor = await open();
     const amber = () => standing().children.map((node) => drawnBy(node).filter((s) => s.colour === parseColor(LED_BUSY).hex).length);
-    const cards = () => drawnBy(world().children[0].children[world().children[0].children.length - 1]).length;
+    const cards = () => drawnBy(room().children[0].children[room().children[0].children.length - 1]).length;
     floor.update(model());
     renderer.run();
     floor.update(model({ runnersBusy: 1 }));
@@ -510,18 +524,18 @@ describe('an office that grows', () => {
   // "Rebuild cached static scene layer once when wing count increases."
   it('opens a wing with the ninth desk: one new room, and from the frame it is there the desk comes in and the view goes to fit it', async () => {
     const { floor, camera } = await settled(staff(8));
-    const [before, old] = [view(), floor.layout];
+    const [before, old] = [view(), floor.model?.layout];
     // Every step of the bake takes a ms.
     let ms = 0;
     const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
     floor.update(staff(8, 1));
-    const frames = each(() => ({ at: Date.now(), wings: floor.layout?.wings, builds: floor.builds, desks: comingIn().length, moving: camera.moving, view: view() }));
+    const frames = each(() => ({ at: Date.now(), wings: floor.model?.layout.wings, builds: floor.builds, desks: comingIn().length, moving: camera.moving, view: view() }));
     watch.mockRestore();
     const built = frames.findIndex((f) => f.builds === 2);
     expect(built).toBeGreaterThan(5);
     expect(frames.slice(0, built).every((f) => f.wings === 0 && f.desks === 0 && !f.moving && f.view.join() === before.join())).toBe(true);
     expect(old?.desk_slots).toHaveLength(10);
-    expect(floor.layout?.desk_slots.filter((s) => !s.agent_id).map((s) => s.id)).toEqual(Array.from({ length: 9 }, (_, i) => `E${i + 2}`));
+    expect(floor.model?.layout.desk_slots.filter((s) => !s.agent_id).map((s) => s.id)).toEqual(Array.from({ length: 9 }, (_, i) => `E${i + 2}`));
     // The first frame with the new room still has the old view, then there is no jump.
     expect(frames[built]).toMatchObject({ wings: 1, moving: true, view: before });
     expect(frames[built + 1].desks).toBe(1);
@@ -582,12 +596,12 @@ describe('an office that grows', () => {
     const { floor, camera } = await settled(staff(9));
     floor.update(staff(8));
     renderer.run();
-    expect([floor.builds, camera.zoom, camera.moving, floor.layout?.wings]).toEqual([2, 1, false, 0]);
+    expect([floor.builds, camera.zoom, camera.moving, floor.model?.layout.wings]).toEqual([2, 1, false, 0]);
   });
 
   it('grows from 8 to 9, 17 and 25 people while everybody walks', { timeout: 30_000 }, async () => {
     const { floor } = await settled(staff(8));
-    const ids = () => floor.layout!.desk_slots.flatMap((s) => (s.agent_id && s.agent_id !== 'theo' ? [s.agent_id] : []));
+    const ids = () => floor.model!.layout.desk_slots.flatMap((s) => (s.agent_id && s.agent_id !== 'theo' ? [s.agent_id] : []));
     let most = 0;
     for (const desks of [9, 17, 25]) {
       const everybody = ids();
@@ -596,13 +610,13 @@ describe('an office that grows', () => {
       most = Math.max(most, standing().children.filter((c) => c.visible && c.children.length > 8).length);
       floor.update(staff(desks - 1, 1));
       renderer.wait(600);
-      expect([floor.pending, floor.layout?.wings]).toEqual([false, (desks - 1) / 8]);
+      expect([floor.pending, floor.model?.layout.wings]).toEqual([false, (desks - 1) / 8]);
       // Somebody goes to see the new colleague, in the wing that was not there a moment ago.
       const [newest] = ids().slice(-1);
       floor.walk({ ...walkBetween('sam', newest), startedAt: Date.now() });
       renderer.wait(3 * FRAME);
       const { goal, stops } = floor.walker('sam')!.trip;
-      const { seat } = floor.layout!.desk_slots.find((s) => s.agent_id === newest)!;
+      const { seat } = floor.model!.layout.desk_slots.find((s) => s.agent_id === newest)!;
       // The tile beside the chair. Desks in the wings stand a little off the tiles.
       expect(Math.hypot(stops[goal].x - seat.x, stops[goal].y - seat.y)).toBeLessThan(1.75);
       renderer.run(20_000);
@@ -613,6 +627,242 @@ describe('an office that grows', () => {
   });
 
   const walkBetween = (agentId: string, toAgentId: string) => ({ ...officeScene('live').walks[0], agentId, toAgentId });
+});
+
+// Plan P3.11, acceptance of #12: "Toggling Iso ↔ Plan switches instantaneously with zero lost
+// selections, walks, or state."
+describe('the plan of the office', () => {
+  const STATES: VisibleState[] = ['idle', 'working', 'working', 'waiting', 'paused', 'error'];
+  const plan = () => world().children[1] as Container;
+  const as = (perspective: FloorPerspective, model: FloorModel): FloorModel => ({ ...model, perspective });
+  const done = (over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('done', 8, Date.now()), SETTINGS), ...over });
+  const live = (over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('live', 8, Date.now()), SETTINGS), ...over });
+  const between = (agentId: string, toAgentId: string) => ({ ...officeScene('live').walks[0], agentId, toAgentId, startedAt: Date.now() });
+  /**
+   * All that can be seen of the room. What stands as far away as something beside it may be painted
+   * before or after that: `painter.test.ts` shows that the two are never over one another. Marks on
+   * the floor are in the order in which they were first needed.
+   */
+  const pictureOfRoom = (stage: Container) => {
+    const [back, marks, things] = (stage.children[0].children[0] as Container).children;
+    const [routes, ...halos] = marks.children as Container[];
+    const each = (nodes: readonly Container[]) => nodes.map((node) => picture(node).join()).filter(Boolean).sort();
+    return JSON.stringify([picture(back), routes.visible && each(routes.children), each(halos), each(things.children)]);
+  };
+  /** A floor that shows this and has nothing left to do. */
+  async function settled(first: FloorModel, options: Partial<FloorOptions> = {}) {
+    const camera = new Camera();
+    const floor = await open({ camera, ...options });
+    floor.update(first);
+    renderer.run();
+    return { floor, camera };
+  }
+
+  it('takes the place of the room with the next frame, and the view fits it', async () => {
+    const { floor, camera } = await settled(live({ people: [], runnersBusy: 0 }));
+    expect([room().visible, plan().visible]).toEqual([true, false]);
+    const { drawn } = renderer;
+    floor.update(as('plan', live({ people: [], runnersBusy: 0 })));
+    expect(renderer.run()).toBe(1);
+    expect([room().visible, plan().visible, renderer.drawn - drawn, floor.model?.perspective]).toEqual([false, true, 1, 'plan']);
+    const { x, y, w, h } = planBounds(18, 13);
+    expect([camera.zoom, camera.fitted, camera.moving, camera.scale]).toEqual([1, true, false, Math.min(934 / w, 624 / h)]);
+    expect(world().x + (x + w / 2) * world().scale.x).toBeCloseTo(934 / 2, 6);
+    expect(world().y + (y + h / 2) * world().scale.y).toBeCloseTo(624 / 2, 6);
+    // And back, without baking anything.
+    floor.update(live({ people: [], runnersBusy: 0 }));
+    expect(renderer.run()).toBe(1);
+    expect([room().visible, plan().visible, floor.builds, renderer.drawn - drawn]).toEqual([true, false, 1, 2]);
+  });
+
+  it('shows the same office as the room when one comes back to it, whatever has happened meanwhile', { timeout: 30_000 }, async () => {
+    const seen = { compared: 0, walking: 0, plan: 0 };
+    for (const seed of [4, 5, 6]) {
+      const next = random(seed);
+      const pick = <T,>(of: readonly T[]) => of[Math.floor(next() * of.length)];
+      const states: Record<string, VisibleState> = {};
+      let staff = 8;
+      let looks: Partial<FloorModel> = {};
+      const model = (): FloorModel => {
+        const office = floorModel(officeScene('done', staff, Date.now()), SETTINGS);
+        return { ...office, people: office.people.map((p) => ({ ...p, state: states[p.id] ?? p.state, selected: p.id === 'kai' })), ...looks };
+      };
+      const { floor: steady } = await settled(model());
+      const steadyRenderer = renderer;
+      const { floor: turning } = await settled(model());
+      const turningRenderer = renderer;
+      let view: FloorPerspective = 'iso';
+      const wrong: string[] = [];
+      for (const end = Date.now() + 25_000; Date.now() < end; ) {
+        const what = next();
+        if (what < 0.03) view = view === 'iso' ? 'plan' : 'iso';
+        else if (what < 0.05) states[pick(Object.keys(officeScene('done', staff).agents))] = pick(STATES);
+        else if (what < 0.053) looks = { mode: pick(['day', 'night'] as const), runnersBusy: pick([0, 1, 2]) };
+        else if (what < 0.055) staff = pick([8, 9, 16, 17]);
+        if (what < 0.055) {
+          steady.update(model());
+          turning.update(as(view, model()));
+          // News waits for a room that is being baked, but not for one under the plan. So no time goes
+          // by until both have theirs.
+          while (steady.pending) steadyRenderer.frame();
+          while (turning.pending) turningRenderer.frame();
+        } else if (what < 0.075) {
+          const ids = Object.keys(officeScene('done', staff).agents);
+          const walk = between(pick(ids), pick(ids));
+          for (const floor of [steady, turning]) floor.walk(walk);
+        } else if (what < 0.076) for (const floor of [steady, turning]) floor.stopWalks();
+        vi.advanceTimersByTime(FRAME);
+        steadyRenderer.wanted = true;
+        steadyRenderer.frame();
+        turningRenderer.frame();
+        // Everybody is where they would be, in either view, and on the same way.
+        const [there, here] = [steady, turning].map((floor) =>
+          turning.model!.people.flatMap(({ id }) => {
+            const w = floor.walker(id);
+            return w ? [[id, w.phase, w.x, w.y, w.away, w.trip]] : [];
+          }),
+        );
+        if (JSON.stringify(there) !== JSON.stringify(here)) wrong.push(`${seed}: walks at ${end - Date.now()}`);
+        seen.walking += Number(here.length > 0);
+        if (turning.model!.perspective === 'plan') {
+          seen.plan++;
+          continue;
+        }
+        seen.compared++;
+        const [wanted, screen] = [steadyRenderer, turningRenderer].map((r) => pictureOfRoom(r.stage));
+        if (screen !== wanted) wrong.push(`${seed}: picture at ${end - Date.now()}`);
+      }
+      expect(wrong.slice(0, 5)).toEqual([]);
+      for (const floor of [steady, turning]) floor.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    expect(Math.min(seen.compared, seen.walking, seen.plan)).toBeGreaterThan(500);
+  });
+
+  // "low-power floor mode"
+  it('is drawn when somebody sets out and when they arrive, and not while they walk', async () => {
+    const seen: Pt[] = [];
+    const { floor } = await settled(as('plan', done()), {
+      onFrame: (floor) => {
+        const mia = floor.walker('mia');
+        if (mia) seen.push([mia.x, mia.y]);
+      },
+    });
+    const { drawn } = renderer;
+    floor.walk(between('mia', 'nora'));
+    const pictures: number[] = [];
+    let frames = 0;
+    do {
+      frames += renderer.wait(FRAME);
+      pictures.push(renderer.drawn - drawn);
+    } while (floor.walker('mia'));
+    // The news itself, her way, and the end of it.
+    expect([frames > 100, pictures[pictures.length - 1]]).toEqual([true, 3]);
+    // Whoever puts her on the page hears of every step.
+    expect(new Set(seen.map(String)).size).toBeGreaterThan(80);
+    expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
+  });
+
+  it('rests while people work and while somebody is stuck: nothing pulses in it', async () => {
+    const { floor } = await settled(as('plan', live({ runnersBusy: 2 })));
+    expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
+    vi.advanceTimersByTime(3_600_000);
+    expect(renderer.wanted).toBe(false);
+    const { drawn } = renderer;
+    floor.update(as('plan', live({ board: { ...live().board, done: 1 } })));
+    expect([renderer.run(), renderer.drawn - drawn]).toEqual([1, 1]);
+    floor.look((camera) => camera.step(1));
+    renderer.run();
+    expect(renderer.drawn - drawn).toBeGreaterThan(10);
+    // The room goes on where it would be by now.
+    floor.update(live({ runnersBusy: 2 }));
+    renderer.run(1);
+    expect(renderer.wanted || vi.getTimerCount() > 0).toBe(true);
+  });
+
+  it('is there at once when an office opens with it, and the room is ready under it', async () => {
+    let ms = 0;
+    const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    const floor = await open();
+    floor.update(as('plan', done()));
+    renderer.wait(FRAME);
+    expect([floor.pending, floor.builds, floor.model?.perspective, plan().visible, renderer.drawn]).toEqual([false, 0, 'plan', true, 1]);
+    expect(plan().children[2].children).toHaveLength(10);
+    // Nobody waits for the room, and its baking is no picture.
+    expect(renderer.run()).toBeGreaterThan(10);
+    expect([floor.builds, renderer.drawn]).toEqual([1, 1]);
+    floor.update(done());
+    expect(renderer.run()).toBe(1);
+    watch.mockRestore();
+    const mine = pictureOfRoom(renderer.stage);
+    await settled(done());
+    expect(mine).toBe(pictureOfRoom(renderer.stage));
+  });
+
+  it('stays until the room is there for whoever turns to it too soon', async () => {
+    let ms = 0;
+    const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    const floor = await open();
+    floor.update(as('plan', done()));
+    renderer.run(2);
+    floor.update(done());
+    const seen: string[] = [];
+    while (renderer.wanted) {
+      renderer.wait(FRAME);
+      seen.push(`${floor.model?.perspective} ${floor.builds} ${floor.pending}`);
+    }
+    watch.mockRestore();
+    const first = seen.indexOf('iso 1 false');
+    expect(first).toBeGreaterThan(10);
+    expect(new Set(seen.slice(0, first))).toEqual(new Set(['plan 0 true']));
+    expect(room().visible).toBe(true);
+  });
+
+  it('does not wait for a new wing or another theme, and bakes the room for them without a new picture', async () => {
+    const { floor, camera } = await settled(as('plan', done()));
+    const grown = (over: Partial<FloorModel> = {}) => ({ ...floorModel(officeScene('done', 9, Date.now()), SETTINGS), perspective: 'plan' as const, ...over });
+    const { zoom } = camera;
+    let [{ drawn }, ms] = [renderer, 0];
+    const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    floor.update(grown());
+    renderer.wait(FRAME);
+    // The desks of the wing are there, and the view is on its way.
+    expect([floor.model?.layout.wings, plan().children[2].children.length, camera.moving, camera.zoom]).toEqual([1, 18, true, zoom]);
+    renderer.wait(REFIT_MS + 2 * FRAME);
+    expect([camera.moving, camera.zoom, camera.fitted]).toEqual([false, camera.fitZoom, true]);
+    renderer.run();
+    expect(floor.builds).toBe(2);
+    ({ drawn } = renderer);
+    floor.update(grown({ mode: 'night' }));
+    expect(renderer.run()).toBeGreaterThan(10);
+    expect([floor.builds, renderer.drawn - drawn]).toEqual([3, 1]);
+    watch.mockRestore();
+  });
+
+  it('is drawn again on the canvas that a lost graphics context leaves empty', async () => {
+    const { floor } = await settled(as('plan', done()));
+    const { drawn } = renderer;
+    renderer.state = 'lost';
+    renderer.options.onContextLost?.();
+    renderer.state = 'ready';
+    renderer.options.onContextRestored?.();
+    renderer.requestRender();
+    renderer.wait(FRAME);
+    expect(renderer.drawn).toBe(drawn + 1);
+    renderer.run();
+    // And the room under it has its pictures again.
+    expect([renderer.drawn, floor.builds]).toEqual([drawn + 1, 2]);
+  });
+
+  it('is no picture of the room for whoever counts', async () => {
+    const { floor } = await settled(as('plan', done()));
+    const counters = globalThis.__officeFloor!;
+    counters.reset();
+    floor.walk(between('mia', 'nora'));
+    renderer.run();
+    expect(counters.report()).toMatchObject({ walking: 0, mostWalking: 0, arrived: 0 });
+    floor.dispose();
+  });
 });
 
 // Plan P3.9: "One ticker drives them all, and the canvas renders on demand when nothing animates."
@@ -791,16 +1041,6 @@ describe('sleep', () => {
       expect(steps).toBeGreaterThan(20);
     });
   });
-
-  /** All that can be seen of a node: what is where, in which colour and how strong. */
-  function picture(node: Container, seen: (string | number)[] = []): (string | number)[] {
-    if (!node.visible || node.alpha === 0) return seen;
-    seen.push(node.x, node.y, node.scale.x, node.alpha);
-    if (node instanceof Sprite) seen.push(node.texture.label ?? '', node.texture.source.width, node.tint);
-    if (node instanceof Mesh) seen.push(node.tint, ...(node.geometry as MeshGeometry).positions.slice(0, 4));
-    for (const child of node.children) picture(child as Container, seen);
-    return seen;
-  }
 
   // The proof of all the rest: whoever sleeps too long, or does not draw what has changed, is found
   // out.

@@ -46,6 +46,14 @@ export function unproject(wx: number, wy: number, z = 0): Pt {
  */
 export const ORIGIN = unproject(0, 0);
 
+/** From tiles to a picture of them and back, as one way to look at the floor has it. */
+export interface Projection {
+  /** What the base room takes up. It has the same size at zoom 1 in every office. */
+  readonly room: Bounds;
+  project(x: number, y: number): Pt;
+  unproject(wx: number, wy: number): Pt;
+}
+
 /** Everything the floor draws: walls and wall cap at the top, slab and shadow at the bottom. */
 export function floorBounds(tilesW: number, tilesH: number, wallHeight = WALL): Bounds {
   const w = Math.max(tilesW, ROOM_W);
@@ -56,6 +64,8 @@ export function floorBounds(tilesW: number, tilesH: number, wallHeight = WALL): 
   const bottom = project(w, h)[1] + SLAB + 30;
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
+
+export const ISOMETRIC: Projection = { room: floorBounds(ROOM_W, ROOM_H), project, unproject };
 
 /**
  * Painter's key of something that stands centred on (cx, cy): Office-Iso's `k`. Greater keys are

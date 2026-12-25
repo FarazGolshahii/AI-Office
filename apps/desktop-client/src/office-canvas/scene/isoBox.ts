@@ -30,12 +30,15 @@ function paint(css: string, opacity = 1): { color: number; alpha: number } {
 
 /** Fills outlines of one colour. They must not overlap if the colour is translucent. */
 export function fill(g: Graphics, outlines: readonly Outline[], css: string, opacity = 1): void {
+  // Without a path of its own a fill takes that of the stroke before it.
+  if (!outlines.length) return;
   for (const outline of outlines) g.poly(outline.flat());
   g.fill(paint(css, opacity));
 }
 
 /** Draws lines of one colour and width, straight ones or with corners. */
 export function lines(g: Graphics, all: readonly (readonly Pt[])[], css: string, width: number, opacity = 1): void {
+  if (!all.length) return;
   for (const [from, ...on] of all) {
     g.moveTo(...from);
     for (const to of on) g.lineTo(...to);

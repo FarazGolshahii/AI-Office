@@ -6,10 +6,10 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import { Button } from '../components/ui/Button';
 import { Notice } from '../components/ui/Feedback';
 import type { OfficeData } from '../data/state';
-import type { FloorLayout, Hotspot } from '../protocol';
+import type { Hotspot } from '../protocol';
 import { reducedMotion } from '../stores/ui';
 import { ZOOM_STEP_MS, type Camera, type Margins } from './camera';
-import { floorModel, type FloorModel } from './floorModel';
+import { floorModel, type FloorModel, type FloorPerspective } from './floorModel';
 import { watchGestures } from './gestures';
 import { diffLayout } from './growth';
 import { hitTest, targetsOf } from './hitTest';
@@ -17,7 +17,8 @@ import type { FloorView, RendererState } from './index';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
 import { floorSummary } from './overlayModel';
 import type { FloorMode } from './palette';
-import { floorBounds, type Bounds } from './projection';
+import { PERSPECTIVES } from './perspective';
+import type { Bounds } from './projection';
 import './office-canvas.css';
 
 /**
@@ -38,6 +39,8 @@ export interface OfficeCanvasHandle {
 export interface OfficeCanvasProps {
   data: OfficeData;
   mode: FloorMode;
+  /** The room, or the plan of it. */
+  perspective: FloorPerspective;
   /** The time, for how long somebody has been free. */
   now: number;
   selectedId: string | null;
@@ -68,26 +71,33 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   const [state, setState] = createSignal<RendererState>('starting');
   /** Only then there are frames that take names and chips along. */
   const drawing = () => state() === 'ready';
-  /** The floor plan that is on the canvas. */
-  const [plan, setPlan] = createSignal<FloorLayout | null>(null);
+  /** What is on the canvas. */
+  const [canvas, setCanvas] = createSignal<FloorModel | null>(null);
   /** Whether the canvas shows the office as it is now. */
   const [drawn, setDrawn] = createSignal(false);
   /** The floor cannot be drawn. That is so until it has been. */
   const [trouble, setTrouble] = createSignal(false);
   let patience: ReturnType<typeof setTimeout> | undefined;
 
-  const model = createMemo(() => floorModel(props.data, { mode: props.mode, selectedId: props.selectedId, reducedMotion: reducedMotion() }));
+  const model = createMemo(() =>
+    floorModel(props.data, { mode: props.mode, perspective: props.perspective, selectedId: props.selectedId, reducedMotion: reducedMotion() }),
+  );
   /**
    * The model as far as the canvas shows it: a new wing is not there before it is built, and then
-   * with everybody in it.
+   * with everybody in it. So is the other way to look at the office.
    */
   const shown = createMemo<FloorModel>((before) => {
-    const [next, there] = [model(), drawing() ? plan() : null];
-    if (!before || !there || !diffLayout(there, next.layout).resized) return next;
+    const [next, there] = [model(), drawing() ? canvas() : null];
+    if (!before || !there || (there.perspective === next.perspective && !diffLayout(there.layout, next.layout).resized)) return next;
     // The office may not know all of them any more.
     return { ...before, people: before.people.filter((p) => props.data.agents[p.id]) };
   });
-  const bounds = createMemo(() => floorBounds(model().layout.tiles_w, model().layout.tiles_h));
+  /** Where the camera has the floor, unless there is a canvas that sees to it. */
+  const ground = createMemo(() => {
+    const { perspective, layout } = model();
+    const { projection, bounds } = PERSPECTIVES[perspective];
+    return { projection, bounds: bounds(layout.tiles_w, layout.tiles_h) };
+  });
   /** Somebody who is on their way. Where nothing is drawn nobody is: they would never arrive. */
   const walker = (agentId: string) => (drawing() ? floor()?.walker(agentId) : undefined);
 
@@ -108,7 +118,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
 
   props.ref?.({ look });
 
-  const under = (x: number, y: number) => hitTest(targetsOf(shown(), walker), ...camera.screenToWorld(x, y));
+  const under = (x: number, y: number) => hitTest(targetsOf(shown(), walker, PERSPECTIVES[shown().perspective]), ...camera.screenToWorld(x, y));
   const click = (x: number, y: number) => {
     const hit = under(x, y);
     if (hit?.kind === 'agent') props.onPick(hit.id);
@@ -138,13 +148,11 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   };
 
   onMount(() => {
-    if (camera.fitted) {
-      camera.fitToViewport(bounds(), ...measure());
-    } else {
-      // Somebody moved it, and comes back to it.
-      camera.setFloor(bounds());
-      camera.resize(...measure());
-    }
+    const { bounds, projection } = ground();
+    camera.setFloor(bounds, 0, projection);
+    if (camera.fitted) camera.fitToViewport(bounds, ...measure());
+    // Somebody moved it, and comes back to it.
+    else camera.resize(...measure());
     follow();
     // Before the canvas has one of its own: that one knows of the size only.
     const observer = new ResizeObserver(() => look(() => camera.resize(...measure())));
@@ -189,8 +197,8 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
       camera,
       onState: tell,
       onFrame: (view) => {
-        setPlan(view.layout);
-        setDrawn(view.layout !== null && !view.pending);
+        setCanvas(view.model);
+        setDrawn(view.model !== null && !view.pending);
         if (drawn()) setTrouble(false);
         follow();
         props.onFrame?.(view);
@@ -200,13 +208,14 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     tell(view.state);
   };
 
-  // Without frames nobody moves the camera bit by bit, or tells it that the office has grown.
+  // Without frames nobody moves the camera bit by bit, or tells it that the office has grown or is
+  // looked at from somewhere else.
   createEffect(() => {
-    const [instant, floor] = [reducedMotion() || !drawing(), bounds()];
+    const [instant, { bounds, projection }] = [reducedMotion() || !drawing(), ground()];
     look(() => {
       const { version } = camera;
       camera.instant = instant;
-      if (!drawing()) camera.setFloor(floor);
+      if (!drawing()) camera.setFloor(bounds, 0, projection);
       return camera.version !== version;
     });
   });

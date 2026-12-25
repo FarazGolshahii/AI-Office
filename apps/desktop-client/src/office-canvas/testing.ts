@@ -1,6 +1,6 @@
 // Test-only helpers for the office canvas. The drawing is checked against `design/Office-Iso.dc.html`
-// itself: its script runs here, so a test compares with what the designers drew and not with a copy
-// of it. Nothing in the app imports this file.
+// itself, and the plan against `design/Floor.dc.html`: their scripts run here, so a test compares with
+// what the designers drew and not with a copy of it. Nothing in the app imports this file.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -78,11 +78,14 @@ interface Component {
   renderVals(): unknown;
 }
 
+const scriptOf = (html: string): string => /<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+/** The component that an artboard's script defines. */
+const componentOf = (code: string) => new Function('DCLogic', `${code}; return Component;`)(class {}) as new () => Component;
+
 function loadComponent(): new () => Component {
-  const script = /<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/.exec(repoFile('design/Office-Iso.dc.html'))?.[1];
   // The tables and lists are locals of `renderVals`; this hands them out just before it starts
   // drawing, and just before it sorts what it has drawn. People may be given other looks first.
-  let code = script ?? '';
+  let code = scriptOf(repoFile('design/Office-Iso.dc.html'));
   for (const [at, first] of [
     ['const live = {', 'for (const id in this.props.looks) Object.assign(PPL[id], this.props.looks[id]);'],
     ['const base = [], dec = []', 'if (this.props.tables) return { C, ST, PPL, P, FW, FD, HW };'],
@@ -91,7 +94,7 @@ function loadComponent(): new () => Component {
     if (code.split(at).length !== 2) throw new Error('Office-Iso.dc.html no longer has the script these tests read');
     code = code.replace(at, `${first} ${at}`);
   }
-  return new Function('DCLogic', `${code}; return Component;`)(class {}) as new () => Component;
+  return componentOf(code);
 }
 
 const Component = loadComponent();
@@ -140,6 +143,39 @@ export function artboardWalk({ dec, objs }: ArtboardParts, selected = '') {
 
 export function artboardTables(theme: ArtboardTheme): ArtboardTables {
   return run({ theme, tables: true }) as ArtboardTables;
+}
+
+/** How somebody's state looks on the Floor artboard: colours, shadows and opacities, as CSS has them. */
+export interface FloorArtboardState {
+  ring: string;
+  halo: string;
+  dim: string;
+  screen: string;
+  glow: string;
+  desk: string;
+}
+
+/** The Floor artboard in one of its scenes. */
+export interface FloorArtboard {
+  /** Its HTML with everything in its place, apart from the sprint board. */
+  html: string;
+  /** The columns of the sprint board, with a bar for each card. */
+  cols: { head: string; bg: string; bd: string; bars: number[] }[];
+  /** Somebody in this state. */
+  stateOf(person: string): FloorArtboardState;
+}
+
+export function floorArtboard(scene: ArtboardScene): FloorArtboard {
+  const source = repoFile('design/Floor.dc.html');
+  const component = new (componentOf(scriptOf(source)))();
+  component.props = { scene };
+  const values = component.renderVals() as Record<string, Record<string, string>>;
+  const html = source
+    .replace(/<sc-for [\s\S]*<\/sc-for>/, '')
+    .replace(/<sc-if value="{{(\w+)}}"[^>]*>([\s\S]*?)<\/sc-if>/g, (_, name: string, inside: string) => (values[name] ? inside : ''))
+    .replace(/{{(\w+)\.(\w+)}}/g, (_, person: string, key: string) => values[person][key]);
+  if (/{{|<sc-/.test(html)) throw new Error('Floor.dc.html has something in it that these tests do not know');
+  return { html, cols: values.cols as unknown as FloorArtboard['cols'], stateOf: (person) => values[person] as unknown as FloorArtboardState };
 }
 
 /** A small seeded generator (mulberry32) for values in [0, 1): property tests replay exactly. */

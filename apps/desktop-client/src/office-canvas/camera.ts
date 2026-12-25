@@ -4,7 +4,7 @@
 // state: no DOM, no PixiJS and no clock (`tick` is told the time).
 
 import { EASE_STANDARD, EASE_ZOOM, type Easing } from './easing';
-import { floorBounds, ROOM_H, ROOM_W, type Bounds, type Pt } from './projection';
+import { ISOMETRIC, type Bounds, type Projection, type Pt } from './projection';
 
 /**
  * Steps of the HUD buttons (plan P3.2). A floor that only fits below 1 gets its fitted size first.
@@ -16,11 +16,10 @@ export const ZOOM_MAX = 1.5;
 /** How long a HUD step takes (Main). */
 export const ZOOM_STEP_MS = 240;
 
-const ROOM = floorBounds(ROOM_W, ROOM_H);
 /** Main never draws the base room wider than this, in CSS px. */
 const ROOM_MAX_WIDTH = 1080;
-/** The largest size anything is ever drawn at, in CSS px per world px. */
-export const SCALE_MAX = (ROOM_MAX_WIDTH / ROOM.w) * ZOOM_MAX;
+/** The largest size the isometric floor is ever drawn at, in CSS px per world px. */
+export const SCALE_MAX = (ROOM_MAX_WIDTH / ISOMETRIC.room.w) * ZOOM_MAX;
 /** Main zooms about a point in the middle of the floor and so far down it (`transform-origin`). */
 const ZOOM_ORIGIN = 0.46;
 /**
@@ -76,7 +75,7 @@ function freeSpot([x, y]: Pt, room: Bounds, covers: readonly Bounds[]): Pt {
 }
 
 export class Camera {
-  /** CSS px per world px at zoom 1. Changes only when the stage is resized. */
+  /** CSS px per world px at zoom 1. Changes when the stage is resized or the projection is another. */
   base = 1;
   /** Bumped on every change of the view, so a frame can skip what already matches it. */
   version = 0;
@@ -90,8 +89,8 @@ export class Camera {
   private margins = NO_MARGINS;
   /** The part of the stage within the margins. A floor that fits is in there. */
   private frame: Bounds = { x: 0, y: 0, w: 0, h: 0 };
-
-  constructor(private floor: Bounds = ROOM) {}
+  private projection = ISOMETRIC;
+  private floor = ISOMETRIC.room;
 
   get zoom(): number {
     return this.view.zoom;
@@ -179,12 +178,29 @@ export class Camera {
   }
 
   /** The office grew or shrank. A view the user moved stays where it is. */
-  setFloor(bounds: Bounds, ms = 0): boolean {
+  setFloor(bounds: Bounds, ms = 0, projection = this.projection): boolean {
+    if (projection !== this.projection) return this.turn(bounds, projection);
     if (same(this.floor, bounds)) return false;
     this.floor = bounds;
     if (this.fits) return this.fit(ms, EASE_STANDARD);
     const { zoom, x, y } = this.target;
     return this.go(this.within({ zoom: Math.max(zoom, this.minZoom), x, y }), ms, EASE_STANDARD);
+  }
+
+  /**
+   * Looks at the floor in another way, at once. A fitted view stays fitted; a moved one keeps its zoom
+   * and the tile in its middle.
+   */
+  private turn(bounds: Bounds, projection: Projection): boolean {
+    const { zoom, x, y } = this.target;
+    const scale = this.base * zoom;
+    const [mx, my] = this.middle;
+    const tile = this.projection.unproject((mx - x) / scale, (my - y) / scale);
+    this.floor = bounds;
+    this.projection = projection;
+    this.rescale();
+    this.land(this.fits ? this.centred(this.fitZoom) : this.around(projection.project(...tile), clamp(zoom, this.minZoom, ZOOM_MAX)));
+    return true;
   }
 
   /**
@@ -311,8 +327,15 @@ export class Camera {
     if (!(frame.w > 0 && frame.h > 0)) return false;
     if (width === this.width && height === this.height && same(frame, this.frame)) return false;
     [this.width, this.height, this.margins, this.frame] = [width, height, margins, frame];
-    this.base = Math.min(frame.w / ROOM.w, frame.h / ROOM.h, ROOM_MAX_WIDTH / ROOM.w);
+    this.rescale();
     return true;
+  }
+
+  /** Gives the base room its size in this frame. A stage without a size has to wait for one. */
+  private rescale(): void {
+    const { frame, projection } = this;
+    const { w, h } = projection.room;
+    if (frame.w > 0) this.base = Math.min(frame.w / w, frame.h / h, ROOM_MAX_WIDTH / w);
   }
 
   private around([wx, wy]: Pt, zoom: number): View {

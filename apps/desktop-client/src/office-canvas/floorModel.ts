@@ -7,12 +7,13 @@ import type { Agent, DeskSlot, FloorLayout, FloorPoint } from '../protocol';
 import { agentsInOrder, boardColumn, isScrumMaster, visibleState, workTasks } from '../stores/selectors';
 import { avatarAppearance, shirtColour, shirtShades, type AvatarAppearance, type FloorMode } from './palette';
 
-/** More sheets than this do not pile up on a desk. */
-export const PAPERS_MAX = 4;
+/** The room as Office-Iso draws it, or its plan as one sees it from straight above. */
+export type FloorPerspective = 'iso' | 'plan';
 
 /** How somebody wants to see the floor. */
 export interface FloorSettings {
   readonly mode: FloorMode;
+  readonly perspective: FloorPerspective;
   readonly selectedId: string | null;
   /** People appear beside a colleague instead of walking there. */
   readonly reducedMotion: boolean;
@@ -34,7 +35,7 @@ export type BoardCounts = Readonly<Record<BoardColumn, number>>;
 export interface DeskModel extends Pick<DeskSlot, 'id' | 'x' | 'y' | 'seat'> {
   /** The state of whoever works here, or null on an open desk. */
   readonly state: VisibleState | null;
-  /** Sheets on it: one for each queued task, up to `PAPERS_MAX`. */
+  /** Tasks that wait for them. Each is a sheet on the desk. */
   readonly papers: number;
 }
 
@@ -59,7 +60,7 @@ export interface Look extends AvatarAppearance {
   readonly lo: string;
 }
 
-export function floorModel(d: OfficeData, { mode, selectedId, reducedMotion }: FloorSettings): FloorModel {
+export function floorModel(d: OfficeData, { mode, perspective, selectedId, reducedMotion }: FloorSettings): FloorModel {
   const { layout } = d;
   const staff = agentsInOrder(d).filter((a) => !a.dismissed_at);
   const queues = queueDepths(d);
@@ -68,12 +69,13 @@ export function floorModel(d: OfficeData, { mode, selectedId, reducedMotion }: F
   return {
     layout,
     mode,
+    perspective,
     reducedMotion,
     board: boardCounts(d),
     runnersBusy: d.sandbox.runners_busy,
     desks: layout.desk_slots.map(({ id, x, y, seat, agent_id }): DeskModel => {
       const owner = agent_id ? owners.get(agent_id) : undefined;
-      return { id, x, y, seat, state: owner ? visibleState(owner) : null, papers: owner ? Math.min(PAPERS_MAX, queues.get(owner.id) ?? 0) : 0 };
+      return { id, x, y, seat, state: owner ? visibleState(owner) : null, papers: owner ? (queues.get(owner.id) ?? 0) : 0 };
     }),
     people: staff.flatMap((a): PersonModel[] => {
       const slot = slots.get(a.id);

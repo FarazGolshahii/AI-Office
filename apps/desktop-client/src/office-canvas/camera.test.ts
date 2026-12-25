@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { Camera, SCALE_MAX, wheelFactor, ZOOM_MAX, ZOOM_MIN, ZOOM_PRESETS, ZOOM_STEP_MS, type Margins } from './camera';
-import { floorBounds, project, type Bounds, type Pt } from './projection';
+import { PLAN, planBounds } from './planView';
+import { floorBounds, ISOMETRIC, project, type Bounds, type Pt } from './projection';
 import { random, repoFile } from './testing';
 
 const ROOM = floorBounds(18, 13);
@@ -458,6 +459,102 @@ describe('the stage and the office change size', () => {
     c.tick(50);
     c.resize(700, 600);
     expect([c.moving, c.zoom]).toEqual([false, 1.12]);
+  });
+});
+
+// Plan P3.11: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or state."
+describe('another way to look at the floor', () => {
+  const TILES = [18, 30, 42, 54];
+  /** The tile that is in the middle of the stage, in the room. */
+  const middle = (c: Camera) => ISOMETRIC.unproject(...c.screenToWorld(STAGE[0] / 2, STAGE[1] / 2));
+
+  it('shows all of it when all of it was to be seen, as large as the stage allows', () => {
+    for (const tiles of TILES) {
+      const [room, plan] = [floorBounds(tiles, 13), planBounds(tiles, 13)];
+      const c = camera(room);
+      expect(c.setFloor(plan, 0, PLAN)).toBe(true);
+      expect(inSight(c, plan, STAGE)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+      expect([c.fitted, c.moving, c.zoom]).toEqual([true, false, c.fitZoom]);
+      expect(Math.max((plan.w * c.scale) / STAGE[0], (plan.h * c.scale) / STAGE[1])).toBeCloseTo(1, 9);
+      // As if it had never been anything else.
+      const fresh = new Camera();
+      fresh.setFloor(plan, 0, PLAN);
+      fresh.fitToViewport(plan, ...STAGE);
+      expect([c.base, c.zoom, c.x, c.y]).toEqual([fresh.base, fresh.zoom, fresh.x, fresh.y]);
+      // And back again.
+      const before = camera(room);
+      c.setFloor(room, 0, ISOMETRIC);
+      expect([c.base, c.zoom, c.x, c.y]).toEqual([before.base, before.zoom, before.x, before.y]);
+    }
+  });
+
+  it('never draws the base room of the plan wider than 1080 px either', () => {
+    const c = camera(ROOM, [1900, 1200]);
+    c.setFloor(PLAN.room, 0, PLAN);
+    expect(PLAN.room.w * c.scale).toBeCloseTo(1080, 9);
+  });
+
+  it('keeps the zoom and the tile in the middle of a view that somebody has moved', () => {
+    const rnd = random(311);
+    const seen = { exact: 0, held: 0 };
+    for (let i = 0; i < 400; i++) {
+      const tiles = TILES[i % 4];
+      const [room, plan] = [floorBounds(tiles, 13), planBounds(tiles, 13)];
+      const c = camera(room);
+      c.zoomTo(0.5 + rnd(), rnd() * STAGE[0], rnd() * STAGE[1]);
+      c.panBy((rnd() - 0.5) * 700, (rnd() - 0.5) * 300);
+      const [zoom, tile] = [c.zoom, middle(c)];
+      if (c.fitted) continue;
+      c.setFloor(plan, 0, PLAN);
+      expect([c.zoom, c.fitted, c.moving]).toEqual([zoom, false, false]);
+      // What the tile lacks to the middle, on either axis.
+      const at = c.worldToScreen(...PLAN.project(...tile));
+      const [dx, dy] = STAGE.map((size, axis) => (Math.abs(size / 2 - at[axis]) < 1e-6 ? 0 : size / 2 - at[axis]));
+      if (dx || dy) {
+        // The plan is flatter than the room, and no floor can leave the stage: it is as near as it can be.
+        seen.held++;
+        expect([c.panBy(dx, 0), c.panBy(0, dy)]).toEqual([false, false]);
+      } else {
+        seen.exact++;
+        c.setFloor(room, 0, ISOMETRIC);
+        const back = middle(c);
+        expect(Math.hypot(back[0] - tile[0], back[1] - tile[1])).toBeLessThan(1e-6);
+      }
+    }
+    expect(Math.min(seen.exact, seen.held)).toBeGreaterThan(80);
+  });
+
+  it('is there at once, and a move under way with it, at its goal', () => {
+    const c = camera();
+    c.step(1);
+    c.tick(0);
+    c.tick(100);
+    expect([c.moving, c.zoom < 1.12]).toEqual([true, true]);
+    const { version } = c;
+    c.setFloor(PLAN.room, 360, PLAN);
+    expect([c.moving, c.zoom, c.version]).toEqual([false, 1.12, version + 1]);
+  });
+
+  it('is nothing new to a floor that is looked at like that', () => {
+    const c = camera();
+    const { version } = c;
+    expect([c.setFloor(ROOM, 0, ISOMETRIC), c.setFloor(ROOM), c.version]).toEqual([false, false, version]);
+    c.setFloor(PLAN.room, 0, PLAN);
+    expect([c.setFloor(PLAN.room), c.version]).toEqual([false, version + 1]);
+    // A new wing is fitted in the plan as it is in the room, without a word about the projection.
+    expect(c.setFloor(planBounds(30, 13), 360)).toBe(true);
+    expect(c.moving).toBe(true);
+    settle(c);
+    expect(inSight(c, planBounds(30, 13), STAGE)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+  });
+
+  it('waits for a stage that has no size yet', () => {
+    const c = new Camera();
+    c.fitToViewport(ROOM, 0, 0);
+    c.setFloor(PLAN.room, 0, PLAN);
+    c.resize(...STAGE);
+    expect(inSight(c, PLAN.room, STAGE)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+    expect([c.zoom, c.fitted]).toEqual([1, true]);
   });
 });
 

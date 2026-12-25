@@ -4,8 +4,21 @@
 
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES } from '../design/status';
-import { avatarAppearance, DAY_PALETTE, getFloorPalette, getStateColors, NIGHT_PALETTE, opaqueOn, parseColor, shirtColour, shirtShades, STATE_COLORS } from './palette';
-import { artboardTables, random } from './testing';
+import {
+  avatarAppearance,
+  DAY_PALETTE,
+  getFloorPalette,
+  getPlanPalette,
+  getStateColors,
+  NIGHT_PALETTE,
+  opaqueOn,
+  parseColor,
+  shirtColour,
+  shirtShades,
+  STATE_COLORS,
+  type PlanPalette,
+} from './palette';
+import { artboardTables, floorArtboard, random } from './testing';
 
 /** The artboard's colours for its HTML labels, which are not painted on the canvas. */
 const LABELS = ['tagBg', 'tagBd', 'tagFg', 'tagSh', 'selBg', 'chipBg', 'chipBd', 'chipFg', 'ink'];
@@ -31,12 +44,41 @@ describe('floor palettes', () => {
   });
 });
 
+// What each of them colours is in `scene/planRoom.test.ts`.
+describe('the plan’s palettes', () => {
+  const [day, night] = [getPlanPalette('day'), getPlanPalette('night')];
+  const coloursOf = ({ columns, ...rest }: Partial<PlanPalette>) => [...Object.values(rest).flat(), ...(columns ?? []).flat()];
+
+  it('have every colour by day from the Floor artboard, verbatim', () => {
+    const { html, cols, stateOf } = floorArtboard('live');
+    const { columns, ...rest } = day;
+    expect(coloursOf(rest).filter((css) => ![html, stateOf('theo').screen].some((drawing) => drawing.includes(css)))).toEqual([]);
+    expect(columns).toEqual(cols.map(({ head, bg, bd }) => [head, bg, bd]));
+  });
+
+  it('have every colour at night from Office-Iso', () => {
+    const { columns, boardEdge, ...rest } = night;
+    const drawn = [...Object.values(NIGHT_PALETTE).flat(), getStateColors('night').paused.scr];
+    expect(coloursOf(rest).filter((css) => !drawn.includes(css))).toEqual([]);
+    // The drawing has no edges around the board's zone and around cards.
+    expect(parseColor(boardEdge).alpha).toBe(parseColor(day.boardEdge).alpha);
+    expect(columns.map(([head, card]) => [head, card])).toEqual(day.columns.map(([head], i) => [head, NIGHT_PALETTE.cards[i]]));
+    expect(columns.map(([head, card, edge], i) => (i < 2 ? edge === NIGHT_PALETTE.boardF : edge.toLowerCase() === opaqueOn(head, card, 0.45)))).toEqual(columns.map(() => true));
+  });
+});
+
 describe('opaqueOn', () => {
   it('gives the colour a translucent one has on its ground', () => {
     expect(opaqueOn('rgba(0,0,0,0.5)', '#FFFFFF')).toBe('#808080');
     expect(opaqueOn('rgba(255,0,0,0.25)', '#0000FF')).toBe('#4000bf');
     expect(opaqueOn('#123456', '#FFFFFF')).toBe('#123456');
     expect(opaqueOn('rgba(9,9,9,0)', '#0A0B0C')).toBe('#0a0b0c');
+  });
+
+  it('and the one it has where it is not all there', () => {
+    expect(opaqueOn('#000000', '#FFFFFF', 0.5)).toBe('#808080');
+    expect(opaqueOn('rgba(255,0,0,0.5)', '#0000FF', 0.5)).toBe('#4000bf');
+    expect([opaqueOn('#123456', '#FFFFFF', 1), opaqueOn('#123456', '#0A0B0C', 0)]).toEqual(['#123456', '#0a0b0c']);
   });
 });
 

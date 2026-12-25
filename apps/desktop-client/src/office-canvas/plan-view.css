@@ -1,0 +1,373 @@
+/* What lies over the plan of the office (plan P3.11), in the measures of the Floor artboard. As in the
+   room everything sits at its place at zoom 1 and is scaled by `--floor-label-scale`. What is part of
+   the drawing is as large as it is there: one of the artboard's px is `--floor-px`. Tokens are at
+   least 26 px wide, words are as large as words are in the room. */
+
+.floor-overlay[data-view='plan'] {
+  --floor-px: calc(var(--floor-base) * 1px / var(--floor-label-scale));
+  --floor-token-px: max(var(--floor-px), 26px / 46);
+  --floor-you: #7445d6;
+  --floor-card-border: #cfcabd;
+  --floor-seat-bg: rgba(255, 255, 255, 0.4);
+  --floor-plan-ink: #5c5e67;
+}
+/* The card's font has no arrow for "TSK-108 → Ravi" either: see `.floor-overlay::before`. */
+.floor-overlay[data-view='plan']::after {
+  content: '→';
+  position: absolute;
+  visibility: hidden;
+  font: 400 11px/1 var(--font-mono);
+}
+:root[data-theme='night'] .floor-overlay[data-view='plan'] {
+  --floor-you: #a78bfa;
+  --floor-card-border: #4a5163;
+  --floor-seat-bg: rgba(255, 255, 255, 0.05);
+  --floor-plan-ink: #b4b7bf;
+}
+
+.floor-token,
+.floor-seat {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: calc(46 * var(--floor-token-px));
+  height: calc(46 * var(--floor-token-px));
+  border-radius: var(--radius-full);
+  color: var(--floor-tag-ink);
+  transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+}
+
+/* ---------- Tokens ---------- */
+
+.floor-token {
+  --floor-mark: 0 0 transparent;
+  --floor-lift: 0 0 transparent;
+  --floor-halo: 0 0 transparent;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 11.5px/1 var(--font-ui);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.floor-token__face,
+.floor-token__ring,
+.floor-token__disc {
+  display: block;
+  box-sizing: border-box;
+  height: 100%;
+}
+.floor-token__face {
+  position: relative;
+}
+.floor-token__ring {
+  padding: calc(2 * var(--floor-token-px));
+  border: calc(3 * var(--floor-token-px)) solid var(--floor-ring);
+  border-radius: var(--radius-full);
+  background: var(--floor-selected-bg);
+  box-shadow: var(--floor-mark), var(--floor-lift), var(--floor-halo);
+}
+.floor-token__disc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  font-size: max(11px, 15 * var(--floor-token-px));
+  font-weight: 600;
+}
+/* The rim is on the edge of the glyph's circle. Together they are 18 of the artboard's px wide. */
+.floor-token__face svg {
+  position: absolute;
+  right: calc(-4.2 * var(--floor-token-px));
+  bottom: calc(-3.2 * var(--floor-token-px));
+  width: max(11px, 16.4 * var(--floor-token-px));
+  height: max(11px, 16.4 * var(--floor-token-px));
+  overflow: visible;
+}
+.floor-token__face circle {
+  stroke: var(--floor-selected-bg);
+  stroke-width: 1.2px;
+}
+.floor-token[data-state='working'] {
+  --floor-halo: 0 0 0 calc(5 * var(--floor-token-px)) rgba(227, 160, 8, 0.2);
+}
+.floor-token[data-state='waiting'] {
+  --floor-halo: 0 0 0 calc(5 * var(--floor-token-px)) rgba(238, 106, 31, 0.16);
+}
+.floor-token[data-state='error'] {
+  --floor-halo: 0 0 0 calc(5 * var(--floor-token-px)) rgba(214, 48, 48, 0.18);
+}
+.floor-token[data-state='paused'] .floor-token__face {
+  opacity: 0.6;
+}
+.floor-person[data-walking] .floor-token {
+  --floor-lift: 0 4px 10px rgba(23, 24, 28, 0.16);
+}
+/* Whoever passes by, with a card beside them, is over those who sit there. */
+.floor-overlay[data-view='plan'] .floor-person[data-walking]:not(:hover, :focus-within) {
+  z-index: 3;
+}
+.floor-token[aria-pressed='true'] {
+  --floor-mark: 0 0 0 2px var(--floor-path);
+}
+/* Nothing lies on the ring of the focus. */
+.floor-token:focus-visible {
+  --floor-mark: 0 0 transparent;
+  --floor-halo: 0 0 transparent;
+  box-shadow: var(--focus-ring);
+}
+.floor-token[data-new] {
+  animation: floor-name-in var(--motion-base) var(--ease-standard);
+}
+
+/* ---------- Names below them ---------- */
+
+.floor-token__name {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  box-sizing: border-box;
+  width: max-content;
+  /* Desks are 192 of the artboard's px apart. */
+  max-width: calc(188 * var(--floor-px));
+  height: 22px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 1px solid var(--floor-tag-border);
+  border-radius: var(--radius-full);
+  background: var(--floor-tag-bg);
+  box-shadow: 0 1px 2px rgba(23, 24, 28, 0.06);
+  font: 600 11.5px/20px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.floor-token__name span {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+/* Whoever is asked for says all of it, however small the floor is. */
+.floor-token:is(:hover, :focus-visible) .floor-token__name {
+  max-width: none;
+}
+/* The board is on the other side of whoever stands there. */
+.floor-person[data-standing] .floor-token__name {
+  top: 50%;
+  left: calc(100% + 4px);
+  transform: translateY(-50%);
+}
+.floor-token[aria-pressed='true'] .floor-token__name {
+  padding: 0 8px;
+  border: 2px solid var(--floor-path);
+  background: var(--floor-selected-bg);
+  line-height: 18px;
+}
+/* The pointer gets from the token to the name without leaving either (WCAG 1.4.13). */
+.floor-token::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 4px;
+}
+
+/* ---------- What people carry ---------- */
+
+.floor-token__card {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--floor-card-border);
+  border-radius: var(--radius-xs);
+  background: var(--floor-selected-bg);
+  box-shadow: 0 2px 6px rgba(23, 24, 28, 0.1);
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+.floor-person[data-card='left'] .floor-token__card {
+  right: calc(100% + 6px);
+  left: auto;
+}
+.floor-token__card svg {
+  flex: none;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.floor-token__card strong {
+  font-weight: 600;
+}
+.floor-token__card .mono {
+  overflow: hidden;
+  color: var(--floor-plan-ink);
+  font: 400 11px/16px var(--font-mono);
+  text-overflow: ellipsis;
+}
+
+/* ---------- With less room ---------- */
+
+/* Whoever carries something shows that in place of their name. And below 75% there is no room for
+   words: they show while the pointer or the focus is on the token. */
+.floor-person[data-card] .floor-token__name,
+.floor-overlay:not([data-level='tag']) .floor-person .floor-token:not(:hover, :focus-visible) :is(.floor-token__name, .floor-token__card),
+.floor-overlay[data-hushed]:not([data-level='tag']) .floor-person :is(.floor-token__name, .floor-token__card) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.floor-overlay:not([data-level='tag']) .floor-seat .floor-token__name,
+.floor-overlay[data-level='dot'] :is(.floor-seat, .floor-queue, .floor-person .floor-token__ring) {
+  display: none;
+}
+
+/* Below 50%: the glyph alone, in a target that is still large enough. */
+.floor-overlay[data-level='dot'] .floor-person .floor-token {
+  width: 24px;
+  height: 24px;
+}
+.floor-overlay[data-level='dot'] .floor-person .floor-token[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--floor-path);
+}
+.floor-overlay[data-level='dot'] .floor-person .floor-token:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.floor-overlay[data-level='dot'] .floor-person svg {
+  inset: 0;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+}
+
+/* ---------- You, and empty seats ---------- */
+
+.floor-token--you {
+  --floor-ring: var(--floor-you);
+}
+.floor-token--you .floor-token__name {
+  max-width: none;
+}
+.floor-token--you .floor-token__disc {
+  background: #17181c;
+  color: #ffffff;
+  font-size: 11px;
+}
+.floor-seat {
+  z-index: 1;
+  border: 2px dashed var(--floor-chip-dash);
+  background: var(--floor-seat-bg);
+}
+
+/* ---------- Desks ---------- */
+
+/* An open desk is on the canvas. This is as large as it is. */
+.floor-open {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: max(24px, 128 * var(--floor-px));
+  height: max(24px, 64 * var(--floor-px));
+  padding: 0;
+  border: 0;
+  border-radius: calc(6 * var(--floor-px));
+  background: none;
+  color: var(--floor-chip-ink);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+}
+.floor-open > span:first-child {
+  font-size: 16px;
+}
+.floor-open:hover {
+  box-shadow: inset 0 0 0 1.5px var(--action);
+  color: var(--action-ink);
+}
+.floor-open:focus-visible {
+  z-index: 4;
+  box-shadow: var(--focus-ring);
+}
+.floor-overlay[data-tight] .floor-open__word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* The tasks that wait on a desk, on the corner of its papers. */
+.floor-queue {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--strong);
+  color: var(--strong-ink);
+  font: 700 11px/16px var(--font-ui);
+  text-align: center;
+  transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+}
+
+/* ---------- Places ---------- */
+
+/* Words that a wing has no room for are on a second line, which nobody sees. */
+.floor-wing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: calc(var(--floor-room) * var(--floor-px));
+  height: 14px;
+  overflow: hidden;
+  color: var(--floor-plan-ink);
+  font: 600 11px/14px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: translateY(-100%) scale(var(--floor-label-scale));
+  transform-origin: 0 100%;
+}
+.floor-wing[data-coming] {
+  transform: scale(var(--floor-label-scale));
+  transform-origin: 0 0;
+}
+/* The first word can only leave a line that has something else on it. */
+.floor-wing::before {
+  content: '';
+  display: inline-block;
+}
+/* These are at the west wall, and grow away from it. */
+.floor-overlay[data-view='plan'] .floor-chip {
+  transform: translateY(-100%) scale(var(--floor-label-scale));
+  transform-origin: 0 100%;
+}
+/* Between the west wall and the first desk there is just room for "Library". */
+.floor-overlay[data-view='plan'][data-level='dot'] .floor-chip {
+  padding: 0 5px;
+}
+/* The sprint board's grows towards the racks'. */
+.floor-overlay[data-view='plan'] .floor-chip[data-kind='SANDBOX'] {
+  margin-left: calc((var(--floor-label-scale) - 1) * 84px);
+}

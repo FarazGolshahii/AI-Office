@@ -18,8 +18,9 @@ import {
   hireAt,
   labelSize,
   layerStyle,
+  levelOf,
   nameAt,
-  nameBox,
+  nameBoxes,
   nameDetails,
   nameLevel,
   nameText,
@@ -35,7 +36,7 @@ import { floorBounds, type Pt } from './projection';
 import { artboard, random, WALKING_MIA, type Artboard } from './testing';
 
 const NOW = Date.UTC(2026, 0, 5, 9);
-const SETTINGS = { mode: 'day', selectedId: null, reducedMotion: false } as const;
+const SETTINGS = { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false } as const;
 const live = officeScene('live', 8, NOW);
 const byId = (model: FloorModel) => new Map(model.people.map((p) => [p.id, p]));
 const people = byId(floorModel(live, SETTINGS));
@@ -60,8 +61,9 @@ describe('a name', () => {
     const rnd = random(8);
     for (let i = 0; i < 200; i++) {
       camera.zoomTo(rnd() * ZOOM_MAX);
-      const [, transform, scale] = /^transform: (.+); --floor-label-scale: (.+);$/.exec(layerStyle(camera)) ?? [];
+      const [, transform, base, scale] = /^transform: (.+); --floor-base: (.+); --floor-label-scale: (.+);$/.exec(layerStyle(camera)) ?? [];
       expect(transform).toBe(camera.toCssTransform());
+      expect(Number(base)).toBeCloseTo(camera.base, 5);
       expect(Number(scale) * camera.zoom).toBeCloseTo(Math.max(1, camera.zoom), 4);
     }
   });
@@ -119,12 +121,12 @@ describe('a name', () => {
   it('says once where somebody is going, and nothing about it on the way back', () => {
     const { mia, ravi } = live.agents;
     const [walk] = live.walks;
-    expect(nameText(live, mia, false, walk)).toEqual({ name: 'Mia → Ravi', role: null, bubble: null });
-    expect(nameText(live, mia, true, walk)).toEqual({ name: 'Mia', role: 'QA Tester', bubble: 'Bug report · TSK-11 → Ravi' });
+    expect(nameText(live, mia, false, walk)).toEqual({ name: 'Mia → Ravi', role: null, bubble: null, parcel: null });
+    expect(nameText(live, mia, true, walk)).toEqual({ name: 'Mia', role: 'QA Tester', bubble: 'Bug report · TSK-11 → Ravi', parcel: null });
     for (const selected of [true, false]) expect(nameText(live, mia, selected, null)).toMatchObject({ name: 'Mia', bubble: null });
     // Escalations and approvals name nobody: they come to you.
     const escalation: WalkInfo = { ...walk, agentId: 'ravi', toAgentId: null, escalation: true };
-    expect(nameText(live, ravi, false, escalation)).toEqual({ name: 'Ravi → You', role: null, bubble: null });
+    expect(nameText(live, ravi, false, escalation)).toEqual({ name: 'Ravi → You', role: null, bubble: null, parcel: null });
     // A walk that leads to nobody leaves the bubble to say so. A colleague may have left meanwhile.
     expect(nameText(live, mia, false, { ...walk, toAgentId: null })).toMatchObject({ name: 'Mia', bubble: 'Bug report · TSK-11 → Ravi' });
     expect(nameText(live, mia, false, { ...walk, toAgentId: 'gone' }).name).toBe('Mia → Someone');
@@ -201,9 +203,11 @@ describe('a question', () => {
   };
   const inState = (id: string, state: OfficeData['agents'][string]['state']) => ({ agents: { ...live.agents, [id]: { ...live.agents[id], state } } });
 
+  const between = (from: Pt, to: Pt, names?: Box[], px?: number) => consultLine(from, to, levelOf(from, to), names, px);
+
   it('hangs between two heads as in the drawing', () => {
     const drawn = artboard('live', 'day');
-    const line = consultLine(headOf(person('kai'), undefined), headOf(person('omar'), undefined));
+    const line = between(headOf(person('kai'), undefined), headOf(person('omar'), undefined));
     expect(written(line.bubble)).toEqual({ left: drawn.bubbleLeft, top: drawn.bubbleTop });
     const path = drawn.shapes.find((s) => s.da === '2 6')?.d;
     expect(line.path).toBe(path);
@@ -213,15 +217,15 @@ describe('a question', () => {
   it('goes up as far as the names around it need, and its line with it', () => {
     // At the size of the reference window, where the names of Kai and Omar are this wide.
     const px = 1 / 0.788;
-    expect(nameBox([10, 100], 60, 24)).toEqual([-20, 74, 40, 98]);
+    expect(nameBoxes(person('kai'), [10, 100], 2, [30, 12])).toEqual([[-20, 74, 40, 98]]);
     const [kai, omar, nora] = ['kai', 'omar', 'nora'].map((id) => headOf(person(id), undefined));
-    const name = (head: Pt, width: number) => nameBox(head, width * px, 24 * px);
-    const drawn = consultLine(kai, omar);
+    const name = (head: Pt, width: number) => nameBoxes(person('kai'), head, px, [width, 24])[0];
+    const drawn = between(kai, omar);
     // Omar's covers its edge. That is how the drawing would have it, too.
-    expect(consultLine(kai, omar, [name(kai, 165), name(omar, 175), name(nora, 60)], px)).toEqual(drawn);
+    expect(between(kai, omar, [name(kai, 165), name(omar, 175), name(nora, 60)], px)).toEqual(drawn);
     // Selected, Kai's is wider. The next gap is between it and Nora's.
     const names = [name(kai, 222), name(omar, 175), name(nora, 60)];
-    const { path, bubble } = consultLine(kai, omar, names, px);
+    const { path, bubble } = between(kai, omar, names, px);
     expect(bubble[0]).toBe(drawn.bubble[0]);
     expect(bubble[1]).toBeCloseTo(Math.min(names[0][1], names[1][1]) - 9 * px, 9);
     expect(bubble[1] - 9 * px).toBeGreaterThan(names[2][3]);
@@ -240,11 +244,11 @@ describe('a question', () => {
     for (let round = 0; round < 400; round++) {
       const px = 1 + rnd();
       const names = Array.from({ length: Math.floor(rnd() * 12) }, (): Box => {
-        const [w, h] = [20 + rnd() * 200, 10 + rnd() * 20];
-        return nameBox([rnd() * 400 - 200, rnd() * -300 + 20], w * px, h * px);
+        const size = [20 + rnd() * 200, 10 + rnd() * 20] as const;
+        return nameBoxes(person('kai'), [rnd() * 400 - 200, rnd() * -300 + 20], px, size)[0];
       });
       const free = (y: number, room: number) => names.every(([left, top, right, bottom]) => left >= room * px || right <= -room * px || top >= y + room * px - 1e-9 || bottom <= y - room * px + 1e-9);
-      const { bubble } = consultLine([-50, 0], [50, 0], names, px);
+      const { bubble } = between([-50, 0], [50, 0], names, px);
       if (free(-14, 6)) {
         seen.stays++;
         if (bubble[1] !== -14) mistakes.push(`${round}: left its place`);

@@ -250,11 +250,11 @@
   padding: 0;
 }
 /* Small, the chips of the board and the sandbox have no room side by side: each steps aside. */
-.floor-overlay[data-tight] .floor-chip[data-kind='SPRINT_BOARD'] {
+.floor-overlay[data-view='iso'][data-tight] .floor-chip[data-kind='SPRINT_BOARD'] {
   transform: translate(-95%, -50%) scale(var(--floor-label-scale));
   transform-origin: 95% 50%;
 }
-.floor-overlay[data-tight] .floor-chip[data-kind='SANDBOX'] {
+.floor-overlay[data-view='iso'][data-tight] .floor-chip[data-kind='SANDBOX'] {
   transform: translate(-10%, -50%) scale(var(--floor-label-scale));
   transform-origin: 10% 50%;
 }

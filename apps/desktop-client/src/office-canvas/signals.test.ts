@@ -12,7 +12,7 @@ import { random, repoFile } from './testing';
 
 /** The artboard's team. These are like this and everybody else is idle. */
 function office(states: Readonly<Record<string, VisibleState>> = {}, over: Partial<FloorModel> = {}): FloorModel {
-  const model = floorModel(officeScene('done'), { mode: 'day', selectedId: null, reducedMotion: false });
+  const model = floorModel(officeScene('done'), { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false });
   return { ...model, runnersBusy: 0, people: model.people.map((p) => ({ ...p, state: states[p.id] ?? 'idle' })), ...over };
 }
 

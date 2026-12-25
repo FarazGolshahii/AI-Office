@@ -6,11 +6,11 @@ import type { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES, type VisibleState } from '../../design/status';
 import { floorLayout } from '../fixtures';
-import { PAPERS_MAX, type DeskModel } from '../floorModel';
+import type { DeskModel } from '../floorModel';
 import type { FloorMode } from '../palette';
 import { project } from '../projection';
 import { artboardParts, ROOM_THINGS, type ArtboardParts } from '../testing';
-import { Workplace, deskPictures } from './desks';
+import { deskPictures, PAPERS_MAX, Workplace } from './desks';
 import { difference, moved, NONE, paintedBy, printsOf, shapesOf, shownBy, type Shape } from './testing';
 
 const MODES: readonly FloorMode[] = ['day', 'night'];
@@ -71,7 +71,7 @@ describe.each(MODES)('a workplace by %s', (mode) => {
   it(`piles up papers, ${PAPERS_MAX} at most`, () => {
     const sheets = (papers: number) => shownBy(place(deskOf(0, 'working', papers)).desk.node, shapes).length - shownBy(place(deskOf(0, 'working')).desk.node, shapes).length;
     // Three faces each.
-    expect([1, 2, 3, PAPERS_MAX].map(sheets)).toEqual([3, 6, 9, 3 * PAPERS_MAX]);
+    expect([1, 2, 3, PAPERS_MAX, PAPERS_MAX + 1, 20].map(sheets)).toEqual([3, 6, 9, 3 * PAPERS_MAX, 3 * PAPERS_MAX, 3 * PAPERS_MAX]);
     // The artboard draws up to three.
     expect(live.queue.ravi).toBe(3);
     expect(prints.pieces(`papers-${PAPERS_MAX + 1}`)).toEqual([]);

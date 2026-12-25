@@ -52,14 +52,17 @@ interface Active extends Walker {
 
 const BUG_REPORTS: readonly (string | null)[] = ['QA_REJECT', 'REWORK_REQUESTED'];
 
-/**
- * The packet's colour: a bug report is red, an escalation violet (`--decision`), the rest blue
- * (`--action`).
- */
-export function packetColour(walk: Pick<WalkInfo, 'handoffType' | 'escalation'>): string {
-  if (walk.escalation) return '#7445D6';
-  return BUG_REPORTS.includes(walk.handoffType) ? '#E5484D' : '#2F55D4';
+/** What is in a packet, by the names of its colours: bad news, something to decide, or work. */
+export type PacketTone = 'error' | 'decision' | 'action';
+type Packet = Pick<WalkInfo, 'handoffType' | 'escalation'>;
+const PACKETS: Readonly<Record<PacketTone, string>> = { error: '#E5484D', decision: '#7445D6', action: '#2F55D4' };
+
+/** A bug report is red, an escalation violet, the rest blue. */
+export function packetTone({ handoffType, escalation }: Packet): PacketTone {
+  if (escalation) return 'decision';
+  return BUG_REPORTS.includes(handoffType) ? 'error' : 'action';
 }
+export const packetColour = (packet: Packet): string => PACKETS[packetTone(packet)];
 
 export class WalkController {
   private layout: FloorLayout | null = null;
