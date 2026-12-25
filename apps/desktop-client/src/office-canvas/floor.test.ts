@@ -6,6 +6,7 @@
 import { Container, Mesh, Sprite, type MeshGeometry } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisibleState } from '../design/status';
+import { claimFrame } from '../lib/frames';
 import { Camera } from './camera';
 import { floorLayout, officeScene, type OfficeScene } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
@@ -18,7 +19,7 @@ import type { OfficeRenderer, OfficeRendererOptions, RendererState } from './ren
 import { LED_BUSY } from './scene/racks';
 import { scenePictures } from './scene/room';
 import { drawnBy, RecordingRenderer } from './scene/testing';
-import { BLINK_MS, BLINKS, PULSE_MS } from './signals';
+import { BLINK_MS, BLINKS, LED_MS, PULSE_MS } from './signals';
 import { random } from './testing';
 
 /** From one frame to the next, in ms. */
@@ -57,9 +58,10 @@ class FakeRenderer implements OfficeRenderer {
     this.stage.destroy({ children: true });
   }
 
-  /** One frame, if it was asked for. */
+  /** One frame, if it was asked for. The floor may leave it to others, and then has the next. */
   frame(): boolean {
     if (!this.wanted) return false;
+    if (this.options.givesWay?.(Date.now())) return true;
     this.wanted = false;
     if (this.options.onFrame?.(Date.now()) !== false) this.drawn++;
     this.options.onWorked?.(Date.now(), 1, !this.wanted);
@@ -658,15 +660,16 @@ describe('sleep', () => {
     }
   });
 
-  it('comes between the pulses of whoever is working', async () => {
+  it('comes between the pulses of whoever is working, and between the steps of a pulse', async () => {
     await show(but('done', { kai: 'working' }));
     renderer.wait(3 * PULSE_MS - (Date.now() % PULSE_MS) - FRAME);
     const { drawn } = renderer;
     const frames = renderer.wait(10 * PULSE_MS);
-    // A ring is there for 70 % of the time, and one more frame takes it away.
-    expect(frames / 10).toBeGreaterThan((0.7 * PULSE_MS) / FRAME - 1);
-    expect(frames / 10).toBeLessThan((0.7 * PULSE_MS) / FRAME + 2);
-    expect(renderer.drawn - drawn).toBe(frames);
+    // A ring grows in 40 steps, the quick ones two or three to a frame.
+    expect((renderer.drawn - drawn) / 10).toBeGreaterThan(20);
+    expect((renderer.drawn - drawn) / 10).toBeLessThan(35);
+    // Now and then a frame comes a few ms too early for the next step.
+    expect(frames / 10).toBeLessThan(45);
   });
 
   it('comes after the three blinks of a beacon, which stays on', async () => {
@@ -703,16 +706,89 @@ describe('sleep', () => {
   it('shows the lights of the racks as bright as they are by now', async () => {
     const floor = await show(but('done', {}, { runnersBusy: 1 }));
     const lights = () => standing().children[0].children.flatMap((part) => part.children.map((light) => light.alpha));
-    const seen = new Set<number>();
-    for (let i = 0; i < 100; i++) {
+    const seen = new Set<string>();
+    for (let i = 0; i < LED_MS / FRAME; i++) {
       renderer.wait(FRAME);
-      for (const alpha of lights()) seen.add(alpha);
+      for (const alpha of lights()) seen.add(alpha.toFixed(2));
     }
-    expect(Math.min(...seen)).toBeLessThan(0.31);
-    expect(seen.size).toBeGreaterThan(80);
+    // From bright to dark and back, by 5 % at a time.
+    expect([...seen].sort()).toEqual(Array.from({ length: 15 }, (_, i) => (0.3 + i / 20).toFixed(2)));
     floor.update(but('done', {}));
     renderer.run();
     expect(lights().every((alpha) => alpha === 1)).toBe(true);
+  });
+
+  // TC-UI-01: "Assert via CDP Performance Timeline that no main-thread JavaScript task exceeds
+  // 16.0ms", while the inspector lays out new code thirty times a second.
+  describe('gives way to whoever needs a frame', () => {
+    let turns: FrameRequestCallback[] = [];
+    beforeEach(() => {
+      vi.stubGlobal('requestAnimationFrame', (turn: FrameRequestCallback) => turns.push(turn));
+    });
+    afterEach(() => {
+      turns = [];
+      vi.unstubAllGlobals();
+    });
+
+    /** The next frame, which somebody may have claimed. Gives whether the floor was drawn. */
+    function frame(claimed: boolean, claimFirst = true): boolean {
+      if (claimed) claimFrame();
+      const { drawn } = renderer;
+      vi.advanceTimersByTime(FRAME);
+      const others = () => turns.splice(0).forEach((turn) => turn(Date.now()));
+      if (claimFirst) others();
+      renderer.frame();
+      others();
+      return renderer.drawn > drawn;
+    }
+
+    for (const claimFirst of [true, false]) {
+      it(`pulses, beacons and lights take the next one, when the floor’s turn comes ${claimFirst ? 'after' : 'before'} the other’s`, async () => {
+        await show(but('done', { kai: 'working', ravi: 'error' }, { runnersBusy: 1 }));
+        renderer.run(1);
+        const drawn = Array.from({ length: 300 }, (_, i) => frame(i % 2 === 1, claimFirst));
+        expect(drawn.filter((yes, i) => yes && i % 2 === 1)).toEqual([]);
+        // The beacon blinks for 3 s, and after that no step of the others is lost.
+        const free = drawn.filter((_, i) => i % 2 === 0);
+        expect(free.slice(0, 90).every(Boolean)).toBe(true);
+        expect(free.slice(100).filter(Boolean).length).toBeGreaterThan(20);
+      });
+    }
+
+    it('and nothing waits twice, however many are claimed', async () => {
+      const floor = await show(but('done', {}));
+      renderer.run();
+      floor.update(but('done', { ravi: 'error' }));
+      renderer.run(1);
+      const drawn = Array.from({ length: 100 }, () => frame(true));
+      expect(drawn).toEqual(drawn.map((_, i) => i % 2 === 1));
+      // The same for a room: it is ready after twice as many frames at most.
+      floor.update(but('done', {}, { mode: 'night' }));
+      const { builds } = floor;
+      let frames = 0;
+      for (; floor.pending; frames++) frame(true);
+      expect([floor.builds, frames < 300]).toEqual([builds + 1, true]);
+    });
+
+    it('but news, a moving camera and people on their way do not wait', async () => {
+      const camera = new Camera();
+      const floor = await show(but('done', {}), { camera });
+      renderer.run();
+      floor.update(but('done', { kai: 'paused' }));
+      expect(frame(true)).toBe(true);
+      renderer.run();
+      floor.look((camera) => camera.step(1));
+      let moves = 0;
+      for (; moves === 0 || camera.moving; moves++) expect(frame(true)).toBe(true);
+      expect(moves).toBeGreaterThan(10);
+      renderer.run();
+      const [walk] = officeScene('live').walks;
+      floor.walk({ ...walk, startedAt: Date.now() });
+      renderer.wait(3 * FRAME);
+      let steps = 0;
+      for (; floor.walker(walk.agentId)?.phase === 'out'; steps++) expect(frame(true)).toBe(true);
+      expect(steps).toBeGreaterThan(20);
+    });
   });
 
   /** All that can be seen of a node: what is where, in which colour and how strong. */

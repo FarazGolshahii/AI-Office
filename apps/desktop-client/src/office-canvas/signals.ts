@@ -2,9 +2,10 @@
 // working, the beacon of whoever is stuck, the rack lights of running builds and the specks of a
 // packet that lands. How they look follows from the office's clock alone, and so does the next
 // moment one of them looks different. Until then no frame is drawn; in an idle office that is for
-// good. All times are in ms.
+// good. What goes on for as long as somebody works, or a build runs, changes in steps too small to
+// be seen, so that it leaves most frames to the rest of the page (TC-UI-01). All times are in ms.
 
-import { cubicBezier, EASE_EXIT, EASE_STANDARD } from './easing';
+import { bezierTime, cubicBezier, EASE_EXIT, EASE_STANDARD, STANDARD_TIME, type Easing } from './easing';
 import type { FloorModel } from './floorModel';
 
 /**
@@ -39,10 +40,31 @@ const STILL: Ring = { width: 5, opacity: 0.18 };
 const NO_RING: Ring = { width: 0, opacity: 0 };
 
 /** `ease-in-out` */
-const EASE_IN_OUT = cubicBezier(0.42, 0, 0.58, 1);
+const IN_OUT = [0.42, 0, 0.58, 1] as const;
+const EASE_IN_OUT = cubicBezier(...IN_OUT);
+const IN_OUT_TIME = bezierTime(...IN_OUT);
 
-/** How bright a light is when `share` of a blink is over: down to `low` in the middle, and back. */
-const blink = (share: number, low: number) => 1 - (1 - low) * EASE_IN_OUT(1 - Math.abs(2 * share - 1));
+/**
+ * When something changes that goes its way in so many steps: halfway from the place of one to that
+ * of the next, in whole ms.
+ */
+const changes = (steps: number, ms: number, timeOf: Easing) => Array.from({ length: steps }, (_, i) => Math.round(ms * timeOf((i + 0.5) / steps)));
+
+/** A ring grows by a quarter of a px at a time. */
+const RING_STEPS = changes(40, PULSE_SEEN_MS, STANDARD_TIME);
+/** The lights of a rack get 5 % darker at a time, and then as many times brighter again. */
+const LED_DOWN = changes(14, LED_MS / 2, IN_OUT_TIME);
+const LED_STEPS = [...LED_DOWN, ...LED_DOWN.map((ms) => LED_MS - ms).reverse()];
+
+/** How many of these steps are over by `now`, and when the next one is. They return every `period`. */
+function stepAt(now: number, steps: readonly number[], period: number): { step: number; due: number } {
+  const since = now % period;
+  const step = steps.filter((ms) => ms <= since).length;
+  return { step, due: now - since + (step < steps.length ? steps[step] : period + steps[0]) };
+}
+
+/** How bright a beacon is when `share` of a blink is over: least in the middle. */
+const blink = (share: number) => 1 - (1 - BEACON_LOW) * EASE_IN_OUT(1 - Math.abs(2 * share - 1));
 
 /**
  * The specks of a landing packet when `share` of the burst is over: how far they are on their way,
@@ -79,7 +101,7 @@ export class Signals {
 
   /**
    * Works out how everything looks at `now`. Gives when something looks different next: `now` while
-   * anything moves, `Infinity` if nothing will.
+   * a beacon blinks, `Infinity` if nothing will.
    */
   update(now: number): number {
     this.now = now;
@@ -89,14 +111,16 @@ export class Signals {
 
     let due = Infinity;
     if (this.building) {
-      this.leds = blink((now % LED_MS) / LED_MS, LED_LOW);
-      due = now;
+      const next = stepAt(now, LED_STEPS, LED_MS);
+      const dark = Math.min(next.step, LED_STEPS.length - next.step) / LED_DOWN.length;
+      this.leds = 1 - (1 - LED_LOW) * dark;
+      due = next.due;
     }
     if (this.working) {
-      const since = now % PULSE_MS;
-      const share = EASE_STANDARD(since / PULSE_SEEN_MS);
-      this.ring = { width: PULSE.width * share, opacity: PULSE.opacity * (1 - share) };
-      due = Math.min(due, since < PULSE_SEEN_MS ? now : now - since + PULSE_MS);
+      const next = stepAt(now, RING_STEPS, PULSE_MS);
+      const share = next.step / RING_STEPS.length;
+      this.ring = next.step === 0 ? NO_RING : { width: PULSE.width * share, opacity: PULSE.opacity * (1 - share) };
+      due = Math.min(due, next.due);
     }
     for (const [id, start] of this.stuck) {
       // Done, or the clock was set back: then nobody waits until it is there again.
@@ -109,7 +133,7 @@ export class Signals {
   /** How bright somebody's beacon is, 0 … 1. */
   beacon(id: string): number {
     const since = this.now - (this.stuck.get(id) ?? -Infinity);
-    return since < 0 || since >= BLINKS * BLINK_MS ? 1 : blink((since % BLINK_MS) / BLINK_MS, BEACON_LOW);
+    return since < 0 || since >= BLINKS * BLINK_MS ? 1 : blink((since % BLINK_MS) / BLINK_MS);
   }
 
   /**
@@ -123,6 +147,9 @@ export class Signals {
   }
 }
 
+/** What is due sooner than this is due with the next frame. */
+const FRAME_MS = 1000 / 60;
+
 /**
  * Wakes the floor for its next frame. There is a frame to come, or one timer, or in an idle office
  * neither.
@@ -133,12 +160,12 @@ export class SignalTicker {
   constructor(private readonly requestFrame: () => void) {}
 
   /**
-   * The next frame is due in `ms`: 0 is as soon as there can be one, `Infinity` never. This
-   * replaces what was said before.
+   * Something is due in `ms`: 0 is as soon as there can be a frame, `Infinity` never. This replaces
+   * what was said before.
    */
   next(ms: number): void {
     clearTimeout(this.timer);
-    if (ms <= 0) this.requestFrame();
+    if (ms < FRAME_MS) this.requestFrame();
     else if (ms < Infinity) this.timer = setTimeout(this.requestFrame, ms);
   }
 }

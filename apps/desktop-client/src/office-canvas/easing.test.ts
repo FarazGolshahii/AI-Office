@@ -2,7 +2,7 @@
 // Motion the canvas draws itself must feel like the CSS motion around it (plan §1.2).
 
 import { describe, expect, it } from 'vitest';
-import { cubicBezier, EASE_EXIT, EASE_STANDARD, EASE_ZOOM } from './easing';
+import { bezierTime, cubicBezier, EASE_EXIT, EASE_STANDARD, EASE_ZOOM, STANDARD_TIME } from './easing';
 import { repoFile } from './testing';
 
 /** The first four numbers of the `cubic-bezier()` that follows `before` in a file. */
@@ -33,6 +33,17 @@ describe('cubicBezier', () => {
         expect(v).toBeGreaterThanOrEqual(last);
         last = v;
       }
+    }
+  });
+
+  it('can be asked the other way round: when is it so far on its way?', () => {
+    const inOut = [0.42, 0, 0.58, 1] as const;
+    for (const [ease, timeOf] of [
+      [EASE_STANDARD, STANDARD_TIME],
+      [cubicBezier(...inOut), bezierTime(...inOut)],
+    ]) {
+      for (let way = 0; way <= 1; way += 0.01) expect(ease(timeOf(way))).toBeCloseTo(way, 6);
+      expect([timeOf(0), timeOf(1)]).toEqual([0, 1]);
     }
   });
 

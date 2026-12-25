@@ -320,6 +320,44 @@ describe('the loop', () => {
     expect(app.drawn).toBe(3);
   });
 
+  // TC-UI-01: now and then the rest of the page needs a whole frame.
+  it('leaves a frame to others and takes the next one, however soon that comes', async () => {
+    let way = false;
+    const taken: number[] = [];
+    const worked: [number, boolean][] = [];
+    const { renderer, app } = await started({
+      givesWay: () => way,
+      onFrame: (now) => void taken.push(now),
+      onWorked: (now, _, last) => worked.push([now, last]),
+    });
+    browser.settle(0);
+    [taken.length, worked.length, app.drawn] = [0, 0, 0];
+    renderer.requestRender();
+    way = true;
+    browser.frame(1000);
+    // Nobody has to ask again.
+    expect([taken, app.drawn, browser.frames.size]).toEqual([[], 0, 1]);
+    way = false;
+    browser.frame(1004);
+    expect([taken, app.drawn, browser.frames.size]).toEqual([[1004], 1, 0]);
+    // The one after it is not so soon.
+    renderer.requestRender();
+    browser.frame(1008);
+    expect(taken).toEqual([1004]);
+    browser.frame(1021);
+    expect(taken).toEqual([1004, 1021]);
+    expect(worked).toEqual([
+      [1000, true],
+      [1004, true],
+      [1021, true],
+    ]);
+    // An emptied canvas cannot wait.
+    way = true;
+    size(700, 500);
+    for (const fit of browser.observers) fit();
+    expect(app.drawn).toBe(3);
+  });
+
   it('goes on for a frame that is asked for during a frame', async () => {
     let more = 0;
     const { renderer, app } = await started({ onFrame: () => void (more-- > 0 && renderer.requestRender()) });

@@ -166,6 +166,46 @@ test('runs one loop for everything that moves, and none between two pulses', asy
   expect(await framesAskedFor(page, 60)).toBe(0);
 });
 
+// TC-UI-01: while the inspector lays out new code, a frame has no room for anything else.
+test('draws no pulse in a frame that somebody else has claimed', async ({ page }) => {
+  await countGpu(page);
+  await openFloor(page);
+  await choose(page, 'Scene', 'Live');
+  await choose(page, 'Builds running', '0');
+  await page.waitForTimeout(3500);
+  await page.addScriptTag({ type: 'module', content: "import { claimFrame } from '/src/lib/frames.ts'; window.claimFrame = claimFrame;" });
+  const { claimed, drawn } = await page.evaluate(async (ms) => {
+    const { claimFrame } = window as unknown as { claimFrame: () => void };
+    const claimed: number[] = [];
+    const drawn: number[] = [];
+    let { draws } = window.__gpu();
+    let frame = 0;
+    /** Whether anything was drawn in the last frame, if this is the first to run in each. */
+    const next = async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+      const before = draws;
+      ({ draws } = window.__gpu());
+      return draws > before;
+    };
+    // It is the first from the moment the floor sleeps, because that asks for its frames later.
+    for (let still = 0; still < 5; ) still = (await next()) ? 0 : still + 1;
+    for (const end = performance.now() + ms; performance.now() < end; ) {
+      if (await next()) drawn.push(frame);
+      frame++;
+      // When the frame is over, and never two in a row.
+      setTimeout(() => {
+        if (claimed[claimed.length - 1] === frame) return;
+        claimed.push(frame + 1);
+        claimFrame();
+      });
+    }
+    return { claimed, drawn };
+  }, 3 * PULSE_MS);
+  expect(claimed.length).toBeGreaterThan(5);
+  expect(drawn.length).toBeGreaterThan(5);
+  expect(drawn.filter((frame) => claimed.includes(frame))).toEqual([]);
+});
+
 // Plan P3.3: "Static geometry is cached and NOT redrawn every animation frame."
 test('draws the room from one texture: a move of the camera sends nothing to the graphics card', async ({ page }) => {
   const counts = await countGpu(page);

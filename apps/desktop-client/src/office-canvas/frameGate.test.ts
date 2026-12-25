@@ -17,7 +17,8 @@ function minute(hz: number, jitter = 0): { fps: number; dropped: number; longest
   let longest = 0;
   for (let i = 0; i < count; i++) {
     const now = 5000 + (i * 1000) / hz + (rnd() - 0.5) * 2 * jitter;
-    if (!gate.pass(now)) continue;
+    if (!gate.open(now)) continue;
+    gate.pass(now);
     if (drawn) longest = Math.max(longest, now - last);
     last = now;
     drawn++;
@@ -39,9 +40,25 @@ describe('FrameGate', () => {
     expect(longest).toBeLessThan(1000 / 60 + 1000 / hz + 1e-6);
   });
 
+  /** Whether each of these frames is drawn. */
+  const drawn = (gate: FrameGate, ...frames: number[]) =>
+    frames.map((now) => {
+      const open = gate.open(now);
+      if (open) gate.pass(now);
+      return open;
+    });
+
   it('draws at once after a rest, and starts its beat there', () => {
     const gate = new FrameGate();
-    expect([gate.pass(0), gate.pass(8.3), gate.pass(16.7)]).toEqual([true, false, true]);
-    expect([gate.pass(10_000), gate.pass(10_008.3), gate.pass(10_016.7)]).toEqual([true, false, true]);
+    expect(drawn(gate, 0, 8.3, 16.7)).toEqual([true, false, true]);
+    expect(drawn(gate, 10_000, 10_008.3, 10_016.7)).toEqual([true, false, true]);
+  });
+
+  it('keeps open while nothing is drawn, and then to the beat it had', () => {
+    const gate = new FrameGate();
+    gate.pass(0);
+    // Its time has come, but the frame is left to others. The next one is there after 4 ms.
+    expect([gate.open(16.7), gate.open(16.7)]).toEqual([true, true]);
+    expect(drawn(gate, 20.7, 24.7, 33.3)).toEqual([true, false, true]);
   });
 });

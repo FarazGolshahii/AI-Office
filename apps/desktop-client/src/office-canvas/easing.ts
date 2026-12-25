@@ -22,8 +22,17 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): Eas
   };
 }
 
+/**
+ * The same curve the other way round: maps progress in space to progress in time. It has to rise
+ * all the way.
+ */
+export const bezierTime = (x1: number, y1: number, x2: number, y2: number): Easing => cubicBezier(y1, x1, y2, x2);
+
+const STANDARD = [0.2, 0, 0, 1] as const;
 /** `--ease-standard`: things that arrive or move. */
-export const EASE_STANDARD = cubicBezier(0.2, 0, 0, 1);
+export const EASE_STANDARD = cubicBezier(...STANDARD);
+/** How much of the time is over when they are so far on their way. */
+export const STANDARD_TIME = bezierTime(...STANDARD);
 /** `--ease-exit`: things that leave. */
 export const EASE_EXIT = cubicBezier(0.4, 0, 1, 1);
 /** Main's zoom buttons. */

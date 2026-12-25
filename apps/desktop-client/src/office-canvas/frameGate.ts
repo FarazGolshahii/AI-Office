@@ -8,12 +8,15 @@ const EARLY = 2;
 export class FrameGate {
   private due = 0;
 
-  /** Whether to draw the frame that begins at `now`, in ms. */
-  pass(now: number): boolean {
+  /** Whether it is time for the frame that begins at `now`, in ms. */
+  open(now: number): boolean {
+    return this.due - now <= EARLY;
+  }
+
+  /** That frame is drawn. Until then the gate stays open. */
+  pass(now: number): void {
     const early = this.due - now;
-    if (early > EARLY) return false;
     // A little late: the next frame keeps to the beat. Early or very late: the beat starts from here.
     this.due = early <= 0 && early > -PERIOD ? this.due + PERIOD : now + PERIOD;
-    return true;
   }
 }

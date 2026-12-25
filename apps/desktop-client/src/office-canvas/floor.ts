@@ -4,6 +4,7 @@
 
 import { Container } from 'pixi.js';
 import type { WalkInfo } from '../data/state';
+import { frameClaimed } from '../lib/frames';
 import type { FloorLayout } from '../protocol';
 import type { Camera } from './camera';
 import type { FloorModel } from './floorModel';
@@ -96,8 +97,11 @@ class Floor implements FloorView {
   private changed = false;
   private readonly clock: () => number;
   private time = 0;
-  /** Until when the picture stays as it is, if nothing happens. */
+  /** Until when the picture stays as it is, if nothing happens, and until when nobody moves. */
   private due = Infinity;
+  private still = Infinity;
+  /** Whether the last frame was left to somebody else. */
+  private waited = false;
   private density = 1;
   /** Which build of the room is on the floor. */
   private arranged = 0;
@@ -113,6 +117,7 @@ class Floor implements FloorView {
     this.renderer = createOfficeRenderer(container, {
       preference,
       onFrame: (now) => this.frame(now),
+      givesWay: (now) => this.givesWay(now),
       onResize: (width, height, density) => {
         this.camera.resize(width, height);
         this.density = density;
@@ -205,6 +210,16 @@ class Floor implements FloorView {
     this.ticker.next(0);
   }
 
+  /**
+   * Whether to leave this frame to a part of the page that needs all of it (TC-UI-01). What pulses
+   * or blinks can wait for the next one, and so can the baking of a new room. News, people on their
+   * way and a moving camera do not wait, and nothing waits twice.
+   */
+  private givesWay(now: number): boolean {
+    this.waited = !this.waited && !this.changed && !this.camera.moving && this.clock() < this.still && frameClaimed(now);
+    return this.waited;
+  }
+
   /** Works out what the floor looks like now. False if that is what it looked like before. */
   private frame(now: number): boolean {
     let { changed } = this;
@@ -228,7 +243,9 @@ class Floor implements FloorView {
       this.show(this.model, time);
     }
     changed = this.camera.tick(now) || changed;
-    this.due = Math.min(this.signals.update(time), this.people.update(time));
+    const signals = this.signals.update(time);
+    this.still = this.people.update(time);
+    this.due = Math.min(signals, this.still);
     this.scene.setBrightness(this.signals.leds);
     this.scene.prints.setScale(this.camera.scale * this.density);
     this.world.position.set(this.camera.x, this.camera.y);

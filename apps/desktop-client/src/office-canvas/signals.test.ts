@@ -45,7 +45,33 @@ function animation(artboard: string, name: string) {
 }
 
 /** Both work out their curves by approximation. */
-const differ = (a: number, b: number) => Math.abs(a - b) > 1e-6;
+const differ = (a: number, b: number, by = 0) => Math.abs(a - b) > by + 1e-6;
+/**
+ * How far off a signal may be that changes in steps: half a step, and as far as it gets in half a
+ * ms.
+ */
+const RING_OFF = 1 / 80 + 0.002;
+const LED_OFF = 0.7 / 28 + 0.001;
+
+/**
+ * Goes through the first `ms` one by one and gives those in which something looks different. That
+ * has to be each time when it was announced, and only then.
+ */
+function changesOf(signals: Signals, ms: number, look: () => unknown): number[] {
+  const [found, wrong]: number[][] = [[], []];
+  let [before, due] = ['', 0];
+  for (let now = 0; now < ms; now++) {
+    const next = signals.update(now);
+    const seen = JSON.stringify(look());
+    if (seen !== before) found.push(now);
+    if ((seen !== before) !== (now === due)) wrong.push(now);
+    [before, due] = [seen, next];
+  }
+  expect(wrong).toEqual([]);
+  return found;
+}
+/** How many frames it takes to draw these, on a screen that has 60 a second. */
+const framesFor = (changes: readonly number[]) => new Set(changes.map((ms) => Math.ceil(ms / (1000 / 60)))).size;
 /** The last dark moments of a light that is sampled every ms: after each it gets brighter again. */
 function flashes(levels: readonly number[]): number[] {
   let fading = false;
@@ -67,17 +93,26 @@ describe('the pulse of whoever is working', () => {
     const signals = new Signals();
     signals.show(office({ omar: 'working' }), 0);
     const wrong: string[] = [];
-    let seen = 0;
     for (let now = 0; now < 3 * PULSE_MS; now++) {
       signals.update(now);
       const { width, opacity } = signals.ring;
       const [, , , spread, , , , alpha] = pulse.at(now);
-      if (opacity > 0) seen++;
-      // Once it has faded its width does not matter.
-      if (differ(opacity, alpha) || (opacity > 0 && differ(width, spread))) wrong.push(`${now}: ${width} px ${opacity}, not ${spread} px ${alpha}`);
+      // As long as it has no width to speak of, and once it has faded, there is nothing to be seen.
+      const none = differ(spread, 0, 10 * RING_OFF) && differ(alpha, 0, 0.45 * RING_OFF);
+      if (opacity > 0 ? differ(opacity, alpha, 0.45 * RING_OFF) || differ(width, spread, 10 * RING_OFF) : none) wrong.push(`${now}: ${width} px ${opacity}, not ${spread} px ${alpha}`);
     }
     expect(wrong).toEqual([]);
-    expect(seen).toBe(3 * 1120);
+  });
+
+  // TC-UI-01: people work all the time, and the page has other things to do than to draw that.
+  it('grows by a quarter of a px at a time, which takes less than half of the frames', () => {
+    const signals = new Signals();
+    signals.show(office({ omar: 'working' }), 0);
+    const changes = changesOf(signals, 3 * PULSE_MS, () => (signals.ring.opacity > 0 ? signals.ring : null));
+    const widths = changes.slice(1, 41).map((now) => (signals.update(now), signals.ring.width));
+    expect(widths).toEqual(Array.from({ length: 40 }, (_, i) => expect.closeTo((i + 1) / 4, 9)));
+    expect(changes).toHaveLength(1 + 3 * 40);
+    expect(framesFor(changes) / 3).toBeLessThan(0.5 * (1120 / 16.7));
   });
 
   it('is there while anybody works, and only then', () => {
@@ -180,9 +215,15 @@ describe('the lights of the racks', () => {
     signals.show(office({}, { runnersBusy: 1 }), 0);
     const wrong: number[] = [];
     for (let now = 0; now < 3 * LED_MS; now++) {
-      if (signals.update(now) !== now || differ(signals.leds, led.at(now)[0])) wrong.push(now);
+      signals.update(now);
+      if (differ(signals.leds, led.at(now)[0], LED_OFF)) wrong.push(now);
     }
     expect(wrong).toEqual([]);
+    // Dark and bright come all the way.
+    const changes = changesOf(signals, 3 * LED_MS, () => signals.leds);
+    const levels = new Set(changes.map((now) => (signals.update(now), +signals.leds.toFixed(9))));
+    expect([Math.min(...levels), Math.max(...levels), levels.size]).toEqual([0.3, 1, 15]);
+    expect(changes).toHaveLength(1 + 3 * 28);
     signals.show(office(), 700);
     expect([signals.update(700), signals.leds]).toEqual([Infinity, 1]);
   });
@@ -302,18 +343,17 @@ describe('sleep', () => {
     expect(floor.run(48)).toBe(3);
   });
 
-  it('comes between two pulses: every 1.6 s, for the 30 % of it in which no ring is to be seen', () => {
+  it('comes between two pulses, every 1.6 s, and again and again while a ring grows', () => {
     const floor = new TinyFloor();
     floor.show(office({ kai: 'working' }));
     // Up to the last frame before the next pulse.
     floor.run(PULSE_MS - 16);
     for (let n = 0; n < 5; n++) {
-      const from = Date.now();
       const frames = floor.run(PULSE_MS);
-      expect(frames).toBeGreaterThanOrEqual((0.7 * PULSE_MS) / 16);
-      expect(frames).toBeLessThanOrEqual((0.7 * PULSE_MS) / 16 + 2);
-      // The last of them takes the ring away.
-      expect(floor.frames[floor.frames.length - 1]).toBeGreaterThanOrEqual(from + 0.7 * PULSE_MS);
+      expect(frames).toBeGreaterThan(20);
+      expect(frames).toBeLessThan(35);
+      // The last of them takes the ring away, and then there is none for 40 % of the time.
+      expect(Date.now() - floor.frames[floor.frames.length - 1]).toBeGreaterThan(0.4 * PULSE_MS);
       expect([floor.signals.ring.opacity, vi.getTimerCount()]).toEqual([0, 1]);
     }
   });
@@ -330,7 +370,7 @@ describe('sleep', () => {
   it('waits for the last build, and for nothing else on the racks', () => {
     const floor = new TinyFloor();
     floor.show(office({}, { runnersBusy: 2 }));
-    expect(floor.run(1600)).toBe(100);
+    expect(floor.run(10 * LED_MS)).toBe(1 + 10 * 28);
     floor.show(office({}, { runnersBusy: 0 }));
     expect([floor.run(10_000), floor.signals.leds, vi.getTimerCount()]).toEqual([1, 1, 0]);
   });
@@ -369,6 +409,10 @@ describe('SignalTicker', () => {
   it('asks for one frame when it is due, and what it was told last counts', () => {
     const requestFrame = vi.fn();
     const ticker = new SignalTicker(requestFrame);
+    // The next frame is there in time for this: no timer could be more exact.
+    ticker.next(16);
+    expect([requestFrame.mock.calls.length, vi.getTimerCount()]).toEqual([1, 0]);
+    requestFrame.mockClear();
     ticker.next(300);
     ticker.next(500);
     vi.advanceTimersByTime(499);

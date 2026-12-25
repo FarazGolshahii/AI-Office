@@ -21,6 +21,11 @@ export interface OfficeRendererOptions {
    */
   onFrame?: (now: number) => boolean | void;
   /**
+   * Asked before each frame of the loop, with the time it began. `true` leaves the frame to the rest
+   * of the page: the next one is taken instead, however soon that comes.
+   */
+  givesWay?: (now: number) => boolean;
+  /**
    * The container's size in CSS px and the canvas px for each of them, before the first frame and
    * after every change.
    */
@@ -33,7 +38,7 @@ export interface OfficeRendererOptions {
   onFailed?: (error: unknown) => void;
   /**
    * After each frame of the loop: when it began, how many ms of the page's time it took, and
-   * whether the loop rests now.
+   * whether the loop rests now. It also rests in a frame that is left to others.
    */
   onWorked?: (now: number, ms: number, last: boolean) => void;
 }
@@ -185,10 +190,14 @@ class PixiHost implements OfficeRenderer {
   private readonly tick = (ticker: Ticker): void => {
     // `lastTime` is still the one before: PixiJS moves it on after the listeners.
     const now = ticker.lastTime + ticker.elapsedMS;
-    if (this.gate.pass(now)) {
+    if (this.gate.open(now)) {
       const since = performance.now();
-      this.draw(now);
-      this.options.onWorked?.(now, performance.now() - since, !this.requested);
+      const left = this.options.givesWay?.(now) ?? false;
+      if (!left) {
+        this.gate.pass(now);
+        this.draw(now);
+      }
+      this.options.onWorked?.(now, performance.now() - since, left || !this.requested);
     }
     if (!this.requested) ticker.stop();
   };
