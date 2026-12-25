@@ -171,6 +171,9 @@ function show(office: () => OfficeData) {
   return { camera, overlay, layer, buttons, button, place, nameOver, model, select, setNow, walkers, lookedFor, asked };
 }
 
+/** Whether these are the very same elements, in the same order. */
+const same = (a: readonly Element[], b: readonly Element[]) => a.length === b.length && a.every((el, i) => el === b[i]);
+
 /** How far an element is moved by its transform, which jsdom does not read. */
 function matrixOf(el: HTMLElement): { e: number; f: number } {
   const [, e, f] = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\)$/.exec(el.style.transform) ?? [];
@@ -265,10 +268,46 @@ describe('names and chips', () => {
     expect(nameOf(button('Kai'))).toBe('Kai TSK-7 needs you, Frontend, Needs you. TSK-7 · blocked. Show in the inspector');
     setOffice(reconcile(officeScene('tap', 8, NOW), { key: 'id', merge: false }));
     expect(nameOf(button('Kai'))).toBe('Kai Paused for you, Frontend, Waiting. Paused · waiting for you. Show in the inspector');
-    expect(buttons()).toEqual(before);
+    expect(same(buttons(), before)).toBe(true);
     expect(document.activeElement).toBe(button('Kai'));
     const kai = model().people.find((p) => p.id === 'kai')!;
     expect(nameOver('Kai')).toBe(place(nameAt(headOf(kai, undefined))));
+  });
+
+  // An element that is taken out of the page and put back loses the focus, and nobody hears of it.
+  it('keep the focus whatever comes and goes around them at once', () => {
+    const full = officeScene('live', 8, NOW);
+    const without = (...ids: string[]) => ({
+      ...full,
+      layout: { ...full.layout, desk_slots: full.layout.desk_slots.map((s) => (ids.includes(s.agent_id ?? '') ? { ...s, agent_id: null } : s)) },
+      agents: Object.fromEntries(Object.entries(full.agents).filter(([id]) => !ids.includes(id))),
+    });
+    const [office, setOffice] = createSignal<OfficeData>(full);
+    const { button, buttons, walkers, overlay, layer } = show(office);
+    // Whoever is alone between two others, and each of two neighbours.
+    const others = { Omar: ['nora', 'lena'], Kai: ['theo', 'ravi'], Ravi: ['kai', 'mia'], Mia: ['ravi', 'sara'] };
+    for (const [name, around] of Object.entries(others)) {
+      const el = button(name);
+      el.focus();
+      const steps: [string, () => void][] = [
+        ['they go', () => setOffice(without(...around))],
+        ['they come', () => setOffice(full)],
+        ['their tasks go', () => setOffice({ ...full, tasks: {} })],
+        ['their tasks come', () => setOffice(full)],
+        ['all set out', () => ['omar', 'lena', 'kai', 'ravi', 'mia'].forEach((id) => walkers.set(id, onTheWay(full, { walk: { ...full.walks[0], agentId: id } })))],
+        ['all are back', () => walkers.clear()],
+      ];
+      for (const [what, step] of steps) {
+        const moved = new MutationObserver(() => {});
+        moved.observe(layer, { subtree: true, childList: true });
+        step();
+        overlay.follow();
+        const out = moved.takeRecords().flatMap((r) => [...r.removedNodes]);
+        moved.disconnect();
+        expect([name, what, document.activeElement === el, out.filter((node) => node.isConnected)]).toEqual([name, what, true, []]);
+      }
+    }
+    expect(buttons()).toHaveLength(15);
   });
 
   it('hand the focus on when somebody is hired for a desk or leaves it', () => {

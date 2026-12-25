@@ -297,12 +297,26 @@ export function OverlayLayer(props: OverlayLayerProps) {
   props.ref({ follow: () => untrack(follow) });
 
   // Lines lie under everything. The Tab key goes from desk to desk as one reads them, then to
-  // whoever has none, then to the places of the office.
+  // whoever has none, then to the places of the office. What belongs to one of them is in an element
+  // of its own. In one list with all the rest, a button would be taken out of the page and put back
+  // when something comes before it and after it at once, and the focus would be gone.
   return (
     <div class="floor-overlay" data-level={level()} data-tight={tight() ? 'true' : undefined} data-hushed={hushed() ? 'true' : undefined} ref={layer}>
       <For each={[...consults().keys()]}>{(id) => <Question id={id} />}</For>
-      <For each={[...desks().keys()]}>{(id) => <Desk id={id} />}</For>
-      <For each={props.model.people.filter((p) => p.desk === null).map((p) => p.id)}>{(id) => <Name id={id} />}</For>
+      <For each={[...desks().keys()]}>
+        {(id) => (
+          <div>
+            <Desk id={id} />
+          </div>
+        )}
+      </For>
+      <For each={props.model.people.filter((p) => p.desk === null).map((p) => p.id)}>
+        {(id) => (
+          <div>
+            <Name id={id} />
+          </div>
+        )}
+      </For>
       <For each={[...spots().keys()]}>{(id) => <Place id={id} />}</For>
     </div>
   );
