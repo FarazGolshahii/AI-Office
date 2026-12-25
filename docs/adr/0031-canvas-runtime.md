@@ -1,0 +1,35 @@
+# ADR-0031: The office floor draws on demand, from baked pictures
+
+- Status: Accepted for Windows; re-measure on macOS
+- Date: 2026-12-24
+- Refs: `implementation_plan.md` P3.1, P3.3, P3.4, P3.9, P3.10; ADR-0007, ADR-0021, ADR-0027, ADR-0028; `budget-ledger.md`; code: `apps/desktop-client/src/office-canvas/`
+
+## Context
+
+The floor has to hold 60 frames a second while eight agents stream and walk, leave the main thread to the code view (no task over 16 ms, TC-UI-01), cost nothing while nobody does anything, and run under the policy of ADR-0027. PixiJS 8.23 as it comes misses this in several ways:
+
+- Its system-wide ticker never stops: 61 animation frames a second in an idle office.
+- `ticker.maxFPS = 60` gives 58 frames a second on a 60 Hz screen, because it drops every frame that comes a moment early.
+- `cacheAsTexture` keeps its multisample buffers (39 MB for the base room, whose picture needs 7) and draws the room in one task of 28–37 ms.
+- It writes code at run time (`new Function`), which the policy refuses.
+- `preference: 'webgl'` as a plain string falls back to other renderers without a word, WebGPU among them.
+
+## Decision
+
+1. **One loop, on demand.** The application's own ticker is the only source of frames; `Ticker.system` is stopped. Whatever moves asks for the next frame. Whatever moves again later sets the one timer there is. A frame whose picture would be the same is not drawn.
+2. **60 frames a second, on faster screens too.** A gate of our own takes the place of `maxFPS`: it keeps every frame of a 60 Hz screen, and about 60 of a faster one.
+3. **The office's clock decides what is seen.** Positions, pulses and beacons follow from the time alone, never from the number of frames. Skipping frames, sleeping and waking therefore change nothing. Pulses and rack lights, which go on for as long as somebody works, change in steps too small to see (a quarter of a pixel, 5 % of the light): that takes less than half the frames.
+4. **Decoration gives way.** Whoever leaves the browser a frame's worth of work claims the next frame (`src/lib/frames.ts`), as the code view does for new lines. If only signals would change in it, the floor leaves that frame out and takes the one after, whoever has claimed that. News, people on their way and a moving camera never wait.
+5. **Everything is a baked picture.** The room is one page, desks and people are another. Both are built from the shapes of Office-Iso in steps of at most about 6 ms, and a finished page replaces the old one in a single frame. A page is built again only for another room, theme or screen density, or after a lost graphics context. Glows are worked out once; there are no filters.
+6. **No generated code, no workers.** `pixi.js/unsafe-eval` (which is what makes PixiJS work *without* `unsafe-eval`) is loaded first. The floor loads no image files, so the `blob:` workers that ADR-0027 left open are not needed: the policy stays as it is.
+7. **Names, chips and buttons are HTML**, in one container that follows the camera with a single style write a frame. They work before PixiJS has loaded, and without WebGL. The name of somebody who walks has a layer to itself, moved by a `transform` and nothing else: browsers do that without working out styles or painting. With 12 people walking this takes half the time that moving the buttons themselves took.
+8. **When drawing fails.** A lost context is given back and everything is baked again. If there is none after 5 s, or no WebGL at all, the stage says so and offers to try again.
+9. **It counts itself**, in development and diagnostic builds only (`VITE_OFFICE_DIAGNOSTICS=1`): frame times, dropped frames, walks and collisions, by the places people are drawn at. `pnpm --filter desktop-client test:tc-ui-02` reads these counters.
+
+## Consequences
+
+- An idle office asks for no frame at all, and one in which people only work rests between two pulses.
+- The first frame with the floor on it compiles the one graphics program there is. That takes longer than 16 ms, once per launch, before anybody streams.
+- New things on the floor are shapes in `scene/`, baked like the rest. A filter, a second program or an image file would undo part of this decision.
+- Pages are sized for the largest zoom within a limit. With two or three wings on a sharp screen the room turns slightly soft near the largest zoom; people, desks and names stay sharp.
+- `preference: 'webgpu'` remains an option of `createFloor` (ADR-0028). No screen uses it.
