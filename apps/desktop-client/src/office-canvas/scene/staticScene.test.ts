@@ -167,6 +167,63 @@ describe('the room', () => {
     ]);
   });
 
+  it('waits out of sight until the graphics are through with it, and bakes nothing meanwhile', () => {
+    const { scene, renderer } = open();
+    const before = page(scene);
+    renderer.gl.late = 7;
+    scene.setScene(floorLayout(8), 'night', 1);
+    for (const budget of [0, 10_000]) scene.step(renderer.pixi, budget);
+    const drawn = renderer.draws.length;
+    for (let i = 0; i < 7; i++) {
+      scene.step(renderer.pixi, 10_000);
+      expect([scene.pending, scene.builds, page(scene) === before]).toEqual([true, 1, true]);
+    }
+    scene.step(renderer.pixi, 10_000);
+    expect([scene.pending, scene.builds, page(scene) === before]).toEqual([false, 2, false]);
+    expect(renderer.draws).toHaveLength(drawn);
+  });
+
+  /** How often it draws for this room when all goes well. */
+  const drawsFor = (layout: FloorLayout, mode: FloorMode) => open(layout, mode).renderer.draws.length;
+
+  it('is baked again when the graphics have lost some of it, and nobody sees the one with the fault', () => {
+    const once = drawsFor(floorLayout(8), 'night');
+    const { scene, renderer } = open();
+    const [before, drawn] = [page(scene), renderer.draws.length];
+    soft.length = 0;
+    scene.setScene(floorLayout(8), 'night', 1);
+    renderer.gl.errors = [renderer.gl.INVALID_OPERATION];
+    const pages = new Set([before]);
+    while (scene.pending) {
+      scene.step(renderer.pixi, 0);
+      pages.add(page(scene));
+    }
+    expect(scene.builds).toBe(2);
+    expect([...pages].map((p) => p.destroyed)).toEqual([true, false]);
+    expect(renderer.draws).toHaveLength(drawn + 2 * once);
+    // Of the one with the fault nothing is left: no page, no drawing, no light and no shadow.
+    const { targets, containers } = renderer.used;
+    expect(targets.filter((t) => !t.destroyed)).toHaveLength(4);
+    expect(containers.filter((c) => !c.destroyed)).toEqual([]);
+    expect(soft.filter((s) => !s.destroyed).map((s) => s === scene.back.children[0])).toEqual([true]);
+  });
+
+  it('is shown as it is when they lose something every time', () => {
+    const { scene, renderer } = open();
+    const drawn = renderer.draws.length;
+    renderer.onDraw = () => (renderer.gl.errors = [renderer.gl.INVALID_OPERATION]);
+    scene.setScene(floorLayout(8), 'night', 1);
+    settle(scene, renderer);
+    expect(scene.builds).toBe(2);
+    expect(renderer.draws).toHaveLength(drawn + 3 * drawsFor(floorLayout(8), 'night'));
+    // The next one gets as many tries, however many the last one took.
+    const next = renderer.draws.length;
+    scene.setScene(floorLayout(9), 'night', 1);
+    settle(scene, renderer);
+    expect(scene.builds).toBe(3);
+    expect(renderer.draws).toHaveLength(next + 3 * drawsFor(floorLayout(9), 'night'));
+  });
+
   /**
    * How much time each frame has until something happens in the middle of a bake, or between it and
    * the swap.

@@ -12,6 +12,14 @@ import { expect, test } from '../support/test';
 
 test.use({ launchOptions: ANY_GRAPHICS });
 
+declare global {
+  interface Window {
+    /** How many smoothed drawings were copied into their textures, and which of them gets lost. */
+    __copies: number;
+    __lost?: number;
+  }
+}
+
 /** Another page of the same app. */
 const ELSEWHERE = '/__ds/foundations';
 
@@ -353,6 +361,44 @@ test('comes back as it was after the graphics context was lost', async ({ page }
     await settled(page);
     expect(await builds(stage)).toBe(1 + i);
     expect((await stage.screenshot()).equals(before)).toBe(true);
+  }
+});
+
+// Without a graphics card, Chrome loses about one in 60,000 of the copies that smooth a drawing: while
+// the canvas is at it, something else in the browser makes the copy read from where it writes to.
+test('bakes the room again when the graphics have lost a piece of it', async ({ page }) => {
+  await page.addInitScript(() => {
+    const GL = WebGL2RenderingContext.prototype;
+    const copy = GL.blitFramebuffer;
+    window.__copies = 0;
+    GL.blitFramebuffer = function (...args) {
+      if (++window.__copies === window.__lost) this.bindFramebuffer(this.READ_FRAMEBUFFER, this.getParameter(this.DRAW_FRAMEBUFFER_BINDING));
+      copy.apply(this, args);
+    };
+  });
+  const stage = await openFloor(page);
+  await onWhite(stage);
+  const day = await stage.screenshot();
+  /** Has the room built in this light, without one of the copies. Gives how many there were. */
+  const build = async (light: 'Day' | 'Night', lost = 0) => {
+    await page.evaluate((nth) => {
+      window.__copies = 0;
+      window.__lost = nth;
+    }, lost);
+    await choose(page, 'Theme', light);
+    return page.evaluate(() => window.__copies);
+  };
+  const once = await build('Night');
+  const night = await stage.screenshot();
+  expect(once).toBeGreaterThan(20);
+  // The first piece of all, some of the room, and the last of the desks and people.
+  for (const lost of [1, 3, 4, once]) {
+    const [light, picture] = (await builds(stage)) % 2 ? (['Night', night] as const) : (['Day', day] as const);
+    const before = await builds(stage);
+    expect(await build(light, lost), `copy ${lost}`).toBe(2 * once);
+    // Nobody has seen the one with the fault.
+    expect(await builds(stage)).toBe(before + 1);
+    expect((await stage.screenshot()).equals(picture), `copy ${lost}`).toBe(true);
   }
 });
 

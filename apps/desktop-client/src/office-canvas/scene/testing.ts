@@ -326,11 +326,54 @@ export interface Draw {
   clear?: boolean;
 }
 
+/** Stands in for the part of WebGL that tells what became of a drawing. */
+export class FakeGl {
+  readonly NO_ERROR = 0;
+  readonly INVALID_OPERATION = 0x0502;
+  readonly OUT_OF_MEMORY = 0x0505;
+  readonly SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+  readonly ALREADY_SIGNALED = 0x911a;
+  readonly TIMEOUT_EXPIRED = 0x911b;
+  /** What it was asked, with everything it was given but the marks. */
+  readonly calls: string[] = [];
+  /** How often it is asked about a new mark before it has passed it. */
+  late = 0;
+  /** What went wrong since somebody last asked. */
+  errors: number[] = [];
+  /** Whether the context is gone. */
+  lost = false;
+
+  fenceSync(condition: number, flags: number): { late: number } | null {
+    this.calls.push(`fenceSync ${condition === this.SYNC_GPU_COMMANDS_COMPLETE} ${flags}`);
+    return this.lost ? null : { late: this.late };
+  }
+
+  flush(): void {
+    this.calls.push('flush');
+  }
+
+  clientWaitSync(mark: { late: number }, flags: number, timeout: number): number {
+    this.calls.push(`clientWaitSync ${flags} ${timeout}`);
+    return mark.late-- > 0 ? this.TIMEOUT_EXPIRED : this.ALREADY_SIGNALED;
+  }
+
+  deleteSync(): void {
+    this.calls.push('deleteSync');
+  }
+
+  getError(): number {
+    this.calls.push('getError');
+    return this.errors.shift() ?? this.NO_ERROR;
+  }
+}
+
 /**
  * Stands in for PixiJS's renderer, which needs a graphics card: it only writes down what it is
  * asked to draw.
  */
 export class RecordingRenderer {
+  readonly gl = new FakeGl();
+  readonly context = { webGLVersion: 2 };
   readonly draws: Draw[] = [];
   /** Called with everything that is drawn, before it is written down. */
   onDraw: (container: Container) => void = () => {};

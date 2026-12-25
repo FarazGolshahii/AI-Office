@@ -14,10 +14,14 @@ import { Bake } from './bake';
 import { BoardWall } from './boardWall';
 import type { Standing } from './depthLayer';
 import { deskPictures } from './desks';
+import { Outcome } from './outcome';
 import { Prints } from './prints';
 import { RackLeds } from './racks';
 import { roomKey, scenePictures, slabShadow, type ScenePicture } from './room';
 import { routePictures } from './routes';
+
+/** How often a room is baked at most. Then it is shown, whatever the graphics have lost of it. */
+const TRIES = 3;
 
 interface Scene {
   layout: FloorLayout;
@@ -34,8 +38,10 @@ interface Build {
   shadow: Sprite;
   /** The room, then desks and people. */
   bakes: Bake[];
-  /** Whether all of it is baked. */
-  ready: boolean;
+  /** What the graphics made of it, once all of it is baked. */
+  outcome: Outcome | null;
+  /** How often this room has been baked, with this time. */
+  tries: number;
 }
 
 export class StaticScene {
@@ -94,8 +100,9 @@ export class StaticScene {
   }
 
   /**
-   * Bakes for about `budget` ms. What is shown stays until everything new is ready, and the frame
-   * that swaps it bakes nothing: desks, people and their names are all drawn anew in it.
+   * Bakes for about `budget` ms. What is shown stays until everything new is ready and the graphics
+   * have lost nothing of it. The frame that swaps it bakes nothing: desks, people and their names are
+   * all drawn anew in it.
    */
   step(renderer: Renderer, budget: number): void {
     if (this.coming && this.coming.scene.key !== this.wanted?.key) {
@@ -104,17 +111,21 @@ export class StaticScene {
     }
     if (!this.wanted || !this.pending) return;
     if (!this.coming) {
-      const { layout, mode, density } = this.wanted;
-      const pictures = scenePictures(layout, mode);
-      const movable = [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)];
-      const bakes = [pictures, movable].map((page) => new Bake(renderer, page, density));
-      this.coming = { scene: this.wanted, pictures, shadow: slabShadow(layout, mode), bakes, ready: false };
-    } else if (this.coming.ready) {
-      this.show(this.coming);
-    } else {
+      this.coming = this.begin(renderer, this.wanted, 1);
+    } else if (!this.coming.outcome) {
       // One page after the other: `every` stops at the first that is not ready.
       const until = performance.now() + budget;
-      this.coming.ready = this.coming.bakes.every((bake) => bake.step(until - performance.now()));
+      if (this.coming.bakes.every((bake) => bake.step(until - performance.now()))) this.coming.outcome = new Outcome(renderer);
+    } else {
+      const { outcome, tries } = this.coming;
+      const well = outcome.ask();
+      if (well === undefined) return;
+      if (well || tries === TRIES) {
+        this.show(this.coming);
+      } else {
+        this.giveUp();
+        this.coming = this.begin(renderer, this.wanted, tries + 1);
+      }
     }
   }
 
@@ -126,6 +137,14 @@ export class StaticScene {
     this.shown = null;
     this.board.node.destroy();
     this.back.destroy();
+  }
+
+  private begin(renderer: Renderer, scene: Scene, tries: number): Build {
+    const { layout, mode, density } = scene;
+    const pictures = scenePictures(layout, mode);
+    const movable = [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)];
+    const bakes = [pictures, movable].map((page) => new Bake(renderer, page, density));
+    return { scene, pictures, shadow: slabShadow(layout, mode), bakes, outcome: null, tries };
   }
 
   /** Swaps every picture, old for new, between two frames. */

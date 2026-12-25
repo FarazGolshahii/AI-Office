@@ -431,13 +431,14 @@ describe('people on the floor', () => {
     const floor = await open();
     floor.update(done());
     renderer.run();
-    const { drawn } = renderer;
-    // The room is baked again. Only the frames with the news and with the new room differ from the
-    // one before.
+    const { drawn, recording } = renderer;
+    // The room is baked again, and once more, since the graphics are slow and lose a piece of it.
+    // Only the frames with the news and with the new room differ from the one before.
+    Object.assign(recording.gl, { late: 8, errors: [recording.gl.INVALID_OPERATION] });
     let ms = 0;
     const watch = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
     floor.update({ ...done(), mode: 'night' });
-    expect(renderer.run()).toBeGreaterThan(10);
+    expect(renderer.run()).toBeGreaterThan(2 * (20 + 8));
     watch.mockRestore();
     expect(renderer.drawn).toBe(drawn + 2);
   });
