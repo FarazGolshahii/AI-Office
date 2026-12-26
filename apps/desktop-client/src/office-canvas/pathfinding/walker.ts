@@ -28,8 +28,8 @@ export const STALE_MS = 30_000;
 export const LATE_MS = 1000;
 /**
  * Of many who leave together somebody sets out every so many ms: one in each frame, or several where
- * frames take longer, as without a graphics card. No more than this in one frame, because planning
- * takes time.
+ * frames keep taking longer, as without a graphics card. No more than this in one frame, because
+ * planning takes time. A single frame that is late does not count: the next would be late as well.
  */
 const TURN_MS = 1000 / 60;
 const TURNS = 4;
@@ -92,6 +92,8 @@ export class WalkController {
   private reduced = false;
   /** When the last frame was, if somebody has to wait for the next one to set out. */
   private waiting: number | null = null;
+  /** How many ms that one came after the one before, if somebody had to wait in both. */
+  private took = 0;
 
   /** `stepMs` is how long a step takes, from tile to tile. */
   constructor(private readonly stepMs = WALK_MS_PER_TILE) {}
@@ -166,7 +168,9 @@ export class WalkController {
   update(now: number, wait = false): number {
     for (const w of this.active.values()) if (!advance(w, now)) this.comeHome(w, now);
     this.forget(now);
-    const turns = this.waiting === null ? 1 : Math.min(TURNS, Math.max(1, Math.round((now - this.waiting) / TURN_MS)));
+    const took = this.waiting === null ? 0 : now - this.waiting;
+    const turns = Math.min(TURNS, Math.max(1, Math.round(Math.min(took, this.took) / TURN_MS)));
+    this.took = took;
     for (let i = 0; i < turns && !wait; i++) this.startNext(now);
     if (!this.active.size && !this.queue.length) this.table.clear();
     // Whoever could set out as well has their turn in the next frame.

@@ -185,26 +185,40 @@ describe('WalkController', () => {
     }
   });
 
-  it('plans several where frames take long, but no more than four', () => {
-    const floor = office(24);
-    const people = floor.layout.desk_slots.slice(0, 24).map((desk) => desk.id);
-    /** How many of 24 who are asked at once have set out by each frame. */
-    const outAfter = (frame: number) => {
+  describe('when many leave together', () => {
+    /** How many of 24 who are asked at once have set out by each frame, if `length` gives how many ms each took. */
+    const outAfter = (length: (frame: number) => number) => {
+      const floor = office(24);
+      const people = floor.layout.desk_slots.slice(0, 24).map((desk) => desk.id);
       const c = controller(floor);
-      people.forEach((id, i) => c.add(walkTo(id, people[(i + 5) % people.length])));
+      // All of them go far: nobody is home before the last one sets out.
+      people.forEach((id, i) => c.add(walkTo(id, people[(i + 12) % people.length])));
       const trips = new Set<object>();
+      let now = 0;
       return people.map((_, i) => {
-        c.update(i * frame);
+        if (i) now += length(i);
+        c.update(now);
         for (const { trip } of c.walkers) trips.add(trip);
         return trips.size;
       });
     };
-    expect(outAfter(FRAME)).toEqual(people.map((_, i) => i + 1));
-    // As quickly with 30 and with 15 frames a second.
-    expect(outAfter(1000 / 30).slice(0, 5)).toEqual([1, 3, 5, 7, 9]);
-    expect(outAfter(1000 / 15).slice(0, 5)).toEqual([1, 5, 9, 13, 17]);
-    // Without a graphics card there are fewer than that.
-    for (const frame of [200, 1000]) expect(outAfter(frame).slice(0, 8)).toEqual([1, 5, 9, 13, 17, 21, 24, 24]);
+
+    it('plans several in a frame where frames keep taking long, but no more than four', () => {
+      expect(outAfter(() => FRAME)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+      // As quickly with 30 and with 15 frames a second, once that is known.
+      expect(outAfter(() => 1000 / 30).slice(0, 6)).toEqual([1, 2, 4, 6, 8, 10]);
+      expect(outAfter(() => 1000 / 15).slice(0, 6)).toEqual([1, 2, 6, 10, 14, 18]);
+      // Without a graphics card there are fewer than that.
+      for (const length of [200, 1000]) expect(outAfter(() => length).slice(0, 9)).toEqual([1, 2, 6, 10, 14, 18, 22, 24, 24]);
+    });
+
+    it('plans no more than one because a single frame was late', () => {
+      for (const late of [30, 90, 400]) {
+        expect(outAfter((frame) => (frame % 3 === 2 ? late : FRAME)), `every third frame takes ${late} ms`).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+      }
+      // Of two that come late one after the other the shorter one counts.
+      expect(outAfter((frame) => [FRAME, 90, 33, FRAME][frame - 1] ?? FRAME).slice(0, 6)).toEqual([1, 2, 3, 5, 6, 7]);
+    });
   });
 
   it('starts with one again when nobody had to wait', () => {
