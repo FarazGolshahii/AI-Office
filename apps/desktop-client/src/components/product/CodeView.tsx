@@ -12,7 +12,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { rust } from '@codemirror/lang-rust';
 import { HighlightStyle, syntaxHighlighting, type LanguageSupport } from '@codemirror/language';
-import { Compartment, EditorState, type Extension, type Text, type Transaction } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { createEffect, on, onCleanup, onMount } from 'solid-js';
@@ -143,8 +143,14 @@ export function CodeView(props: CodeViewProps) {
   // document, which redraws them.
   const numbers = (): Extension => lineNumbers({ formatNumber: (n) => `${props.added ? '+' : ''}${n + firstNumber - 1}` });
   // Following keeps the newest line in view from its start, so a long line (one still being
-  // written, or the one a page opening mid-turn finds) does not pull the others sideways.
-  const toEnd = (doc: Text) => EditorView.scrollIntoView(props.wrap === false ? doc.lineAt(doc.length).from : doc.length, { y: 'end' });
+  // written, or the one a page opening mid-turn finds) does not pull the others sideways. It takes
+  // an update of its own after the one with the text: the editor cuts a place to scroll to off at
+  // the length the text had before the update. Both are measured in the same frame.
+  const follow = () => {
+    if (!view || !props.follow || !stuckToBottom) return;
+    const { doc } = view.state;
+    view.dispatch({ effects: EditorView.scrollIntoView(props.wrap === false ? doc.lineAt(doc.length).from : doc.length, { y: 'end' }) });
+  };
 
   onMount(() => {
     view = new EditorView({
@@ -192,10 +198,8 @@ export function CodeView(props: CodeViewProps) {
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
     });
-    if (props.follow) {
-      keepSelection(host.ownerDocument);
-      view.dispatch({ effects: toEnd(view.state.doc) });
-    }
+    if (props.follow) keepSelection(host.ownerDocument);
+    follow();
   });
 
   // Stream mode. Each step is parsed in a task of its own (building a transaction's state is
@@ -224,12 +228,10 @@ export function CodeView(props: CodeViewProps) {
       later();
       return;
     }
-    const last = trs[trs.length - 1].state;
-    // Scrolling is part of the same update, measured with it instead of in a frame of its own.
-    if (props.follow && stuckToBottom) trs.push(last.update({ effects: toEnd(last.doc) }));
     shownHeld = held;
     firstNumber = (held?.first ?? 0) + 1;
     view.dispatch(trs);
+    follow();
     // To lay out new lines, measure and paint them takes about as long as there is in a frame.
     fresh = true;
     claimFrame();
@@ -295,8 +297,8 @@ export function CodeView(props: CodeViewProps) {
         shown = text;
         firstNumber = first;
         if (edit) {
-          const tr = view.state.update({ changes: edit.changes });
-          view.dispatch(props.follow && stuckToBottom ? [tr, tr.state.update({ effects: toEnd(tr.state.doc) })] : [tr]);
+          view.dispatch({ changes: edit.changes });
+          follow();
         } else if (renumber) {
           view.dispatch({ effects: gutter.reconfigure(numbers()) });
         }
