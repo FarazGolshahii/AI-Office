@@ -5,7 +5,7 @@ import type { OfficeData } from '../data/state';
 import type { BoardColumn, VisibleState } from '../design/status';
 import type { Agent, DeskSlot, FloorLayout, FloorPoint } from '../protocol';
 import { agentsInOrder, boardColumn, isScrumMaster, visibleState, workTasks } from '../stores/selectors';
-import { avatarAppearance, shirtColour, shirtShades, type AvatarAppearance, type FloorMode } from './palette';
+import { shirtColour, shirtShades, spriteAppearance, type AvatarAppearance, type FloorMode } from './palette';
 
 /** The room as Office-Iso draws it, or its plan as one sees it from straight above. */
 export type FloorPerspective = 'iso' | 'plan';
@@ -105,5 +105,5 @@ function queueDepths(d: OfficeData): Map<string, number> {
 
 function lookOf(a: Pick<Agent, 'name' | 'avatar_sprite' | 'avatar_tint'>): Look {
   const shirt = shirtColour(a.avatar_tint);
-  return { ...avatarAppearance(a.name, a.avatar_sprite), shirt, ...shirtShades(shirt) };
+  return { ...spriteAppearance(a.name, a.avatar_sprite), shirt, ...shirtShades(shirt) };
 }

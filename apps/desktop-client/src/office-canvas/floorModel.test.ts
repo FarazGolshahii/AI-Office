@@ -8,7 +8,7 @@ import type { Agent, AgentState, Task, TaskStatus } from '../protocol';
 import { TASKS } from '../screens/dev/gallery-data';
 import { floorLayout, officeScene } from './fixtures';
 import { boardCounts, floorModel, type BoardCounts, type FloorSettings } from './floorModel';
-import { avatarAppearance, shirtColour, shirtShades } from './palette';
+import { avatarAppearance, shirtColour, shirtShades, spriteAppearance } from './palette';
 
 const EMPTY: BoardCounts = { backlog: 0, ready: 0, in_progress: 0, in_review: 0, blocked: 0, done: 0 };
 
@@ -96,10 +96,13 @@ describe('the people', () => {
     expect(people.map((p) => p.hired)).toEqual(people.map((p) => (p.id === 'kai' ? 4711 : officeScene('live').agents[p.id].created_at)));
   });
 
-  it('look like on the Phase 2 floor: a shirt in their tint, and skin and hair of their own', () => {
+  it('wear a shirt in their tint, and have the skin and the hair of their sprite', () => {
     const { kai } = officeScene('live').agents;
     const shirt = shirtColour(kai.avatar_tint);
-    expect(personOf(live(), 'kai')?.look).toEqual({ ...avatarAppearance(kai.name, kai.avatar_sprite), shirt, ...shirtShades(shirt) });
+    expect(personOf(live(), 'kai')?.look).toEqual({ ...spriteAppearance(kai.name, kai.avatar_sprite), shirt, ...shirtShades(shirt) });
+    // Somebody whose sprite the catalogue does not have looks like nobody else.
+    const { look } = personOf(live({ kai: { avatar_sprite: 'char_short_01' } }), 'kai')!;
+    expect(look).toEqual({ ...avatarAppearance(kai.name, 'char_short_01'), shirt, ...shirtShades(shirt) });
   });
 
   it('sit where the floor plan has them. Whoever has no place yet is not drawn', () => {

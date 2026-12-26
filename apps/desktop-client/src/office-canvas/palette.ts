@@ -493,6 +493,27 @@ const HAIR = ['#6B4226', '#1E1916', '#C9A36A', '#8A5A2B', '#17171B', '#121214', 
 const STYLES: readonly HairStyle[] = ['long', 'short', 'bun'];
 
 /**
+ * The sprite catalogue (plan P3.4): what the role templates call these ids. An agent only has the id
+ * (`avatar_config.sprite_id`).
+ */
+const SPRITES: ReadonlyMap<string, AvatarAppearance> = new Map([
+  ['char_bun_03', { skin: '#F4CFB4', hair: '#C9A36A', style: 'bun' }],
+  ['char_glasses_04', { skin: '#7A4B2E', hair: '#191313', style: 'bun' }],
+  ['char_long_01', { skin: '#F2C9A9', hair: '#6B4226', style: 'long' }],
+  ['char_long_06', { skin: '#F0C5A3', hair: '#2B2118', style: 'long' }],
+  ['char_long_08', { skin: '#E9B894', hair: '#4A2E1C', style: 'long' }],
+  ['char_short_00', { skin: '#D8A17C', hair: '#3A281C', style: 'short' }],
+  ['char_short_02', { skin: '#C48A62', hair: '#1E1916', style: 'short' }],
+  ['char_short_04', { skin: '#DFAB84', hair: '#17171B', style: 'short' }],
+  ['char_short_05', { skin: '#9A6443', hair: '#121214', style: 'short' }],
+  ['char_short_07', { skin: '#E7B98F', hair: '#8A5A2B', style: 'short' }],
+  ['char_short_09', { skin: '#C9946B', hair: '#2A1D14', style: 'short' }],
+]);
+
+/** Skin and hair of somebody: those of their sprite, or their own if the catalogue has none like it. */
+export const spriteAppearance = (name: string, spriteId: string): AvatarAppearance => SPRITES.get(spriteId) ?? avatarAppearance(name, spriteId);
+
+/**
  * Skin and hair from who the person is, not from their generated id: Kai looks the same in every
  * office.
  */

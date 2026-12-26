@@ -15,10 +15,11 @@ import {
   parseColor,
   shirtColour,
   shirtShades,
+  spriteAppearance,
   STATE_COLORS,
   type PlanPalette,
 } from './palette';
-import { artboardTables, floorArtboard, random } from './testing';
+import { artboardTables, floorArtboard, random, repoFile } from './testing';
 
 /** The artboard's colours for its HTML labels, which are not painted on the canvas. */
 const LABELS = ['tagBg', 'tagBd', 'tagFg', 'tagSh', 'selBg', 'chipBg', 'chipBd', 'chipFg', 'ink'];
@@ -148,6 +149,29 @@ describe('people', () => {
       ['A very long name that overflows thirty-two bits', 'x', '#F0C5A3', '#2B2118', 'bun'],
     ];
     for (const [name, sprite, skin, hair, style] of looks) expect(avatarAppearance(name, sprite), name).toEqual({ skin, hair, style });
+  });
+
+  // Plan P3.4: "skin, hair and style from a small sprite catalogue".
+  it('look as the role templates have their sprites, which is how Office-Iso draws them', () => {
+    const roles = ['ARCHITECT', 'BACKEND_DEV', 'DEVOPS', 'FRONTEND_DEV', 'PERF_OPTIMIZER', 'PM_ANALYST', 'QA_TESTER', 'SCRUM_MASTER', 'SECURITY_AUDITOR', 'TECH_WRITER', 'UI_DESIGNER'];
+    const drawn = new Map(Object.values(artboardTables('day').PPL).map(({ name, skin, hair, style }) => [name, { skin, hair, style }]));
+    let seen = 0;
+    for (const role of roles) {
+      const { name, avatar_config } = JSON.parse(repoFile(`crates/office-engine/templates/roles/${role}.json`)).blueprint;
+      const { skin, hair, style } = avatar_config.look;
+      // Whatever they are called: it is their sprite's.
+      for (const called of [name, 'Somebody else']) expect([role, spriteAppearance(called, avatar_config.sprite_id)]).toEqual([role, { skin, hair, style }]);
+      if (!drawn.has(name)) continue;
+      expect(drawn.get(name)).toEqual({ skin, hair, style });
+      seen++;
+    }
+    expect(seen).toBe(9);
+  });
+
+  it('look like themselves with a sprite that the catalogue does not have', () => {
+    for (const sprite of ['char_short_01', '', 'constructor', '__proto__']) {
+      for (const name of ['Kai', 'Mia']) expect(spriteAppearance(name, sprite)).toEqual(avatarAppearance(name, sprite));
+    }
   });
 
   it('always get colours that can be drawn', () => {

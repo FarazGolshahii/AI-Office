@@ -121,7 +121,7 @@ export function floorLayout(staff: number): FloorLayout {
 
 /**
  * A base floor with its furniture where `design/Office-Iso.dc.html` draws it, to lay a picture of
- * the canvas over the drawing. Two of the plants are left out: the drawing has them in other sizes.
+ * the canvas over the drawing.
  */
 export function drawnLayout(layout = floorLayout(8)): FloorLayout {
   const moved: Readonly<Record<string, Partial<Furniture>>> = {
@@ -131,8 +131,10 @@ export function drawnLayout(layout = floorLayout(8)): FloorLayout {
     sofa: { x: 1.5, y: 11.5, w: 0.8, h: 0.64 },
     lamp: { x: 0.45, y: 12.25 },
     'plant-1': { x: 2.45, y: 0.25 },
+    'plant-2': { x: 17.15, y: 0.2 },
+    'plant-3': { x: 17.15, y: 12.15 },
   };
-  const furniture = layout.furniture.filter((f) => f.id !== 'plant-2' && f.id !== 'plant-3').map((f) => ({ ...f, ...moved[f.id] }));
+  const furniture = layout.furniture.map((f) => ({ ...f, ...moved[f.id] }));
   // Left of its door the drawing has one more, narrow pane.
   return { ...layout, furniture: [...furniture, item('glass-door', 'GLASS_WALL', 13.0, 3.5, 0.9, 0.1, true)] };
 }

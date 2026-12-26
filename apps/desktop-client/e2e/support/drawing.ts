@@ -1,5 +1,5 @@
 // `design/Office-Iso.dc.html` as an SVG, drawn by the browser itself, to hold against the canvas
-// (plan P3.3 "matches Office-Iso", P3.4).
+// (plan P3.3, P3.4).
 
 import type { Locator } from '@playwright/test';
 import { Camera } from '../../src/office-canvas/camera';
@@ -17,16 +17,16 @@ interface DrawnShape extends ArtboardShape {
 const pathOf = (points: readonly Pt[]) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('');
 
 /**
- * A scene as the artboard paints it. Three things in it are the app's: how its people look, the way
- * Mia takes to Ravi, and how far she is on it `walked` ms after she got up.
+ * A scene as the artboard paints it. Three things in it are the app's: the shirts of its people, the
+ * way Mia takes to Ravi, and how far she is on it `walked` ms after she got up.
  */
 export function drawnOffice(scene: OfficeScene, theme: ArtboardTheme, selected = '', walked = 0): DrawnShape[] {
   const office = officeScene(scene);
   const { layout, people } = floorModel(office, { mode: theme, perspective: 'iso', selectedId: selected, reducedMotion: false });
-  const parts = artboardParts(scene, theme, selected, Object.fromEntries(people.map((p) => [p.id, p.look])));
+  const shirts = people.map(({ id, look: { shirt, hi, lo } }) => [id, { shirt, hi, lo }]);
+  const parts = artboardParts(scene, theme, selected, Object.fromEntries(shirts));
   const { room, route, halos, standing, mia } = artboardWalk(parts, selected);
-  // Two plants have sizes of their own in the drawing; `drawnLayout` leaves them out.
-  const things: { k: number; sh: DrawnShape[] }[] = standing.filter((_, i) => i !== 3 && i !== 4);
+  const things: { k: number; sh: DrawnShape[] }[] = [...standing];
   const marks: DrawnShape[] = [...halos];
 
   const walks = new WalkController();

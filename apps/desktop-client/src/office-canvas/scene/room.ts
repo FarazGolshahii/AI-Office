@@ -49,6 +49,8 @@ const LEAVES: readonly (readonly [number, number, number, number, 'leaf' | 'leaf
   [7, -34, 9, 12, 'leaf'],
   [0, -8, 11, 8, 'leaf2'],
 ];
+/** The drawing has two of its plants in other sizes than the first. Their pots are all the same. */
+const PLANT_SIZE: Readonly<Record<string, number>> = { 'plant-2': 0.95, 'plant-3': 1.1 };
 const LAMP_LIGHT = '#F2C45A';
 const YOUR_SCREEN = '#5F7CF0';
 const GLASS_H = 118;
@@ -192,10 +194,11 @@ const FURNITURE: Partial<Record<FurnitureKind, (f: Furniture, C: Palette, night:
 
   PLANT: (f, C) => {
     const [x, y] = middle(f);
+    const size = PLANT_SIZE[f.id] ?? 1;
     const draw = (g: Graphics) => {
       isoBox(g, { x: x - 0.22, y: y - 0.22, w: 0.44, d: 0.44, h: 20 }, C.potT, C.pot, C.potR);
       const [px, py] = project(x, y, 20);
-      for (const [dx, dy, rx, ry, leaf] of LEAVES) g.ellipse(px + dx, py + dy, rx, ry).fill(C[leaf]);
+      for (const [dx, dy, rx, ry, leaf] of LEAVES) g.ellipse(px + dx * size, py + dy * size, rx * size, ry * size).fill(C[leaf]);
     };
     return [{ id: f.id, stands: [{ x: f.x, y: f.y, w: f.w, d: f.h }], parts: [part(draw)] }];
   },
@@ -256,4 +259,3 @@ export function slabShadow(layout: FloorLayout, mode: FloorMode): Sprite {
   const { w, h } = roomSize(layout);
   return softSprite(blur(rectOutline(0.3, 0.8, w + 0.2, h - 0.2, -34), 16), getFloorPalette(mode).shadow);
 }
-

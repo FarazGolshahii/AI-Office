@@ -138,7 +138,7 @@ describe('the page of a real office', () => {
   it('holds everything there is, also in the drawing’s own room', () => {
     const pictures = scenePictures(drawnLayout(), 'day');
     expect(pictures.map((p) => p.id)).toEqual(
-      ['room', 'rack-1', 'rack-2', 'ceo-desk', 'ceo-desk-chair', 'glass-front', 'glass-side', 'shelf-1', 'shelf-2', 'table', 'sofa', 'lamp', 'plant-1', 'glass-door'],
+      ['room', 'rack-1', 'rack-2', 'ceo-desk', 'ceo-desk-chair', 'glass-front', 'glass-side', 'shelf-1', 'shelf-2', 'table', 'sofa', 'lamp', 'plant-1', 'plant-2', 'plant-3', 'glass-door'],
     );
     expect(new Set(pictures.map((p) => p.id)).size).toBe(pictures.length);
   });

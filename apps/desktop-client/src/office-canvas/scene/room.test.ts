@@ -22,8 +22,8 @@ const STANDING: readonly (readonly string[])[] = [
   ['rack-1'],
   ['rack-2'],
   ['plant-1'],
-  [],
-  [],
+  ['plant-2'],
+  ['plant-3'],
   ['glass-side'],
   ['ceo-desk'],
   ['ceo-desk-chair'],
@@ -64,7 +64,7 @@ describe.each(MODES)('the room by %s', (mode) => {
     expect(difference(ours, wanted)).toEqual(NONE);
   });
 
-  it.each(STANDING.map((ids, i) => [ids.join(' and '), ids, i] as const).filter(([name]) => name))('has the drawing’s %s', (_, ids, i) => {
+  it.each(STANDING.map((ids, i) => [ids.join(' and '), ids, i] as const))('has the drawing’s %s', (_, ids, i) => {
     const ours = ids.flatMap(picture);
     if (i < 2) {
       const { x, y } = layout.furniture.find((f) => f.id === ids[0])!;

@@ -110,8 +110,8 @@ export function artboard(scene: ArtboardScene, theme: ArtboardTheme, selected = 
   return run({ scene, theme, selected }) as Artboard;
 }
 
-/** What it paints, sorted, with one person selected and people in looks of their own. */
-export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme, selected = '', looks: Readonly<Record<string, ArtboardLook>> = {}): ArtboardParts {
+/** What it paints, sorted, with one person selected and people in shirts or looks of their own. */
+export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme, selected = '', looks: Readonly<Record<string, Partial<ArtboardLook>>> = {}): ArtboardParts {
   return run({ scene, theme, selected, looks, parts: true }) as ArtboardParts;
 }
 
