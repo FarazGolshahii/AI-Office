@@ -40,7 +40,7 @@ function drawnModel(name: OfficeScene, mode: FloorMode = 'day', over: Partial<Fl
 /** What lies on the floor and what stands on it. */
 const shown = (scene: DynamicScene, mode: FloorMode = 'day') => ({ marks: shownBy(scene.marks, SHAPES[mode]), standing: shownBy(scene.standing, SHAPES[mode]) });
 
-function open(model: FloorModel, now = 0, signals = new Signals()): DynamicScene {
+function open(model: FloorModel, now = 0, signals = new Signals(now)): DynamicScene {
   const scene = new DynamicScene(PRINTS[model.mode], signals);
   scene.show(model, now);
   scene.update(now);
@@ -82,7 +82,7 @@ describe.each(MODES)('the floor by %s', (mode) => {
       const parts = artboardParts(name, mode, selected);
       const drawn = artboardWalk(parts, selected);
       const { walks } = officeScene(name);
-      const scene = new DynamicScene(PRINTS[mode], new Signals());
+      const scene = new DynamicScene(PRINTS[mode], new Signals(0));
       scene.show(drawnModel(name, mode, {}, selected || null), 0);
       for (const w of walks) scene.walk(w);
       scene.update(0);
@@ -481,7 +481,7 @@ describe('signals', () => {
 
   /** An office with its signals, shown at `now`. */
   function office(model: FloorModel, now: number) {
-    const signals = new Signals();
+    const signals = new Signals(now);
     signals.show(model, now);
     signals.update(now);
     const scene = open(model, now, signals);
@@ -494,7 +494,8 @@ describe('signals', () => {
 
   it('are a pulse around everybody who works, and it goes with them when they walk', () => {
     const model = drawnModel('live');
-    const { scene, signals, at } = office(model, 400);
+    const { scene, signals, at } = office(model, 0);
+    at(400);
     const working = model.people.filter((p) => p.state === 'working');
     expect(working.map((p) => p.id)).toEqual(['omar', 'kai', 'mia', 'sam']);
     const drawn = rings(scene);

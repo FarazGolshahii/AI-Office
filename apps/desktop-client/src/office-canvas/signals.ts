@@ -56,11 +56,14 @@ const RING_STEPS = changes(40, PULSE_SEEN_MS, STANDARD_TIME);
 const LED_DOWN = changes(14, LED_MS / 2, IN_OUT_TIME);
 const LED_STEPS = [...LED_DOWN, ...LED_DOWN.map((ms) => LED_MS - ms).reverse()];
 
-/** How many of these steps are over by `now`, and when the next one is. They return every `period`. */
-function stepAt(now: number, steps: readonly number[], period: number): { step: number; due: number } {
-  const since = now % period;
-  const step = steps.filter((ms) => ms <= since).length;
-  return { step, due: now - since + (step < steps.length ? steps[step] : period + steps[0]) };
+/**
+ * How many of these steps are over `ms` after the start, and when the next one is. They return every
+ * `period`, before the start as well: somebody may set the clock back.
+ */
+function stepAt(ms: number, steps: readonly number[], period: number): { step: number; due: number } {
+  const since = ((ms % period) + period) % period;
+  const step = steps.filter((at) => at <= since).length;
+  return { step, due: ms - since + (step < steps.length ? steps[step] : period + steps[0]) };
 }
 
 /** How bright a beacon is when `share` of a blink is over: least in the middle. */
@@ -90,6 +93,13 @@ export class Signals {
   /** The last beginning of a blink. All beacons keep to this beat. */
   private beat = -Infinity;
 
+  /**
+   * Pulses and rack lights begin at `start`. If they went by the computer's clock alone, an office
+   * that is opened at the same time of another day would not look the same: a day is no multiple of
+   * `LED_MS`.
+   */
+  constructor(private readonly start: number) {}
+
   /** What the office is like from `now` on. */
   show({ people, runnersBusy, reducedMotion }: Pick<FloorModel, 'people' | 'runnersBusy' | 'reducedMotion'>, now: number): void {
     this.still = reducedMotion;
@@ -109,18 +119,19 @@ export class Signals {
     this.ring = this.working ? STILL : NO_RING;
     if (this.still) return Infinity;
 
+    const { start } = this;
     let due = Infinity;
     if (this.building) {
-      const next = stepAt(now, LED_STEPS, LED_MS);
+      const next = stepAt(now - start, LED_STEPS, LED_MS);
       const dark = Math.min(next.step, LED_STEPS.length - next.step) / LED_DOWN.length;
       this.leds = 1 - (1 - LED_LOW) * dark;
-      due = next.due;
+      due = start + next.due;
     }
     if (this.working) {
-      const next = stepAt(now, RING_STEPS, PULSE_MS);
+      const next = stepAt(now - start, RING_STEPS, PULSE_MS);
       const share = next.step / RING_STEPS.length;
       this.ring = next.step === 0 ? NO_RING : { width: PULSE.width * share, opacity: PULSE.opacity * (1 - share) };
-      due = Math.min(due, next.due);
+      due = Math.min(due, start + next.due);
     }
     for (const [id, start] of this.stuck) {
       // Done, or the clock was set back: then nobody waits until it is there again.

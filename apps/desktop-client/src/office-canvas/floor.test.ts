@@ -114,6 +114,17 @@ async function open(options: Partial<FloorOptions> = {}): Promise<FloorView> {
   return floor;
 }
 
+/**
+ * A floor that shows this. No time goes by while its room is built, however long that takes: two of
+ * them, one after the other, are opened at the same moment.
+ */
+async function openWith(shown: FloorModel): Promise<FloorView> {
+  const floor = await open();
+  floor.update(shown);
+  while (floor.pending) renderer.frame();
+  return floor;
+}
+
 const world = () => renderer.stage.children[0] as Container;
 /** The room, and the plan that takes its place. */
 const room = () => world().children[0] as Container;
@@ -687,10 +698,12 @@ describe('the plan of the office', () => {
         const office = floorModel(officeScene('done', staff, Date.now()), SETTINGS);
         return { ...office, people: office.people.map((p) => ({ ...p, state: states[p.id] ?? p.state, selected: p.id === 'kai' })), ...looks };
       };
-      const { floor: steady } = await settled(model());
+      // Pulses begin with an office.
+      const steady = await openWith(model());
       const steadyRenderer = renderer;
-      const { floor: turning } = await settled(model());
+      const turning = await openWith(model());
       const turningRenderer = renderer;
+      for (const r of [steadyRenderer, turningRenderer]) r.run();
       let view: FloorPerspective = 'iso';
       const wrong: string[] = [];
       for (const end = Date.now() + 25_000; Date.now() < end; ) {
@@ -923,6 +936,21 @@ describe('sleep', () => {
     expect(frames / 10).toBeLessThan(45);
   });
 
+  // The baselines of whole screens show an office at a time of today's.
+  it('ends with the same picture so long after a floor was opened, whatever day that is', async () => {
+    const seen: ReturnType<typeof picture>[] = [];
+    for (const day of [0, 1, 2]) {
+      const opened = 1000 * PULSE_MS + day * 24 * HOUR;
+      vi.setSystemTime(opened);
+      const floor = await show(but('done', { kai: 'working' }, { runnersBusy: 1 }));
+      // However long the room took.
+      renderer.wait(opened + 5000 - Date.now());
+      seen.push(picture(renderer.stage));
+      floor.dispose();
+    }
+    expect(seen.slice(1)).toEqual([seen[0], seen[0]]);
+  });
+
   it('comes after the three blinks of a beacon, which stays on', async () => {
     const floor = await show(but('done', {}));
     renderer.run();
@@ -1054,9 +1082,10 @@ describe('sleep', () => {
       const ids = Object.keys(team);
       const pick = <T,>(of: readonly T[]) => of[Math.floor(next() * of.length)];
 
-      const lazy = await show(but('done', {}));
+      // Pulses begin with an office.
+      const lazy = await openWith(but('done', {}));
       const lazyRenderer = renderer;
-      const eager = await show(but('done', {}));
+      const eager = await openWith(but('done', {}));
       const eagerRenderer = renderer;
       const both = (act: (floor: FloorView) => void) => [lazy, eager].forEach(act);
       lazyRenderer.run();

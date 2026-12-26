@@ -90,7 +90,7 @@ describe('the pulse of whoever is working', () => {
 
   it('is DS-Layout’s: a ring that grows for 70 % of 1.6 s and fades', () => {
     expect([PULSE_MS, pulse.period, pulse.times]).toEqual([1600, 1600, Infinity]);
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({ omar: 'working' }), 0);
     const wrong: string[] = [];
     for (let now = 0; now < 3 * PULSE_MS; now++) {
@@ -106,7 +106,7 @@ describe('the pulse of whoever is working', () => {
 
   // TC-UI-01: people work all the time, and the page has other things to do than to draw that.
   it('grows by a quarter of a px at a time, which takes less than half of the frames', () => {
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({ omar: 'working' }), 0);
     const changes = changesOf(signals, 3 * PULSE_MS, () => (signals.ring.opacity > 0 ? signals.ring : null));
     const widths = changes.slice(1, 41).map((now) => (signals.update(now), signals.ring.width));
@@ -116,7 +116,8 @@ describe('the pulse of whoever is working', () => {
   });
 
   it('is there while anybody works, and only then', () => {
-    const signals = new Signals();
+    const signals = new Signals(0);
+    signals.show(office(), 0);
     const pulses = (states: Record<string, VisibleState>) => {
       signals.show(office(states), 100);
       signals.update(100);
@@ -133,7 +134,7 @@ describe('the beacon of whoever is stuck', () => {
 
   it('is DS-Layout’s: three blinks of a second each, and then it stays on', () => {
     expect([BLINK_MS, BLINKS]).toEqual([beacon.period, beacon.times]);
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({ ravi: 'error' }), 5_300);
     const levels: number[] = [];
     const wrong: number[] = [];
@@ -148,7 +149,7 @@ describe('the beacon of whoever is stuck', () => {
   });
 
   it('does not blink again for news about others, but does when they get stuck once more', () => {
-    const signals = new Signals();
+    const signals = new Signals(0);
     const level = (states: Record<string, VisibleState>, now: number) => {
       signals.show(office(states), now);
       signals.update(now);
@@ -164,7 +165,7 @@ describe('the beacon of whoever is stuck', () => {
   });
 
   it('begins on the beat of the others', () => {
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({ ravi: 'error' }), 1000);
     signals.update(1000);
     signals.show(office({ ravi: 'error', kai: 'error' }), 1200);
@@ -191,7 +192,7 @@ describe('the beacon of whoever is stuck', () => {
   });
 
   it('stays on when somebody sets the clock back', () => {
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({ ravi: 'error' }), 3_600_000);
     signals.update(3_600_500);
     expect(signals.beacon('ravi')).toBeLessThan(1);
@@ -211,7 +212,7 @@ describe('the lights of the racks', () => {
 
   it('blink like Office-Iso’s while a build runs, and only then', () => {
     expect([LED_MS, led.times]).toEqual([led.period, Infinity]);
-    const signals = new Signals();
+    const signals = new Signals(0);
     signals.show(office({}, { runnersBusy: 1 }), 0);
     const wrong: number[] = [];
     for (let now = 0; now < 3 * LED_MS; now++) {
@@ -229,6 +230,57 @@ describe('the lights of the racks', () => {
   });
 });
 
+// The baselines of whole screens show an office at a time of today's.
+describe('pulses and lights', () => {
+  const DAY = 24 * 60 * 60_000;
+  const at = Date.UTC(2026, 0, 5, 14, 10, 30);
+  const busy = office({ kai: 'working' }, { runnersBusy: 1 });
+  /** How both look every 10 ms from `at` on, and how long each picture is the last one. */
+  const seen = (signals: Signals, from: number) =>
+    Array.from({ length: 2 * PULSE_MS }, (_, i) => {
+      const due = signals.update(from + 10 * i);
+      return [signals.leds, signals.ring.width, signals.ring.opacity, due - from];
+    });
+  const opened = (now: number, model = busy) => {
+    const signals = new Signals(now);
+    signals.show(model, now);
+    return signals;
+  };
+
+  it('look the same at the same time of every day, although a day is no multiple of what the lights take', () => {
+    expect(DAY % LED_MS).not.toBe(0);
+    const first = seen(opened(at), at);
+    for (let day = 1; day <= 7; day++) expect(seen(opened(at + day * DAY), at + day * DAY)).toEqual(first);
+    // They begin with all their light, and without a ring.
+    expect(first[0].slice(0, 3)).toEqual([1, 0, 0]);
+  });
+
+  it('follow from the clock, whatever was drawn before and whatever there was to see', () => {
+    const later = at + 50_730;
+    const always = opened(at);
+    seen(always, at);
+    const expected = seen(always, later);
+    // Nobody looked, everything stood still, or nobody worked.
+    const still = opened(at, { ...busy, reducedMotion: true });
+    still.update(at + 300);
+    const idle = opened(at, office());
+    idle.update(at + 300);
+    for (const signals of [opened(at), still, idle]) {
+      signals.show(busy, later);
+      expect(seen(signals, later)).toEqual(expected);
+    }
+  });
+
+  it('go on when somebody sets the clock back', () => {
+    const signals = opened(at);
+    // A whole number of both later or earlier everything is the same.
+    const both = LED_MS * PULSE_MS;
+    expect(seen(signals, at - both)).toEqual(seen(signals, at + both));
+    // Before the start as well there is always something to come.
+    for (const [, , , due] of seen(signals, at - both)) expect(due).toBeGreaterThan(0);
+  });
+});
+
 describe('the burst of a packet', () => {
   it('starts at the packet, slows down on its way out and is gone at the end', () => {
     expect([burstAt(0), burstAt(1)]).toEqual([
@@ -238,7 +290,8 @@ describe('the burst of a packet', () => {
     const steps = Array.from({ length: 101 }, (_, i) => burstAt(i / 100));
     expect(steps.slice(1).every(({ reach, opacity }, i) => reach > steps[i].reach && opacity < steps[i].opacity)).toBe(true);
     // Halfway through they are nearly there, and most of them is still to be seen.
-    expect([steps[50].reach > 0.85, steps[50].opacity > 0.65]).toEqual([true, true]);
+    expect(steps[50].reach).toBeGreaterThan(0.85);
+    expect(steps[50].opacity).toBeGreaterThan(0.65);
   });
 });
 
@@ -251,7 +304,7 @@ describe('all signals together', () => {
     let blinks = 0;
     for (const seed of [1, 2, 3, 4]) {
       const next = random(seed);
-      const signals = new Signals();
+      const signals = new Signals(0);
       const states: Record<string, VisibleState> = { omar: 'working' };
       const levels: Record<string, number[]> = { ring: [], leds: [], ...Object.fromEntries(ids.map((id) => [id, []])) };
       let news = 0;
@@ -280,7 +333,7 @@ describe('all signals together', () => {
 
 /** A floor in small: 60 frames a second at most, and only those that somebody asks for. */
 class TinyFloor {
-  readonly signals = new Signals();
+  readonly signals = new Signals(Date.now());
   /** When there was a frame. */
   readonly frames: number[] = [];
   private wanted = false;
@@ -382,7 +435,8 @@ describe('sleep', () => {
     floor.show(office(busy, { runnersBusy: 2, reducedMotion: true }));
     expect([floor.run(60_000), vi.getTimerCount()]).toEqual([1, 0]);
     const { ring, leds } = floor.signals;
-    expect([ring.width > 0, ring.opacity > 0, leds, floor.signals.beacon('ravi')]).toEqual([true, true, 1, 1]);
+    expect(Math.min(ring.width, ring.opacity)).toBeGreaterThan(0);
+    expect([leds, floor.signals.beacon('ravi')]).toEqual([1, 1]);
     // Nobody works: no ring.
     floor.show(office({ ravi: 'error' }, { reducedMotion: true }));
     expect([floor.run(1000), floor.signals.ring.opacity]).toEqual([1, 0]);

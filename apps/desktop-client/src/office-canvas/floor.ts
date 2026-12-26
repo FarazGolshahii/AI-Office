@@ -89,8 +89,8 @@ class Floor implements FloorView {
    */
   private readonly room = this.world.addChild(new Container());
   private readonly scene = new StaticScene();
-  private readonly signals = new Signals();
-  private readonly people = new DynamicScene(this.scene.prints, this.signals);
+  private readonly signals: Signals;
+  private readonly people: DynamicScene;
   private readonly plan = new PlanScene();
   private readonly telemetry = COUNTING ? new Telemetry(() => this.scene.bytes) : null;
   /** Asks for every frame there is. */
@@ -120,6 +120,8 @@ class Floor implements FloorView {
     const { preference, onState, clock, camera } = options;
     this.camera = camera;
     this.clock = clock ?? Date.now;
+    this.signals = new Signals(this.clock());
+    this.people = new DynamicScene(this.scene.prints, this.signals);
     const changed = () => onState?.(this.state);
     this.renderer = createOfficeRenderer(container, {
       preference,
