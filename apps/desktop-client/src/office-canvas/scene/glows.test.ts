@@ -2,7 +2,7 @@
 // Soft pictures without a blur filter (plan P3.3, P3.4): the same blur as the artboard's SVG filter.
 
 import { describe, expect, it } from 'vitest';
-import type { Pt } from '../projection';
+import { rectOutline, type Pt } from '../projection';
 import { blur, ellipse, gradient, softSprite, type SoftShape } from './glows';
 
 /** Share of a normal distribution below `z` (Abramowitz and Stegun 26.2.17). */
@@ -37,6 +37,43 @@ describe('blur', () => {
         worst = Math.max(worst, Math.abs(v - exact));
       });
       expect(worst).toBeLessThan(0.015);
+    }
+  });
+
+  it('is as exact along slanting edges, and even inside them: the slab under an office of three wings', () => {
+    const sigma = 16;
+    const slab = rectOutline(0.3, 0.8, 54.2, 12.8, -34);
+    const centre = [0, 1].map((axis) => slab.reduce((sum, p) => sum + p[axis], 0) / slab.length);
+    // How far inside each edge a point lies, in standard deviations.
+    const inside = (x: number, y: number) =>
+      slab.map((a, i) => {
+        const b = slab[(i + 1) % slab.length];
+        const from = (px: number, py: number) => ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+        return (from(x, y) * Math.sign(from(centre[0], centre[1]))) / sigma;
+      });
+    let worst = 0;
+    let compared = 0;
+    each(blur(slab, sigma), (x, y, v) => {
+      const [nearest, next] = inside(x, y).sort((a, b) => a - b);
+      // Near a corner two edges count, and there is no short formula for that.
+      if (nearest > -4 && next < 4) return;
+      worst = Math.max(worst, Math.abs(v - below(nearest)));
+      compared++;
+    });
+    expect(worst).toBeLessThan(0.015);
+    expect(compared).toBeGreaterThan(40_000);
+  });
+
+  it('leaves nothing of a row in the one below, wherever its right end lies', () => {
+    for (let right = 100; right < 104.5; right += 0.25) {
+      // It ends in all rows at the same place, but begins in few of them at the left.
+      const triangle: Pt[] = [
+        [0, 60],
+        [right, 0],
+        [right, 120],
+      ];
+      const { cover, width } = blur(triangle, 9);
+      expect(Math.max(...cover.filter((_, i) => i % width === 0 || i % width === width - 1))).toBeLessThanOrEqual(1);
     }
   });
 

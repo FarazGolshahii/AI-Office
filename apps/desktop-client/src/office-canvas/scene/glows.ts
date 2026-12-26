@@ -20,8 +20,29 @@ const DENSITY = 2;
 const REACH = 3;
 /** Each row is measured at this many heights. */
 const ROWS = 4;
+/** So many points to either side get a part of each point, and these are the parts. */
+const WIDE = REACH * DENSITY;
+const BELL = Array.from({ length: 2 * WIDE + 1 }, (_, i) => Math.exp(-((i - WIDE) ** 2) / (2 * DENSITY ** 2)));
+const WEIGHTS = BELL.map((v) => v / BELL.reduce((a, b) => a + b));
 
-/** A convex outline after a Gaussian blur: SVG's `feGaussianBlur` with `stdDeviation` = `sigma`. */
+/** Blurs along the rows of a grid (`stride` 1) or along its columns. What is zero costs nothing. */
+function spread(source: Float64Array, stride: number): Float64Array {
+  const target = new Float64Array(source.length);
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === 0) continue;
+    for (let k = -WIDE; k <= WIDE; k++) target[i + k * stride] += source[i] * WEIGHTS[k + WIDE];
+  }
+  return target;
+}
+
+/**
+ * A convex outline after a Gaussian blur: SVG's `feGaussianBlur` with `stdDeviation` = `sigma`.
+ *
+ * In a row of a convex outline every point is covered like the one to its left, but for the two ends.
+ * So we blur the differences and add them up afterwards: the work grows with the length of the
+ * outline, not with what it encloses. To blur every point took 40 ms for the slab of three wings when
+ * the browser had not compiled the loops yet, and 9 ms when it had.
+ */
 export function blur(outline: Outline, sigma: number): SoftShape {
   const step = sigma / DENSITY;
   const xs = outline.map((p) => p[0]);
@@ -31,32 +52,31 @@ export function blur(outline: Outline, sigma: number): SoftShape {
   const width = Math.ceil((Math.max(...xs) + REACH * sigma - x) / step);
   const height = Math.ceil((Math.max(...ys) + REACH * sigma - y) / step);
 
-  const sharp = new Float32Array(width * height);
-  for (let row = 0; row < height * ROWS; row++) {
-    const at = y + ((row + 0.5) / ROWS) * step;
+  // With one more column: the blur of the right end reaches one point further than the picture.
+  const columns = width + 1;
+  const gains = new Float64Array(columns * height);
+  // An end lies somewhere between two points, and both get their part of it.
+  const gain = (row: number, along: number, share: number) => {
+    const i = Math.floor(along);
+    gains[row * columns + i] += (i + 1 - along) * share;
+    gains[row * columns + i + 1] += (along - i) * share;
+  };
+  for (let i = 0; i < height * ROWS; i++) {
+    const at = y + ((i + 0.5) / ROWS) * step;
     const [from, to] = reach(outline, 1, at, at);
-    const first = Math.floor(row / ROWS) * width;
-    for (let i = Math.max(0, Math.floor((from - x) / step)); i < Math.min(width, (to - x) / step); i++) {
-      sharp[first + i] += Math.max(0, Math.min(to, x + (i + 1) * step) - Math.max(from, x + i * step)) / step / ROWS;
-    }
+    if (from > to) continue;
+    const row = Math.floor(i / ROWS);
+    gain(row, (from - x) / step, 1 / ROWS);
+    gain(row, (to - x) / step, -1 / ROWS);
   }
 
-  const wide = REACH * DENSITY;
-  const weights = Array.from({ length: 2 * wide + 1 }, (_, i) => Math.exp(-((i - wide) ** 2) / (2 * DENSITY ** 2)));
-  const sum = weights.reduce((a, b) => a + b);
-  const across = new Float32Array(sharp.length);
-  const cover = new Uint8Array(sharp.length);
-  for (const [source, target, stride, scale] of [
-    [sharp, across, 1, 1 / sum],
-    [across, cover, width, 255 / sum],
-  ] as const) {
-    for (let i = 0; i < source.length; i++) {
-      // Which row, or which column, this point lies in, and how far along.
-      const along = stride === 1 ? i % width : Math.floor(i / width);
-      const length = stride === 1 ? width : height;
-      let v = 0;
-      for (let k = Math.max(-wide, -along); k <= Math.min(wide, length - 1 - along); k++) v += source[i + k * stride] * weights[k + wide];
-      target[i] = target === cover ? Math.round(v * scale) : v * scale;
+  const soft = spread(spread(gains, 1), columns);
+  const cover = new Uint8Array(width * height);
+  for (let row = 0; row < height; row++) {
+    let v = 0;
+    for (let i = 0; i < width; i++) {
+      v += soft[row * columns + i];
+      cover[row * width + i] = Math.round(v * 255);
     }
   }
   return { bounds: { x, y, w: width * step, h: height * step }, width, height, cover };
@@ -69,9 +89,10 @@ export function ellipse([x, y]: Pt, [rx, ry]: Pt): Pt[] {
 
 /** A soft shape in a colour, in its place. The texture goes when the sprite is destroyed. */
 export function softSprite(shape: SoftShape, css: string, opacity = 1): Sprite {
-  const rgba = new Uint8Array(shape.cover.length * 4);
-  shape.cover.forEach((v, i) => rgba.fill(v, i * 4, i * 4 + 4));
-  const source = new BufferImageSource({ resource: rgba, width: shape.width, height: shape.height, format: 'rgba8unorm', alphaMode: 'premultiplied-alpha' });
+  // White, with how much of it there is worked in: the same number in all four bytes of a point.
+  const rgba = new Uint32Array(shape.cover.length);
+  for (let i = 0; i < rgba.length; i++) rgba[i] = shape.cover[i] * 0x01010101;
+  const source = new BufferImageSource({ resource: new Uint8Array(rgba.buffer), width: shape.width, height: shape.height, format: 'rgba8unorm', alphaMode: 'premultiplied-alpha' });
   const texture = new Texture({ source });
   const sprite = new Sprite(texture);
   sprite.once('destroyed', () => texture.destroy(true));
