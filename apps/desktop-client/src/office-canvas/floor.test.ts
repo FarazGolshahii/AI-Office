@@ -710,7 +710,8 @@ describe('an office that grows', () => {
       renderer.run(20_000);
       expect([...everybody, 'sam'].filter((id) => floor.walker(id))).toEqual([]);
     }
-    expect([floor.builds, most > 8]).toEqual([4, true]);
+    expect(floor.builds).toBe(4);
+    expect(most).toBeGreaterThan(8);
     expect(standing().children.filter((c) => c.visible && c.children.length > 8)).toHaveLength(1);
   });
 
@@ -848,7 +849,8 @@ describe('the plan of the office', () => {
       pictures[phase] = (pictures[phase] ?? 0) + renderer.drawn - drawn;
     } while (floor.walker('mia'));
     // The news itself, her way, four specks for 400 ms, and the end of them.
-    expect([frames > 100, pictures]).toEqual([true, { waiting: 1, out: 1, burst: BURST_MS / FRAME, pause: 1, home: 0, back: 0 }]);
+    expect(pictures).toEqual({ waiting: 1, out: 1, burst: BURST_MS / FRAME, pause: 1, home: 0, back: 0 });
+    expect(frames).toBeGreaterThan(100);
     // Whoever puts her on the page hears of every step.
     expect(new Set(seen.map(String)).size).toBeGreaterThan(80);
     expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
@@ -900,7 +902,8 @@ describe('the plan of the office', () => {
     const halfway = floor.beacon('ravi');
     floor.update(live());
     renderer.frame();
-    expect([halfway < 0.5, floor.beacon('ravi')]).toEqual([true, halfway]);
+    expect(halfway).toBeLessThan(0.5);
+    expect(floor.beacon('ravi')).toBe(halfway);
   });
 
   it('has a new colleague’s desk come in, and then rests', async () => {
@@ -1193,7 +1196,8 @@ describe('sleep', () => {
       const { builds } = floor;
       let frames = 0;
       for (; floor.pending; frames++) frame(true);
-      expect([floor.builds, frames < 300]).toEqual([builds + 1, true]);
+      expect(floor.builds).toBe(builds + 1);
+      expect(frames).toBeLessThan(300);
     });
 
     it('but news, a moving camera and people on their way do not wait', async () => {

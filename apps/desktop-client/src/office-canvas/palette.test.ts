@@ -1,6 +1,7 @@
 // @vitest-environment node
 // The floor's colours (plan P3.5): every value against Office-Iso itself, on the canvas and over it,
-// and people who look the same as on the Phase 2 floor.
+// and people: their shirts are the ones of the Phase 2 floor, their skin and hair those of the role
+// templates.
 
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES } from '../design/status';
@@ -70,7 +71,7 @@ describe('what lies over the floor', () => {
     const rings = getStateColors(mode);
     expect(VISIBLE_STATES.map((state) => css[state])).toEqual(VISIBLE_STATES.map((state) => rings[state].ring.toLowerCase()));
     // WCAG 1.4.11 for what is no text.
-    for (const state of VISIBLE_STATES) expect([state, contrast(css[`${state}-glyph`], css[state]) >= 3]).toEqual([state, true]);
+    for (const state of VISIBLE_STATES) expect(contrast(css[`${state}-glyph`], css[state]), state).toBeGreaterThanOrEqual(3);
   });
 
   // WCAG 1.4.3.
@@ -81,7 +82,8 @@ describe('what lies over the floor', () => {
     const ground = veil.replace(/[\d.]+\)$/, '1)');
     for (const tint of tints) {
       const faded = opaqueOn(veil, tint);
-      expect([tint, contrast(tintInk(tint), faded) >= 4.5, contrast(faded, ground) < contrast(tint, ground)]).toEqual([tint, true, true]);
+      expect(contrast(tintInk(tint), faded), tint).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(faded, ground), tint).toBeLessThan(contrast(tint, ground));
     }
   });
 });
@@ -147,15 +149,15 @@ describe('parseColor', () => {
       for (const value of [...Object.values(getFloorPalette(mode)).flat(), ...states]) {
         if (typeof value === 'number') continue;
         const { hex, alpha } = parseColor(value);
-        expect(Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff).toBe(true);
-        expect(alpha > 0 && alpha <= 1).toBe(true);
+        expect(Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff, value).toBe(true);
+        expect(alpha > 0 && alpha <= 1, value).toBe(true);
       }
     }
   });
 });
 
 describe('people', () => {
-  // Recorded from the Phase 2 floor: nobody changes their look with the canvas.
+  // Recorded from the Phase 2 floor: nobody changes their shirt with the canvas.
   it('wear the shirts they wore on the Phase 2 floor', () => {
     const shirts = [
       ['#D8EEF1', '#5ecad9'],
@@ -179,7 +181,8 @@ describe('people', () => {
     for (const [tint, shirt] of shirts) expect(shirtColour(tint), tint).toBe(shirt);
   });
 
-  it('keep their skin, hair and hair style', () => {
+  // This is for whoever has a sprite that no role template has.
+  it('get the skin, hair and hair style that went with their name on the Phase 2 floor', () => {
     const looks = [
       ['Mia', 'char_long_06', '#F2C9A9', '#191313', 'bun'],
       ['Nora', 'char_long_01', '#7A4B2E', '#6B4226', 'long'],

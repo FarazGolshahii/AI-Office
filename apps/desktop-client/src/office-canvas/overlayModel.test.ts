@@ -194,7 +194,7 @@ describe('chips', () => {
       const box = (spot: typeof a, width: number) => boxAt(spotAt(spot), [width, 24], 1 / scale, spotAcross(spot.kind, tight));
       return (box(b, sandbox)[0] - box(a, board)[2]) * scale;
     };
-    expect([gap(CHIPS_TOUCH_BELOW, false), gap(CHIPS_TOUCH_BELOW, true), gap(0.35, true)].every((px) => px > 0)).toBe(true);
+    expect(Math.min(gap(CHIPS_TOUCH_BELOW, false), gap(CHIPS_TOUCH_BELOW, true), gap(0.35, true))).toBeGreaterThan(0);
     expect(gap(0.6, false)).toBeLessThan(0);
   });
 });
@@ -380,7 +380,8 @@ describe('the line of somebody who waits', () => {
       expect(chipFoot(spot, 1.3)).toEqual([x, y + 12 * 1.3]);
       const [x0, y0, x1, y1, x2, y2] = lineToPlace(from, chipFoot(spot, 1.3)).match(/-?[\d.]+/g)!.map(Number);
       expect([x0, y0, x2, y2]).toEqual([from[0], from[1] + 4, x, y + 12 * 1.3].map((v) => expect.closeTo(v, 0)));
-      expect([x1 - x2, y1 > y2]).toEqual([expect.closeTo(0, 0), true]);
+      expect(x1 - x2).toBeCloseTo(0, 0);
+      expect(y1).toBeGreaterThan(y2);
     }
   });
 });

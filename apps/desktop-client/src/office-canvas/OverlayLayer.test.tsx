@@ -883,14 +883,18 @@ describe('a question', () => {
     const moves = () => bubbles().map((bubble) => moved(bubble));
     expect(moves()).toEqual([expect.closeTo(0, 0)]);
     measure([60, 24]);
-    expect([bubbles().map(hidden), moves()[0] < 3]).toEqual([[[]], true]);
+    expect(bubbles().map(hidden)).toEqual([[]]);
+    expect(moves()[0]).toBeLessThan(3);
     // Now both names would cover it.
     measure([200, 24]);
     const [wide] = bubbles();
-    expect([hidden(wide), moved(wide) > 15, moved(wide) < 45]).toEqual([[], true, true]);
+    expect(hidden(wide)).toEqual([]);
+    expect(moved(wide)).toBeGreaterThan(15);
+    expect(moved(wide)).toBeLessThan(45);
     // Names that shrink give it its place back.
     measure([26, 26]);
-    expect([bubbles().map(hidden), moves()[0] < 3]).toEqual([[[]], true]);
+    expect(bubbles().map(hidden)).toEqual([[]]);
+    expect(moves()[0]).toBeLessThan(3);
     measure([200, 24]);
     // Whoever passes by does not disturb it, but it makes way for the two whose question it is.
     walkers.set('mia', onTheWay(office, { x: 4.74, y: 7.6 }));
@@ -922,12 +926,14 @@ describe('a question', () => {
       return bubbles();
     };
     const [aside] = after(office());
-    expect([hidden(aside), moved(aside, 'omar', 'ravi') > 10]).toEqual([[], true]);
+    expect(hidden(aside)).toEqual([]);
+    expect(moved(aside, 'omar', 'ravi')).toBeGreaterThan(10);
     // Two ask each other: both bubbles belong to the same place, and the first one has it. Omar is
     // at the desk before Kai's.
     const [first] = after(asking(full, ['kai', 'omar']));
     const [second, other] = after(asking(full, ['kai', 'omar'], ['omar', 'kai']));
-    expect([other, hidden(second), Math.max(...second.map((v, i) => Math.abs(v - first[i]))) > 24]).toEqual([first, [], true]);
+    expect([other, hidden(second)]).toEqual([first, []]);
+    expect(Math.max(...second.map((v, i) => Math.abs(v - first[i])))).toBeGreaterThan(24);
   });
 
   it('goes with whoever asks to another desk', () => {
