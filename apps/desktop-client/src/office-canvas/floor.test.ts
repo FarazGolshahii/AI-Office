@@ -458,10 +458,16 @@ describe('people on the floor', () => {
     floor.update({ ...night, people: people.map((p) => (p.id === 'mia' ? { ...p, state: 'paused' } : p)) });
     floor.walk({ ...walk, startedAt: Date.now() });
     floor.walk({ ...walk, agentId: 'kai', startedAt: Date.now() });
+    const { drawn, recording } = renderer;
+    recording.gl.late = 8;
+    let frames = 0;
     while (floor.pending) {
       expect([floor.walker('mia'), floor.walker('kai')]).toEqual([undefined, undefined]);
-      renderer.wait(FRAME);
+      frames += renderer.wait(FRAME);
     }
+    // One picture with the news and one with the new room. Kai waits, and that looks the same.
+    expect(renderer.drawn - drawn).toBe(2);
+    expect(frames).toBeGreaterThan(8);
     renderer.run();
     expect([floor.builds, counters.made().map((w) => w.id)]).toEqual([2, ['kai']]);
     floor.dispose();

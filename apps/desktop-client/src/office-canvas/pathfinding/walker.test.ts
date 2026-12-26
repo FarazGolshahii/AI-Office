@@ -199,6 +199,23 @@ describe('WalkController', () => {
     expect(walkerOf(c, 'b').phase).toBe('waiting');
   });
 
+  it('forgets where people were once nobody can set out at that time any more', () => {
+    const floor = office(8);
+    const people = [...floor.places.keys()];
+    const c = controller(floor);
+    // The next errands of whoever is on their way begin when they are back.
+    for (const further of [1, 2, 3]) people.forEach((id, i) => c.add(walkTo(id, people[(i + further) % people.length])));
+    const begun = new Set<object>();
+    run(c, 0, () => {
+      const trips = [...c.walkers].map(({ trip }) => trip);
+      if (trips.every((trip) => begun.has(trip))) return;
+      for (const trip of trips) begun.add(trip);
+      // One hold for every stop of those who are away.
+      expect(c.holds).toBeLessThanOrEqual(trips.reduce((n, { stops }) => n + stops.length - 2, 0));
+    });
+    expect(begun.size).toBeGreaterThan(20);
+  });
+
   it('drops a walk that is old news or goes nowhere', () => {
     const c = controller(line());
     c.add(walkTo('a', 'b', 0));
@@ -291,6 +308,35 @@ describe('a walk that is heard of late', () => {
     const opened = controller(office(8));
     for (const walk of errands) opened.add(walk);
     for (const due of [end, end, end, Infinity]) expect([opened.update(end), [...opened.walkers], opened.holds]).toEqual([due, [], 0]);
+  });
+
+  it('keeps clear of those who were on their way then, although they are home by now', () => {
+    const { layout, places } = office(8);
+    // Sara is not on the floor yet when somebody has something for her.
+    const [sara, ...others] = places.keys();
+    const before = new Map(others.map((id) => [id, places.get(id)!]));
+    let met = 0;
+    for (const first of others) {
+      for (const second of others.filter((id) => id !== first)) {
+        const c = controller({ layout, places: before });
+        c.add(walkTo(first, second));
+        c.add(walkTo(second, sara));
+        c.update(0);
+        const { trip } = walkerOf(c, first);
+        const now = trip.stops[trip.stops.length - 1].arrive;
+        expect(now).toBeGreaterThan(LATE_MS);
+        expect([c.update(now), c.walker(first)]).toEqual([Infinity, undefined]);
+        c.setFloor(layout, places, now);
+        c.update(now);
+        // Some would be home by now as well.
+        const late = c.walker(second);
+        if (!late) continue;
+        const { closestOnGrid } = audit({ layout, places }, [{ id: first, trip }, { id: second, trip: late.trip }]);
+        expect(closestOnGrid, `${first} and ${second}`).toBeGreaterThan(1 - 1e-9);
+        met++;
+      }
+    }
+    expect(met).toBeGreaterThan(20);
   });
 
   it('begins at their place when the news only took a moment', () => {

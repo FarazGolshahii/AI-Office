@@ -21,8 +21,9 @@ export const STOP_FADE_MS = 140;
 /** A walk that could not start for this long is old news. */
 export const STALE_MS = 30_000;
 /**
- * Whoever should have set out this long ago is where they would be by now: the window was hidden, or
- * showed something else. After less they start from their place, because news takes a moment.
+ * Whoever should have set out this long ago is where they would be by now: the window was hidden or
+ * showed something else, or many left at once on a slow computer. After less they start from their
+ * place, because news takes a moment.
  */
 export const LATE_MS = 1000;
 
@@ -95,7 +96,7 @@ export class WalkController {
     return this.active.get(agentId);
   }
 
-  /** Tile holds on the books: none once everybody is home. */
+  /** Tile holds on the books: none once everybody is home and nobody waits to set out. */
   get holds(): number {
     return this.table.size;
   }
@@ -150,16 +151,16 @@ export class WalkController {
 
   /**
    * Moves everyone to where they are at `now` and lets the next person start, unless they are to
-   * `wait`. Gives when somebody looks different next: `now` while anyone moves or could, `Infinity`
-   * once nobody is on their way.
+   * `wait`. Gives when somebody looks different next: `now` while anyone moves or may set out,
+   * `Infinity` once nobody is on their way.
    */
   update(now: number, wait = false): number {
     for (const w of this.active.values()) if (!advance(w, now)) this.comeHome(w, now);
-    if (!this.active.size) this.table.clear();
     this.forget(now);
     if (!wait) this.startNext(now);
+    if (!this.active.size && !this.queue.length) this.table.clear();
     // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
-    if (this.next()) return now;
+    if (!wait && this.next()) return now;
     let due = Infinity;
     for (const w of this.active.values()) due = Math.min(due, w.due);
     return due;
@@ -168,6 +169,13 @@ export class WalkController {
   /** Drops the walks that are old news at `now`. */
   private forget(now: number): void {
     this.queue = this.queue.filter(({ walk }) => now - walk.startedAt <= STALE_MS);
+  }
+
+  /** Since when somebody could have been on one of the walks that are still to be made. */
+  private earliest(now: number): number {
+    let time = now;
+    for (const { walk, since } of this.queue) if (!this.active.has(walk.agentId)) time = Math.min(time, since);
+    return time;
   }
 
   /** The first walk in the queue that can be made: the walker is free, and both places are known. */
@@ -187,10 +195,11 @@ export class WalkController {
     if (!grid || !layout || !next) return;
     const { errand, from, to } = next;
     const { walk, since } = errand;
+    // Whoever is late sets out in the past, around those who were on their way then.
+    this.table.prune(this.earliest(now));
     this.queue.splice(this.queue.indexOf(errand), 1);
     if (from.x === to.x && from.y === to.y) return;
 
-    this.table.prune(now);
     const request: TripRequest = {
       grid,
       open: this.openFor(walk.agentId, grid, layout),
