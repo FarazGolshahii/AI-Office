@@ -162,6 +162,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const r of made.splice(0)) r.dispose();
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -215,41 +216,62 @@ describe('starting', () => {
 
   // PixiJS keeps a "no" for the life of the page: after one it could never start again. And it takes
   // the first WebGL where there is no second.
-  it('asks PixiJS only once the browser has WebGL2 to offer, and the browser until PixiJS has started', async () => {
-    vi.spyOn(console, 'error').mockReturnValue();
-    vi.resetModules();
-    const page = await import('./renderer');
-    const open = (options?: OfficeRendererOptions) => {
-      made.push(page.createOfficeRenderer(container, options));
-      return { renderer: made[made.length - 1], app: apps[apps.length - 1] };
-    };
+  it('asks PixiJS only when the browser has WebGL2 to offer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const log = vi.spyOn(console, 'error').mockReturnValue();
     contexts.offered = ['webgl'];
     const onFailed = vi.fn();
-    const first = open({ onFailed });
-    // Whoever made it has it by then.
-    expect([first.renderer.state, onFailed.mock.calls]).toEqual(['starting', []]);
-    expect(await first.renderer.ready).toBe('failed');
+    const { renderer, app } = create({ onFailed });
+    await vi.advanceTimersByTimeAsync(999);
+    expect([renderer.state, onFailed.mock.calls.length, log.mock.calls.length]).toEqual(['starting', 0, 0]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await renderer.ready).toBe('failed');
     expect(onFailed.mock.calls).toEqual([[new Error('the browser offers no WebGL2')]]);
-    expect(first.app.options).toEqual({});
+    expect(contexts.asked).toEqual(Array(3).fill(['webgl2', { stencil: true }]));
+    expect([app.options, log.mock.calls.length, vi.getTimerCount()]).toEqual([{}, 1, 0]);
     // WebGPU has nothing to do with it.
-    expect(open({ preference: 'webgpu' }).app.options.preference).toEqual(['webgpu']);
-    expect(contexts.asked).toEqual([['webgl2', { stencil: true }]]);
+    expect(create({ preference: 'webgpu' }).app.options.preference).toEqual(['webgpu']);
+    expect(contexts.asked).toHaveLength(3);
+  });
 
+  it('asks each time, and gives back what it has got for an answer', async () => {
+    for (const n of [1, 2, 3]) {
+      await started();
+      expect([contexts.asked.length, contexts.released]).toEqual([n, n]);
+    }
+  });
+
+  // Chrome has nothing to offer for half a second after its graphics process has crashed.
+  it('tries again a moment later, at most twice', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const log = vi.spyOn(console, 'error').mockReturnValue();
+    const onFailed = vi.fn();
+    contexts.offered = [];
+    const { renderer, app } = create({ onFailed });
+    await vi.advanceTimersByTimeAsync(499);
     contexts.offered = ['webgl', 'webgl2'];
-    const second = open();
-    expect([contexts.asked.length, contexts.released]).toEqual([2, 1]);
-    second.app.succeed();
-    expect(await second.renderer.ready).toBe('ready');
-    open().app.succeed();
-    expect([await made[made.length - 1].ready, contexts.asked.length]).toEqual(['ready', 2]);
+    expect([contexts.asked.length, app.options]).toEqual([1, {}]);
+    await vi.advanceTimersByTimeAsync(1);
+    // It is there again. And then it is not, just when PixiJS wants to draw.
+    expect([contexts.asked.length, app.options.preference]).toEqual([2, ['webgl']]);
+    app.refuse(new Error('This browser does not support WebGL'));
+    await vi.advanceTimersByTimeAsync(500);
+    app.succeed();
+    expect(await renderer.ready).toBe('ready');
+    expect([contexts.asked.length, app.drawn, onFailed.mock.calls.length, log.mock.calls.length]).toEqual([3, 1, 0, 0]);
   });
 
   it('says so when PixiJS cannot start, and stays quiet afterwards', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const onFailed = vi.fn();
     const { renderer, app } = create({ onFailed });
     const error = new Error('No available renderer for the current environment');
-    app.refuse(error);
+    for (let tries = 0; tries < 3; tries++) {
+      expect([renderer.state, onFailed.mock.calls.length]).toEqual(['starting', 0]);
+      app.refuse(error);
+      await vi.advanceTimersByTimeAsync(500);
+    }
     expect(await renderer.ready).toBe('failed');
     expect(onFailed).toHaveBeenCalledExactlyOnceWith(error);
     expect(log).toHaveBeenCalledOnce();
@@ -566,12 +588,39 @@ describe('dispose', () => {
     expect(app.drawn).toBe(0);
   });
 
+  it('takes PixiJS down once, whenever it comes while PixiJS says that it has started', async () => {
+    for (let steps = 0; steps < 8; steps++) {
+      const { renderer, app } = create();
+      app.succeed();
+      for (let n = 0; n < steps; n++) await null;
+      renderer.dispose();
+      expect([steps, await renderer.ready, renderer.state]).toEqual([steps, expect.stringMatching(/^(ready|disposed)$/), 'disposed']);
+      expect([steps, left(app)]).toEqual([steps, NOTHING]);
+    }
+  });
+
+  it('ends the tries to start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const log = vi.spyOn(console, 'error').mockReturnValue();
+    const onFailed = vi.fn();
+    contexts.offered = [];
+    const { renderer, app } = create({ onFailed });
+    await vi.advanceTimersByTimeAsync(100);
+    renderer.dispose();
+    contexts.offered = ['webgl2'];
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await renderer.ready).toBe('disposed');
+    expect([contexts.asked.length, app.options, onFailed.mock.calls.length, log.mock.calls.length]).toEqual([1, {}, 0, 0]);
+  });
+
   it('does not care any more whether PixiJS could have started', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const onFailed = vi.fn();
     const { renderer, app } = create({ onFailed });
     renderer.dispose();
     app.refuse(new Error('too late'));
+    await vi.advanceTimersByTimeAsync(500);
     expect(await renderer.ready).toBe('disposed');
     expect([onFailed.mock.calls.length, log.mock.calls.length, app.destroyed]).toEqual([0, 0, 0]);
   });

@@ -59,17 +59,19 @@ export interface OfficeRenderer {
   dispose(): void;
 }
 
-/** Whether PixiJS has found WebGL2 on this page. */
-let known = false;
+/**
+ * How often we try to start, and how many ms apart. When the browser's graphics process has crashed,
+ * there is nothing to draw with for a moment, and then there is again.
+ */
+const TRIES = 3;
+const PAUSE_MS = 500;
 
 /**
- * PixiJS asks for WebGL once and takes the answer for the life of the page. If the browser's
- * graphics process is only slow to start, or starts again after a crash, no later try could succeed.
- * And without WebGL2 it would quietly go on with the first WebGL, which has no smooth edges for baked
- * pictures. So we ask first, and PixiJS only when the answer is yes.
+ * PixiJS asks for WebGL once and takes the answer for the life of the page: after a "no" it could
+ * never start again. And without WebGL2 it would quietly go on with the first WebGL, which has no
+ * smooth edges for baked pictures. So we ask first, and PixiJS only when the answer is yes.
  */
 function checkWebGL(): void {
-  if (known) return;
   const context = document.createElement('canvas').getContext('webgl2', { stencil: true });
   if (!context) throw new Error('the browser offers no WebGL2');
   context.getExtension('WEBGL_lose_context')?.loseContext();
@@ -122,35 +124,18 @@ class PixiHost implements OfficeRenderer {
     // PixiJS runs a second loop for its housekeeping. It would keep an idle office busy for good.
     Ticker.system.autoStart = false;
     Ticker.system.stop();
-    const { preference = 'webgl' } = this.options;
-    try {
-      if (preference === 'webgl') checkWebGL();
-      await this.app.init({
-        // As a list: given a plain string, PixiJS quietly takes another renderer instead.
-        preference: [preference],
-        width: this.container.clientWidth || 1,
-        height: this.container.clientHeight || 1,
-        antialias: true,
-        resolution: resolution(),
-        autoDensity: true,
-        backgroundAlpha: 0,
-        autoStart: false,
-        sharedTicker: false,
-        // Input and accessibility are the overlay's business: real buttons (plan P3.6).
-        skipExtensionImports: true,
-        // Textures belong to whoever made them. PixiJS would drop what was not drawn for a minute.
-        gcActive: false,
-      });
-    } catch (error) {
-      // Not before whoever made this has got hold of it.
-      await null;
-      this.fail(error);
-      return this.state;
+    for (let tries = 1; this.state === 'starting' && !this.up; tries++) {
+      try {
+        await this.open();
+        // In the same breath as the look at `state` below: `dispose` leaves PixiJS to it until then.
+        this.up = true;
+      } catch (error) {
+        if (tries < TRIES) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+        else this.fail(error);
+      }
     }
-    this.up = true;
-    known ||= preference === 'webgl';
     if (this.state !== 'starting') {
-      this.destroy();
+      if (this.up) this.destroy();
       return this.state;
     }
 
@@ -167,6 +152,28 @@ class PixiHost implements OfficeRenderer {
     this.wake();
     performance.measure('office-canvas:init', { start: since });
     return this.state;
+  }
+
+  /** Has PixiJS start, if there is anything it could draw with. */
+  private async open(): Promise<void> {
+    const { preference = 'webgl' } = this.options;
+    if (preference === 'webgl') checkWebGL();
+    await this.app.init({
+      // As a list: given a plain string, PixiJS quietly takes another renderer instead.
+      preference: [preference],
+      width: this.container.clientWidth || 1,
+      height: this.container.clientHeight || 1,
+      antialias: true,
+      resolution: resolution(),
+      autoDensity: true,
+      backgroundAlpha: 0,
+      autoStart: false,
+      sharedTicker: false,
+      // Input and accessibility are the overlay's business: real buttons (plan P3.6).
+      skipExtensionImports: true,
+      // Textures belong to whoever made them. PixiJS would drop what was not drawn for a minute.
+      gcActive: false,
+    });
   }
 
   private destroy(): void {

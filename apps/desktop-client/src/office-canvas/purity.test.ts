@@ -47,11 +47,12 @@ describe('office-canvas layering', () => {
   });
 
   // Issue #10: "One shared scheduler drives all animations (zero scattered `setInterval` or multiple
-  // `requestAnimationFrame` loops)." The one loop is PixiJS's, and the one timer is the signals'.
+  // `requestAnimationFrame` loops)." The one loop is PixiJS's, and the one timer is the signals'. The
+  // one of the renderer is over before there is anything to see: it tries once more to start.
   it('has one loop and one timer, and the floor asks for its frames in one place', () => {
     const users = (words: RegExp) => files.filter((file) => words.test(code(read(file))));
     expect(users(/\b(setInterval|requestAnimationFrame|requestIdleCallback)\b/)).toEqual([]);
-    expect(users(/\bsetTimeout\b/)).toEqual(['signals.ts']);
+    expect(users(/\bsetTimeout\b/)).toEqual(['renderer.ts', 'signals.ts']);
     expect(users(/\bticker\.(start|add)\(/)).toEqual(['renderer.ts']);
     expect(code(read('floor.ts')).match(/\.requestRender\(/g)).toHaveLength(1);
   });

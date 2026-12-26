@@ -9,7 +9,7 @@ import { frames, goTo } from '../support/app';
 import { differenceOf } from '../support/drawing';
 import { ANY_GRAPHICS, choose, FLOOR, onWhite, openFloor, settled, stageOf, StillOffice } from '../support/floor';
 import { countGpu, type GpuCounts } from '../support/gpu';
-import { expect, test } from '../support/test';
+import { awayFromHome, expect, test, uncaughtIn } from '../support/test';
 
 test.use({ launchOptions: ANY_GRAPHICS });
 
@@ -385,6 +385,55 @@ test('comes back as it was after the graphics context was lost', async ({ page }
     await settled(page);
     expect(await builds(stage)).toBe(1 + i);
     expect((await stage.screenshot()).equals(before)).toBe(true);
+  }
+});
+
+// The same in earnest, for a floor that is there and for one that is just being opened. Chrome gives a
+// page no graphics any more after the second crash, so this one is in a browser of its own.
+test('gets over a crash of the browser’s graphics process', async ({ playwright }) => {
+  const browser = await playwright.chromium.launch();
+  try {
+    const context = await browser.newContext();
+    await awayFromHome(context);
+    const [page, other] = [await context.newPage(), await context.newPage()];
+    const errors = [page, other].map(uncaughtIn);
+    const stage = await openFloor(page);
+    await onWhite(stage);
+    const before = await stage.screenshot();
+    await other.goto(`/#${ELSEWHERE}`);
+    await expect(other.locator('#fd-color')).toBeVisible();
+    // It crashes in the very moment in which the other floor asks for graphics, however fast the
+    // machine is: that page waits for an answer to its request.
+    const system = await browser.newBrowserCDPSession();
+    await other.route('**/crash', async (route) => {
+      await system.send('Browser.crashGpuProcess');
+      await route.fulfill({ body: '' });
+    });
+    const answers = await other.evaluateHandle(() => {
+      const heard: boolean[] = [];
+      const ask = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, ...args: unknown[]) => RenderingContext | null;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
+        if (args[0] !== 'webgl2') return ask.apply(this, args);
+        if (!heard.length) {
+          const crash = new XMLHttpRequest();
+          crash.open('GET', '/crash', false);
+          crash.send();
+        }
+        const context = ask.apply(this, args);
+        heard.push(context !== null);
+        return context;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+      return heard;
+    });
+    await other.evaluate((floor) => void (location.hash = floor), FLOOR);
+    for (const p of [other, page]) await settled(p);
+    expect((await answers.jsonValue())[0]).toBe(false);
+    await expect.poll(() => builds(stage)).toBe(2);
+    await settled(page);
+    expect((await stage.screenshot()).equals(before)).toBe(true);
+    expect(errors.flat(), 'uncaught exceptions in the pages').toEqual([]);
+  } finally {
+    await browser.close();
   }
 });
 
