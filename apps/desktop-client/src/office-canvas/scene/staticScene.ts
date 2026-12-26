@@ -193,7 +193,8 @@ export class StaticScene {
   private clear(): void {
     this.back.removeChild(this.board.node);
     for (const child of this.back.removeChildren()) child.destroy();
-    for (const { node } of this.standing) node.destroy({ children: true });
+    // The lights of the racks are drawings, and are given up with them.
+    for (const { node } of this.standing) node.destroy({ children: true, context: true });
     this.standing = [];
     this.racks = [];
   }

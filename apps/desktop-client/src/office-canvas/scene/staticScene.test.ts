@@ -1,6 +1,7 @@
 // @vitest-environment node
-// When the room is baked and when it is not (plan P3.3: "rebuilt only when layout or theme
-// changes"; "rebuilds cleanly on theme toggle, wing expansion, and WebGL context restore").
+// When the room is baked and when it is not (plan P3.3: "rebuilt only when the layout or theme
+// changes"; issue #6: "Rebuilds cleanly on theme toggle (…), wing expansion, and WebGL context
+// restore").
 
 import { Graphics, Sprite, type Container } from 'pixi.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +17,7 @@ import { deskPictures } from './desks';
 import { LED_BUSY } from './racks';
 import { routePictures } from './routes';
 import { StaticScene } from './staticScene';
-import { drawnBy, RecordingRenderer } from './testing';
+import { drawingsIn, drawnBy, RecordingRenderer } from './testing';
 
 /** Every shadow and glow that was made. */
 const soft: Sprite[] = [];
@@ -202,9 +203,9 @@ describe('the room', () => {
     expect([...pages].map((p) => p.destroyed)).toEqual([true, false]);
     expect(renderer.draws).toHaveLength(drawn + 2 * once);
     // Of the one with the fault nothing is left: no page, no drawing, no light and no shadow.
-    const { targets, containers } = renderer.used;
+    const { targets, containers, drawings } = renderer.used;
     expect(targets.filter((t) => !t.destroyed)).toHaveLength(4);
-    expect(containers.filter((c) => !c.destroyed)).toEqual([]);
+    expect([...containers, ...drawings].filter((c) => !c.destroyed)).toEqual([]);
     expect(soft.filter((s) => !s.destroyed).map((s) => s === scene.back.children[0])).toEqual([true]);
   });
 
@@ -408,10 +409,12 @@ describe('the end', () => {
     if (second) scene.setScene(floorLayout(16), 'night', 1);
     bake(second);
     const nodes = [scene.back, ...scene.back.children, ...scene.standing.map((s) => s.node), ...soft];
+    const lights = scene.standing.flatMap((s) => drawingsIn(s.node));
     expect(soft).toHaveLength(glows);
     scene.destroy();
-    expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
-    expect([...nodes, ...renderer.used.containers].filter((c) => !c.destroyed)).toEqual([]);
+    const { targets, containers, drawings } = renderer.used;
+    expect(targets.filter((t) => !t.destroyed)).toEqual([]);
+    expect([...nodes, ...containers, ...lights, ...drawings].filter((c) => !c.destroyed)).toEqual([]);
     expect(scene.pending).toBe(false);
   });
 });

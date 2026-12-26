@@ -135,7 +135,9 @@ class Floor implements FloorView {
       onContextLost: changed,
       onContextRestored: () => {
         this.scene.contextRestored();
-        // The canvas is empty now. The room is back once it has been baked, the plan with the next frame.
+        // The canvas is empty now. The room is back once it has been baked, and until then nothing is
+        // to be seen of what is painted without a picture. The plan is back with the next frame.
+        this.room.renderable = false;
         this.changed ||= this.plan.node.visible;
         changed();
       },
@@ -242,6 +244,7 @@ class Floor implements FloorView {
       // The room was built: its furniture takes its place.
       this.arranged = this.scene.builds;
       this.people.furnish(this.scene.standing);
+      this.room.renderable = true;
       changed ||= this.room.visible;
     }
     const before = this.time;

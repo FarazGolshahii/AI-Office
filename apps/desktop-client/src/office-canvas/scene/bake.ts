@@ -168,7 +168,8 @@ export class Bake {
   }
 
   private tidy(): void {
-    for (const root of this.containers) root.destroy({ children: true });
+    // PixiJS keeps every drawing, cut into triangles, until it is told to give up that as well.
+    for (const root of this.containers) root.destroy({ children: true, context: true });
     this.containers.clear();
     for (const buffer of this.buffers) buffer.destroy(true);
     this.buffers.clear();

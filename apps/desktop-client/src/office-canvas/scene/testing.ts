@@ -1,7 +1,7 @@
 // Test-only helpers for the scene. What PixiJS was told to draw and what the artboard's SVG paths
 // draw become the same plain shapes, so that a test can hold one against the other.
 
-import { Container, Graphics, Mesh, Sprite, Texture, type GraphicsPath, type Matrix, type MeshGeometry, type Renderer } from 'pixi.js';
+import { Container, Graphics, Mesh, Sprite, Texture, type GraphicsContext, type GraphicsPath, type Matrix, type MeshGeometry, type Renderer } from 'pixi.js';
 import { parseColor } from '../palette';
 import { contains, type Pt } from '../projection';
 import type { ArtboardShape } from '../testing';
@@ -367,6 +367,9 @@ export class FakeGl {
   }
 }
 
+/** The drawings in a picture. PixiJS keeps each one, cut into triangles, until it is destroyed. */
+export const drawingsIn = (node: Container): GraphicsContext[] => [...(node instanceof Graphics ? [node.context] : []), ...node.children.flatMap(drawingsIn)];
+
 /**
  * Stands in for PixiJS's renderer, which needs a graphics card: it only writes down what it is
  * asked to draw.
@@ -375,6 +378,7 @@ export class RecordingRenderer {
   readonly gl = new FakeGl();
   readonly context = { webGLVersion: 2 };
   readonly draws: Draw[] = [];
+  private readonly drawings = new Set<GraphicsContext>();
   /** Called with everything that is drawn, before it is written down. */
   onDraw: (container: Container) => void = () => {};
 
@@ -382,12 +386,13 @@ export class RecordingRenderer {
     this.onDraw(options.container);
     const { width, height, source } = options.target;
     const { children } = options.container;
+    for (const drawing of drawingsIn(options.container)) this.drawings.add(drawing);
     this.draws.push({ ...options, children: children.length, at: [children[0].x, children[0].y], width, height, antialias: source.antialias });
   }
 
   /** Everything it has ever drawn into or drawn, without repeats. */
-  get used(): { targets: Texture[]; containers: Container[] } {
-    return { targets: [...new Set(this.draws.map((d) => d.target))], containers: [...new Set(this.draws.map((d) => d.container))] };
+  get used(): { targets: Texture[]; containers: Container[]; drawings: GraphicsContext[] } {
+    return { targets: [...new Set(this.draws.map((d) => d.target))], containers: [...new Set(this.draws.map((d) => d.container))], drawings: [...this.drawings] };
   }
 
   get pixi(): Renderer {

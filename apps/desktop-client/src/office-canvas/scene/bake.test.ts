@@ -2,7 +2,7 @@
 // The bake of plan P3.3: short steps, everything on one page, and nothing left behind, whenever it
 // ends. What it looks like is checked in a browser, in e2e/ds/floor.spec.ts.
 
-import { Container, type Graphics } from 'pixi.js';
+import type { Container, Graphics } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bake, type Picture } from './bake';
 import { drawing, fill } from './isoBox';
@@ -103,10 +103,11 @@ describe('a bake', () => {
     const renderer = new RecordingRenderer();
     const bake = new Bake(renderer.pixi, PICTURES, 1);
     finish(bake);
-    const { targets, containers } = renderer.used;
+    const { targets, containers, drawings } = renderer.used;
     const kept = targets.filter((t) => !t.destroyed);
     expect(kept.map((t) => t.source)).toEqual([bake.baked.get('wall')![0].full.source, bake.baked.get('wall')![0].half.source]);
     expect(containers.every((c) => c.destroyed)).toBe(true);
+    expect(drawings.map((d) => d.destroyed)).toEqual([true, true, true, true, true]);
     bake.destroy();
     expect(kept.every((t) => t.destroyed)).toBe(true);
     expect(bake.baked.size).toBe(0);
@@ -123,8 +124,10 @@ describe('a bake', () => {
       for (let i = 0; i < n; i++) bake.step(0);
       bake.destroy();
       bake.destroy();
-      expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
-      expect([...renderer.used.containers, ...made].filter((c) => !c.destroyed)).toEqual([]);
+      const { targets, containers, drawings } = renderer.used;
+      expect(targets.filter((t) => !t.destroyed)).toEqual([]);
+      expect([...containers, ...made, ...drawings].filter((c) => !c.destroyed)).toEqual([]);
+      expect(drawings).toHaveLength(made.length);
       // Nothing more is drawn, even if somebody still asks.
       const drawn = renderer.draws.length;
       bake.step(0);
@@ -142,7 +145,8 @@ describe('a bake', () => {
     expect(() => finish(bake)).toThrow('no memory');
     expect(renderer.used.targets).toHaveLength(3);
     bake.destroy();
-    expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
-    expect(renderer.used.containers.filter((c) => !c.destroyed)).toEqual([]);
+    const { targets, containers, drawings } = renderer.used;
+    expect(targets.filter((t) => !t.destroyed)).toEqual([]);
+    expect([...containers, ...drawings].filter((c) => !c.destroyed)).toEqual([]);
   });
 });

@@ -132,7 +132,7 @@ const standing = () => room().children[2] as Container;
 
 /** All that can be seen of a node: what is where, in which colour and how strong. */
 function picture(node: Container, seen: (string | number)[] = []): (string | number)[] {
-  if (!node.visible || node.alpha === 0) return seen;
+  if (!node.visible || !node.renderable || node.alpha === 0) return seen;
   seen.push(node.x, node.y, node.scale.x, node.alpha);
   if (node instanceof Sprite) seen.push(node.texture.label ?? '', node.texture.source.width, node.tint);
   if (node instanceof Mesh) seen.push(node.tint, ...(node.geometry as MeshGeometry).positions.slice(0, 4));
@@ -167,6 +167,28 @@ describe('the floor', () => {
     // The same office again: one frame, and nothing is built.
     floor.update(model());
     expect(renderer.run()).toBe(1);
+    expect(floor.builds).toBe(1);
+  });
+
+  // Issue #4: "without tearing or dropping frames". A frame has 16.7 ms for everything.
+  it('takes about 6 ms of a frame for its room, and shows it in one that bakes nothing', async () => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const floor = await open();
+    renderer.recording.onDraw = () => (clock += 1.7);
+    floor.update(model());
+    const spent: number[] = [];
+    while (floor.pending) {
+      const before = clock;
+      renderer.wait(FRAME);
+      spent.push(clock - before);
+    }
+    vi.restoreAllMocks();
+    // Four drawings are more than 6 ms. Where one page is finished, the next may begin.
+    expect(spent.filter((ms) => ms > 4.5 * 1.7).length).toBeLessThanOrEqual(1);
+    expect(Math.max(...spent)).toBeLessThan(5.5 * 1.7);
+    expect(spent.length).toBeGreaterThan(10);
+    expect(spent[spent.length - 1]).toBe(0);
     expect(floor.builds).toBe(1);
   });
 
@@ -247,19 +269,32 @@ describe('the floor', () => {
     expect((standing().children[0].children[0] as Sprite).texture.source).toBe(page.source);
   });
 
-  it('builds its room again after the graphics context came back, and tells its host', async () => {
+  // Cards, lights and halos need no baked picture. Without the room they would hang in empty space.
+  it('builds its room again after the graphics context came back, shows nothing until then, and tells its host', async () => {
     const states: RendererState[] = [];
     const floor = await open({ onState: (state) => states.push(state) });
-    floor.update(model());
-    renderer.run();
+    // Without rings that come and go there is as much to see at any moment.
+    const busy = { ...floorModel(officeScene('live'), SETTINGS), runnersBusy: 2, reducedMotion: true };
+    floor.update(busy);
+    while (floor.pending) renderer.wait(FRAME);
+    const seen = picture(world()).length;
     renderer.state = 'lost';
     renderer.options.onContextLost?.();
+    floor.update({ ...busy, runnersBusy: 1 });
     renderer.state = 'ready';
     renderer.options.onContextRestored?.();
     renderer.requestRender();
-    renderer.run();
+    let frames = 0;
+    for (; floor.pending; frames++) {
+      // Only where the camera is.
+      expect(picture(world())).toHaveLength(4);
+      renderer.wait(FRAME);
+    }
+    expect(frames).toBeGreaterThan(1);
+    expect(picture(world())).toHaveLength(seen);
     expect(floor.builds).toBe(2);
     expect(states).toEqual(['ready', 'lost', 'ready']);
+    floor.dispose();
   });
 
   it('tells its host when it cannot draw, and leaves the camera and the walks alone from then on', async () => {
