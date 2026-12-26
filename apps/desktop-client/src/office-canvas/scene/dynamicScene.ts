@@ -52,7 +52,9 @@ export class DynamicScene {
   private furniture: readonly Standing[] = [];
   private readonly workplaces = new Map<string, Workplace>();
   private readonly people = new Map<string, Person>();
-  private readonly walks = new WalkController();
+  private readonly walks: WalkController;
+  /** Whoever was dismissed on their way. They fade where they are. */
+  private readonly leaving = new Map<string, Traveller>();
   /** Desks that are coming in, and since when. */
   private readonly entries = new Map<string, number>();
   /** Travellers who are back. The next one to set out takes over from them. */
@@ -62,8 +64,10 @@ export class DynamicScene {
   constructor(
     private readonly prints: Prints,
     private readonly signals: Signals,
+    walkMsPerTile?: number,
   ) {
     this.standing = this.layer.node;
+    this.walks = new WalkController(walkMsPerTile);
   }
 
   /** The room was built: its furniture takes the place of the old one's. */
@@ -85,7 +89,12 @@ export class DynamicScene {
       this.seat(person);
       places.set(person.id, person.at);
     }
-    for (const [id, person] of this.people) if (!places.has(id)) this.dismiss(person);
+    for (const [id, person] of this.people) {
+      if (places.has(id)) continue;
+      if (person.away) this.leaving.set(id, person.away);
+      person.away = null;
+      this.dismiss(person);
+    }
     for (const [id, place] of this.workplaces) if (!desks.some((desk) => desk.id === id)) this.clear(id, place);
 
     for (const id of change?.freed ?? []) this.entries.delete(id);
@@ -121,6 +130,7 @@ export class DynamicScene {
       if (halo.node.visible) see(model.id, halo.node.position);
       if (away) see(model.id, away.figure.node.position);
     }
+    for (const [id, { figure }] of this.leaving) see(id, figure.node.position);
   }
 
   /** The office was read afresh, or its clock was set back: nobody can go on from where they are. */
@@ -131,10 +141,11 @@ export class DynamicScene {
 
   /**
    * Puts everyone where they are at `now`, on the office's clock, and shows the signals as they
-   * are. Gives when somebody looks different next.
+   * are. Nobody sets out if there is `news` that they have not been shown. Gives when somebody looks
+   * different next.
    */
-  update(now: number): number {
-    const due = this.walks.update(now);
+  update(now: number, news = false): number {
+    const due = this.walks.update(now, news);
     const { width } = this.signals.ring;
     this.pulses.seated.grow(width);
     this.pulses.standing.grow(width);
@@ -143,6 +154,15 @@ export class DynamicScene {
       this.follow(person, this.walks.walker(person.model.id), this.enter(person.model.desk, now));
       this.signal(person);
       routes ||= person.away !== null && person.away.route.node.visible;
+    }
+    for (const [id, traveller] of this.leaving) {
+      const walker = this.walks.walker(id);
+      if (walker) {
+        this.move(traveller, walker);
+        continue;
+      }
+      this.rest(traveller);
+      this.leaving.delete(id);
     }
     this.routes.visible = routes;
     this.layer.sort();
@@ -215,7 +235,8 @@ export class DynamicScene {
 
   private welcome(model: PersonModel): Person {
     const home = model.desk === null ? this.upright() : { figure: new Figure(this.prints, 'seated'), halo: this.halo('seated'), standing: null };
-    const person: Person = { model, ...home, away: null };
+    const person: Person = { model, ...home, away: this.leaving.get(model.id) ?? null };
+    this.leaving.delete(model.id);
     this.people.set(model.id, person);
     return person;
   }
@@ -249,16 +270,16 @@ export class DynamicScene {
     const share = walker?.away ?? 0;
     appear(person.figure.node, 1 - share);
     appear(person.halo.node, (1 - share) * there);
-    if (!walker || share === 0) {
-      this.comeBack(person);
-      return;
-    }
-    const { figure, halo, standing, route } = (person.away ??= this.setOut(person.model));
-    stand(standing, walker.x, walker.y);
+    if (walker && share > 0) this.move((person.away ??= this.setOut(person.model)), walker);
+    else this.comeBack(person);
+  }
+
+  /** Shows a traveller where the walk has them, and as much of them as is there. */
+  private move({ figure, halo, standing, route }: Traveller, { x, y, away, walk, phase, since, trip, fade, walked }: Walker): void {
+    stand(standing, x, y);
     halo.node.position.copyFrom(figure.node.position);
-    appear(figure.node, share);
-    appear(halo.node, share);
-    const { walk, phase, since, trip, fade, walked } = walker;
+    appear(figure.node, away);
+    appear(halo.node, away);
     figure.step(fade ? 0 : walked);
     if (phase !== 'stopped') {
       // Without a walk to see, the packet itself shows the handoff: it stays beside the colleague
@@ -293,13 +314,16 @@ export class DynamicScene {
   }
 
   private comeBack(person: Person): void {
-    if (!person.away) return;
-    const { figure, halo, route } = person.away;
-    appear(figure.node, 0);
-    appear(halo.node, 0);
-    route.show(null, this.mode);
-    this.spare.push(person.away);
+    if (person.away) this.rest(person.away);
     person.away = null;
+  }
+
+  /** Takes a traveller off the floor, for the next one to set out. */
+  private rest(traveller: Traveller): void {
+    appear(traveller.figure.node, 0);
+    appear(traveller.halo.node, 0);
+    traveller.route.show(null, this.mode);
+    this.spare.push(traveller);
   }
 }
 

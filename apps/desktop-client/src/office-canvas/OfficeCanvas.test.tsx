@@ -6,7 +6,7 @@ import { cleanup, render } from '@solidjs/testing-library';
 import { createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfficeData, WalkInfo } from '../data/state';
+import { pruneWalks, type OfficeData, type WalkInfo } from '../data/state';
 import { Camera } from './camera';
 import { officeScene } from './fixtures';
 import type { FloorOptions, FloorView } from './floor';
@@ -28,6 +28,7 @@ class FakeFloor implements FloorView {
   readonly models: FloorModel[] = [];
   /** What it was told, apart from models. */
   readonly told: string[] = [];
+  readonly walks: WalkInfo[] = [];
   /** Whether it was asked for a frame. */
   wanted = false;
   /**
@@ -44,8 +45,9 @@ class FakeFloor implements FloorView {
   update(model: FloorModel) {
     this.models.push(model);
   }
-  walk({ agentId, startedAt }: WalkInfo) {
-    this.told.push(`walk ${agentId} ${startedAt - NOW}`);
+  walk(walk: WalkInfo) {
+    this.walks.push(walk);
+    this.told.push(`${walk.agentId} to ${walk.toAgentId} ${walk.startedAt - NOW}`);
   }
   stopWalks() {
     this.told.push('stop');
@@ -214,6 +216,18 @@ describe('before the canvas is there', () => {
 });
 
 describe('with the canvas', () => {
+  it('people walk as fast as the design tokens say, or as the office reckons with', async () => {
+    const styles = vi.spyOn(window, 'getComputedStyle');
+    const speeds: unknown[] = [];
+    for (const token of [' 140', '']) {
+      styles.mockReturnValue({ getPropertyValue: (name: string) => (name === '--walk-ms-per-tile' ? token : '') } as CSSStyleDeclaration);
+      show();
+      speeds.push((await start(speeds.length + 1)).options.walkMsPerTile);
+      cleanup();
+    }
+    expect(speeds).toEqual([140, undefined]);
+  });
+
   it('it is drawn with whatever one asks for', async () => {
     const asked: unknown[] = [];
     for (const preference of [undefined, 'webgl', 'webgpu'] as const) {
@@ -397,20 +411,72 @@ describe('with the canvas', () => {
     // This one came while the canvas was being loaded.
     add({ agentId: 'kai', startedAt: NOW + 5 });
     const { told } = await start();
-    expect(told).toEqual(['walk mia 0', 'walk kai 5']);
+    expect(told).toEqual(['mia to ravi 0', 'kai to ravi 5']);
     add({ startedAt: NOW + 70, until: NOW + 9000 });
-    expect(told.splice(0)).toEqual(['walk mia 0', 'walk kai 5', 'walk mia 70']);
+    expect(told.splice(0)).toEqual(['mia to ravi 0', 'kai to ravi 5', 'mia to ravi 70']);
     // Over is over: the office drops them, and whoever is not quite back yet walks on.
     vi.mocked(Date.now).mockReturnValue(NOW + 60_000);
     setOffice('walks', []);
     expect(told).toEqual([]);
     add({ startedAt: NOW + 60_000, until: NOW + 70_000 });
-    expect(told.splice(0)).toEqual(['walk mia 60000']);
+    expect(told.splice(0)).toEqual(['mia to ravi 60000']);
     setOffice(reconcile({ ...officeScene('live', 8, NOW), walks: [] }, { key: 'id', merge: false }));
     expect(told.splice(0)).toEqual(['stop']);
     // The next snapshot has nothing to stop.
     setOffice(reconcile({ ...officeScene('live', 8, NOW), walks: [] }, { key: 'id', merge: false }));
     expect(told).toEqual([]);
+  });
+
+  // The architect's documents go to the front end and to the back end, both in the same ms.
+  it('it hears of both walks when somebody has something for two colleagues at once', async () => {
+    const [office, setOffice] = createStore({ ...officeScene('live', 8, NOW), walks: [] as WalkInfo[] });
+    const [mia] = officeScene('live', 8, NOW).walks;
+    show(() => office);
+    const { told } = await start();
+    setOffice(produce((d) => d.walks.push(mia, { ...mia, toAgentId: 'kai', until: mia.until + 5000 })));
+    expect(told.splice(0)).toEqual(['mia to ravi 0', 'mia to kai 0']);
+    setOffice(produce((d) => pruneWalks(d, mia.until)));
+    expect([office.walks.length, told]).toEqual([1, []]);
+  });
+
+  // The page's store keeps its objects: it writes a whole new state into those of the old one. The
+  // office sends one after a command that failed, with walks that the page has long dropped.
+  it('a whole new state changes no walk that it has heard of, and brings back none that is over', async () => {
+    const [office, setOffice] = createStore(officeScene('live', 8, NOW));
+    const all = (walks: WalkInfo[]) => setOffice(reconcile({ ...officeScene('live', 8, NOW), walks }, { key: 'id', merge: false }));
+    const [mia] = officeScene('live', 8, NOW).walks;
+    show(() => office);
+    const { told, walks } = await start();
+    expect(told.splice(0)).toEqual(['mia to ravi 0']);
+    const [omar, kai] = ['omar', 'kai'].map((agentId): WalkInfo => ({ ...mia, agentId, from: { x: 4, y: 10.15 } }));
+    all([{ ...omar, startedAt: NOW - 9000, until: NOW - 5000 }, mia, kai]);
+    expect(told).toEqual(['kai to ravi 0']);
+    expect(walks).toEqual([mia, kai]);
+  });
+
+  it('a new wing is new to it as well when it comes with a whole new state', async () => {
+    const [office, setOffice] = createStore(officeScene('live', 8, NOW));
+    const all = (people: number) => setOffice(reconcile(officeScene('live', people, NOW), { key: 'id', merge: false }));
+    const { stage } = show(() => office);
+    const floor = await start();
+    floor.frame(0);
+    const { models } = floor;
+    const names = () => stage.querySelectorAll('.floor-name').length;
+    const plans = () => [...new Set(models.map((model) => model.layout))].map((layout) => layout.tiles_w);
+    expect([names(), plans()]).toEqual([9, [18]]);
+    floor.baking = true;
+    all(16);
+    // Until it is built, everybody is where they were.
+    expect([names(), plans()]).toEqual([9, [18, 30]]);
+    floor.baking = false;
+    floor.frame(16);
+    expect(names()).toBe(17);
+    // What is the same as before is the same floor plan, whatever else has changed.
+    const { length } = models;
+    all(16);
+    setOffice('agents', 'kai', 'state', 'IDLE');
+    expect(models.length).toBeGreaterThan(length);
+    expect(plans()).toEqual([18, 30]);
   });
 
   it('names follow whoever walks, frame by frame', async () => {
@@ -608,6 +674,8 @@ describe('what went wrong', () => {
     second.frame(16);
     expect([notice(container), picture.getAttribute('aria-busy')]).toEqual([null, null]);
     expect([floors.length, states]).toEqual([2, ['starting', 'ready', 'failed', 'starting', 'ready']]);
+    // Whoever is on their way is so on the new canvas as well.
+    expect([first.told, second.told]).toEqual([['mia to ravi 0'], ['mia to ravi 0']]);
   });
 
   it('leaves the focus on the floor when it is over, and the view where it was', async () => {

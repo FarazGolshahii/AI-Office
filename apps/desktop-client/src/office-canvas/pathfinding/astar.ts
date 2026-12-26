@@ -168,6 +168,22 @@ export function planTrip(request: TripRequest): Trip | null {
     first[tile + 1] = spans.length;
   }
 
+  /**
+   * The first free span of a tile that lasts until `time`. The ones before it are over, and looking at
+   * them would cost more with every trip that is reserved: this way two tiles side by side are
+   * compared where their spans overlap, and that happens no more often than they have spans.
+   */
+  const lasting = (tile: number, time: number): number => {
+    let low = first[tile];
+    let high = first[tile + 1] - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (spans[middle].to < time) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+
   // State 2s is span s on the way out, 2s + 1 on the way home; the last one is being home again.
   const HOME = 2 * spans.length;
   const reached = new Float64Array(HOME + 1).fill(Infinity);
@@ -198,7 +214,7 @@ export function planTrip(request: TripRequest): Trip | null {
     const exit = exits.get(tile);
     if (homeward && exit !== undefined && time + exit <= until) offer(HOME, -1, time + exit, 0, state);
     for (const n of grid.next[tile]) {
-      for (let s = first[n]; s < first[n + 1]; s++) {
+      for (let s = lasting(n, time + stepMs); s < first[n + 1]; s++) {
         // The next tile is held from the start of the step, this one until its end.
         const arrive = Math.max(time, spans[s].from) + stepMs;
         if (arrive > until) break;

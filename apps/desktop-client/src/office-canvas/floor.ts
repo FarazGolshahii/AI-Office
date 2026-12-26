@@ -41,6 +41,8 @@ export interface FloorOptions extends Pick<OfficeRendererOptions, 'preference'> 
    * At the end of each frame's work. Then the frame is drawn, if anything on the floor has changed.
    */
   onFrame?: (floor: FloorView) => void;
+  /** How long people take for a step, from tile to tile, if not as long as the office reckons with. */
+  walkMsPerTile?: number;
   /** The office's clock, which events carry the time of. `Date.now` unless a test has another. */
   clock?: () => number;
 }
@@ -117,11 +119,11 @@ class Floor implements FloorView {
     container: HTMLElement,
     private readonly options: FloorOptions,
   ) {
-    const { preference, onState, clock, camera } = options;
+    const { preference, onState, clock, camera, walkMsPerTile } = options;
     this.camera = camera;
     this.clock = clock ?? Date.now;
     this.signals = new Signals(this.clock());
-    this.people = new DynamicScene(this.scene.prints, this.signals);
+    this.people = new DynamicScene(this.scene.prints, this.signals, walkMsPerTile);
     const changed = () => onState?.(this.state);
     this.renderer = createOfficeRenderer(container, {
       preference,
@@ -261,7 +263,7 @@ class Floor implements FloorView {
     if (this.room.visible) {
       changed ||= due;
       const signals = this.signals.update(time);
-      this.still = this.people.update(time);
+      this.still = this.people.update(time, this.news);
       this.due = Math.min(signals, this.still);
       this.scene.setBrightness(this.signals.leds);
       this.scene.prints.setScale(this.camera.scale * this.density);

@@ -6,6 +6,7 @@
 import { Container, Mesh, Sprite, type MeshGeometry } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisibleState } from '../design/status';
+import { WALK_MS_PER_TILE } from '../data/state';
 import { claimFrame } from '../lib/frames';
 import { Camera } from './camera';
 import { floorLayout, officeScene, type OfficeScene } from './fixtures';
@@ -13,7 +14,7 @@ import { createFloor, type FloorOptions, type FloorView } from './floor';
 import { floorModel, type FloorModel, type FloorPerspective, type FloorSettings } from './floorModel';
 import { ENTRY_MS, REFIT_MS } from './growth';
 import { parseColor } from './palette';
-import { PAUSE_MS, STOP_FADE_MS } from './pathfinding/walker';
+import { BURST_MS, PAUSE_MS, STOP_FADE_MS } from './pathfinding/walker';
 import { planBounds } from './planView';
 import { depthKey, floorBounds, project, type Pt } from './projection';
 import type { OfficeRenderer, OfficeRendererOptions, RendererState } from './renderer';
@@ -444,6 +445,41 @@ describe('people on the floor', () => {
     floor.walk({ ...walk, agentId: 'ravi', toAgentId: 'mia', startedAt: Date.now() });
     expect(renderer.run()).toBe(1);
     expect(upright()).toHaveLength(1);
+  });
+
+  it('do not set out while a room is baked if they are to stay, as it turns out', async () => {
+    const floor = await open();
+    floor.update(done());
+    renderer.run();
+    const counters = globalThis.__officeFloor!;
+    counters.reset();
+    // Night falls and Mia is told to stop, just as she has something for Ravi.
+    const { people, ...night } = floorModel(officeScene('done'), { ...SETTINGS, mode: 'night' });
+    floor.update({ ...night, people: people.map((p) => (p.id === 'mia' ? { ...p, state: 'paused' } : p)) });
+    floor.walk({ ...walk, startedAt: Date.now() });
+    floor.walk({ ...walk, agentId: 'kai', startedAt: Date.now() });
+    while (floor.pending) {
+      expect([floor.walker('mia'), floor.walker('kai')]).toEqual([undefined, undefined]);
+      renderer.wait(FRAME);
+    }
+    renderer.run();
+    expect([floor.builds, counters.made().map((w) => w.id)]).toEqual([2, ['kai']]);
+    floor.dispose();
+  });
+
+  it('are as fast as they are told to be', async () => {
+    const roundsOf = async (walkMsPerTile?: number) => {
+      const floor = await open({ walkMsPerTile });
+      floor.update(done());
+      renderer.run();
+      floor.walk({ ...walk, startedAt: Date.now() });
+      do renderer.wait(FRAME);
+      while (floor.walker('mia'));
+      const [{ trip }] = globalThis.__officeFloor!.made();
+      floor.dispose();
+      return trip.stops[trip.stops.length - 1].arrive - trip.stops[0].leave;
+    };
+    expect([await roundsOf(), await roundsOf(WALK_MS_PER_TILE / 2)]).toEqual([ROUND, (ROUND + BURST_MS + PAUSE_MS) / 2]);
   });
 
   it('go home when the office is read afresh', async () => {

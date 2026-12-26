@@ -2,11 +2,12 @@
 // Walks from the event to the last step home (plan P3.7), on a clock the tests move.
 
 import { describe, expect, it } from 'vitest';
+import { WALK_MS_PER_TILE } from '../../data/state';
 import type { FloorPoint } from '../../protocol';
 import { floorLayout } from '../fixtures';
 import { repoFile } from '../testing';
 import { audit, drawn, office, walkTo, type TestFloor, type Walked } from './testing';
-import { BURST_MS, packetColour, packetTone, PAUSE_MS, STALE_MS, STOP_FADE_MS, VISIT_FADE_MS, WalkController, type Walker, type WalkPhase } from './walker';
+import { BURST_MS, LATE_MS, packetColour, packetTone, PAUSE_MS, STALE_MS, STOP_FADE_MS, VISIT_FADE_MS, WalkController, type Walker, type WalkPhase } from './walker';
 
 const FRAME = 16;
 
@@ -33,8 +34,13 @@ function walkerOf(c: WalkController, id: string): Walker {
   return w;
 }
 
+const line = () => drawn(['a....b', '......']);
+
 describe('WalkController', () => {
-  const line = () => drawn(['a....b', '......']);
+  it('is as fast as the design tokens say, and so is the time the office reckons with', () => {
+    const token = (name: string) => Number(new RegExp(`--${name}: (\\d+)`).exec(repoFile('apps/desktop-client/src/design/tokens.css'))?.[1]);
+    expect([WALK_MS_PER_TILE, VISIT_FADE_MS, STOP_FADE_MS]).toEqual(['walk-ms-per-tile', 'motion-instant', 'motion-fast'].map(token));
+  });
 
   it('walks out, bursts for 400 ms, pauses and walks home, one tile every 280 ms', () => {
     const c = controller(line());
@@ -184,8 +190,8 @@ describe('WalkController', () => {
     c.add(walkTo('a', 'b', 0));
     for (const now of [0, 1600]) c.update(now);
     expect(walkerOf(c, 'a')).toMatchObject({ phase: 'pause', due: 1920 });
-    // Nobody goes for the first of these, and the second one waits for its turn.
-    c.add(walkTo('b', 'nobody', 1600));
+    // The first of these leads nowhere, and the second one waits for its turn.
+    c.add(walkTo('b', 'b', 1600));
     c.add(walkTo('b', 'a', 1600));
     expect(c.update(1616)).toBe(1616);
     expect(c.walker('b')).toBeUndefined();
@@ -193,19 +199,130 @@ describe('WalkController', () => {
     expect(walkerOf(c, 'b').phase).toBe('waiting');
   });
 
-  it('drops a walk that is old news, goes nowhere or visits somebody who left', () => {
+  it('drops a walk that is old news or goes nowhere', () => {
     const c = controller(line());
     c.add(walkTo('a', 'b', 0));
     expect(c.update(STALE_MS + 1)).toBe(Infinity);
     c.add(walkTo('a', 'a', STALE_MS));
-    c.add(walkTo('a', 'nobody', STALE_MS));
-    c.add(walkTo('nobody', 'a', STALE_MS));
     c.add(walkTo('a', null, STALE_MS, { to: { x: 0.5, y: 0.5 } }));
     run(c, STALE_MS, () => expect([...c.walkers]).toEqual([]));
     // The colleague is not known, but the place is.
     c.add(walkTo('a', null, STALE_MS, { to: { x: 5.5, y: 0.5 } }));
     c.update(STALE_MS);
     expect(walkerOf(c, 'a').trip.goal).toBe(4);
+  });
+
+  it('drops all old news at once, however much came in while the window was hidden', () => {
+    const c = controller(office(8));
+    for (let i = 0; i < 500; i++) c.add(walkTo('A1', 'B1', i));
+    c.add(walkTo('B4', 'A4', 3_600_000));
+    c.update(3_600_000);
+    expect(walkerOf(c, 'B4').phase).toBe('waiting');
+    run(c, 3_600_000, () => expect(c.walker('A1')).toBeUndefined());
+  });
+
+  it('does not even keep old news until the window is seen again', () => {
+    const c = controller(office(8));
+    for (let i = 0; i < 500; i++) c.add(walkTo('A1', 'B1', i));
+    c.add(walkTo('B4', 'A4', 3_600_000));
+    // By a clock that was set back it would be news again.
+    c.update(0);
+    expect([...c.walkers].map((w) => w.walk.agentId)).toEqual(['B4']);
+  });
+
+  it('keeps the walks of people the floor does not know yet, and asks for no frame for them', () => {
+    const base = office(8);
+    const c = controller(base);
+    // Their wing is still being built.
+    c.add(walkTo('A1', 'E1', 0));
+    c.add(walkTo('E2', 'A2', 0));
+    c.add(walkTo('nobody', 'A2', 0));
+    c.add(walkTo('A2', 'nobody', 0));
+    expect(c.update(0)).toBe(Infinity);
+    c.add(walkTo('A3', 'A4', 0));
+    expect(c.update(16)).toBe(16);
+    const grown = office(10);
+    c.setFloor(grown.layout, grown.places, 400);
+    for (const now of [400, 416, 432]) c.update(now);
+    expect([...c.walkers].map((w) => w.walk.agentId)).toEqual(['A3', 'A1', 'E2']);
+    // They have not come by the time it is old news.
+    run(c, 448);
+    const all = new Map([...grown.places, ['nobody', grown.layout.desk_slots[10].seat] as const]);
+    c.setFloor(grown.layout, all, STALE_MS + 1);
+    expect(c.update(STALE_MS + 1)).toBe(Infinity);
+  });
+});
+
+// ADR-0031: "The office's clock decides what is seen. … Skipping frames, sleeping and waking
+// therefore change nothing."
+describe('a walk that is heard of late', () => {
+  const errands = [walkTo('A1', 'A2', 0), walkTo('B4', 'A4', 0), walkTo('A1', 'B1', 0), walkTo('A1', 'B3', 900)];
+  /** Everybody who is on their way at `now`, however many frames it takes to plan their trips. */
+  const seen = (c: WalkController, now: number) => {
+    for (let frame = 0; frame <= errands.length; frame++) c.update(now);
+    return [...c.walkers].map(({ walk, x, y, away, walked, phase, since, trip }) => ({ to: walk.toAgentId, x, y, away, walked, phase, since, trip }));
+  };
+
+  it('goes on where the walker would be by now, also with the next one of the same person', () => {
+    const watched = controller(office(8));
+    for (const walk of errands) watched.add(walk);
+    // Both of them can set out in the first ms.
+    watched.update(0);
+    let [compared, second, third] = [0, 0, 0];
+    const end = run(
+      watched,
+      0,
+      (now) => {
+        const began = Math.max(...[...watched.walkers].map((w) => w.trip.stops[0].arrive));
+        if (now - began <= LATE_MS || now % 97) return;
+        const opened = controller(office(8));
+        for (const walk of errands) opened.add(walk);
+        const there = seen(opened, now);
+        expect(there, `at ${now}`).toEqual(seen(watched, now));
+        compared++;
+        if (there.some((w) => w.to === 'B1' && w.away)) second++;
+        if (there.some((w) => w.to === 'B3' && w.away)) third++;
+      },
+      1,
+    );
+    expect(compared).toBeGreaterThan(50);
+    expect(Math.min(second, third)).toBeGreaterThan(20);
+    // And there is nothing to be seen of it once everybody is home, not for a single frame.
+    const opened = controller(office(8));
+    for (const walk of errands) opened.add(walk);
+    for (const due of [end, end, end, Infinity]) expect([opened.update(end), [...opened.walkers], opened.holds]).toEqual([due, [], 0]);
+  });
+
+  it('begins at their place when the news only took a moment', () => {
+    const c = controller(line());
+    c.add(walkTo('a', 'b', 0));
+    c.update(LATE_MS);
+    expect(walkerOf(c, 'a')).toMatchObject({ phase: 'waiting', x: 0.5, away: 0 });
+    expect(walkerOf(c, 'a').trip.stops[0].arrive).toBe(LATE_MS);
+  });
+
+  it('begins at their place as well when the walk before it ended just now', () => {
+    const at = (d: FloorPoint) => {
+      const floor = drawn(['a....b', '#.#.##']);
+      return { ...floor, places: floor.places.set('d', d) };
+    };
+    const c = controller(at({ x: 3.5, y: 1.5 }));
+    c.add(walkTo('a', 'b', 0));
+    for (const to of ['a', 'b', 'a']) c.add(walkTo('d', to, 0));
+    // `d` can only get up onto the way that `a` takes, and waits until `a` is back.
+    for (const now of [0, 16, LATE_MS + 50]) c.update(now);
+    expect(walkerOf(c, 'd').phase).toBe('waiting');
+    const moved = at({ x: 1.5, y: 1.5 });
+    c.setFloor(moved.layout, moved.places, LATE_MS + 50);
+    c.update(LATE_MS + 50);
+    expect(walkerOf(c, 'd').trip.stops[0].arrive).toBe(LATE_MS + 50);
+    // The next time they are on their way when they get another desk, and fade.
+    c.update(4000);
+    expect(walkerOf(c, 'd').away).toBe(1);
+    const back = at({ x: 3.5, y: 1.5 });
+    c.setFloor(back.layout, back.places, 4000);
+    c.update(4000 + STOP_FADE_MS);
+    expect(walkerOf(c, 'd').trip.stops[0].arrive).toBe(4000 + STOP_FADE_MS);
   });
 });
 

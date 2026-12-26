@@ -337,6 +337,45 @@ test('a walk, a hire and a fresh start of the service show up on the floor', asy
   await expect(named(page, /^Mia → Ravi/)).toHaveCount(0);
 });
 
+// The service sends its whole state afresh. What the floor knows of walls and desks is new then, too.
+test('after a fresh start with more wings, people walk into them', async ({ page }) => {
+  await open(page);
+  office.restart({ ...officeScene('live', 16, STILL), alerts: {} });
+  await expect(picture(page)).toHaveAccessibleName('Office floor with 17 people at 18 desks', { timeout: 20_000 });
+  await drawn(page);
+  const slots = office.snapshot.layout.desk_slots;
+  const [from, to] = ['kai', slots.find((s) => s.id === 'E8')!.agent_id!];
+  const { name } = office.snapshot.agents.find((a) => a.id === to)!;
+  const between = async () => {
+    const [a, b] = await Promise.all([/^Kai/, new RegExp(`^${name}`)].map(async (who) => (await named(page, who).boundingBox())!));
+    return Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y - b.y);
+  };
+  expect(await between()).toBeGreaterThan(300);
+  const seat = (id: string) => slots.find((s) => s.agent_id === id)!.seat;
+  office.send([
+    {
+      type: 'AgentWalkTriggered',
+      agent_id: from,
+      to_agent_id: to,
+      from_desk: seat(from),
+      to_desk: seat(to),
+      handoff_id: null,
+      handoff_type: 'CODE_SUBMIT',
+      escalation: false,
+      label: `Code for review · TSK-7 → ${name}`,
+      path_nodes: null,
+    },
+  ]);
+  // By the office's clock, however long the browser takes for a frame.
+  let apart = Infinity;
+  for (let now = STILL; apart >= 60 && now < STILL + 30_000; ) {
+    await page.clock.setFixedTime((now += 400));
+    await frames(page);
+    apart = await between();
+  }
+  expect(apart).toBeLessThan(60);
+});
+
 test('an office without anybody offers to hire, and has nothing to zoom', async ({ page }) => {
   office.restart({ ...atWork(), agents: {}, alerts: {} });
   await open(page);

@@ -60,8 +60,8 @@ export interface Look extends AvatarAppearance {
   readonly lo: string;
 }
 
-export function floorModel(d: OfficeData, { mode, perspective, selectedId, reducedMotion }: FloorSettings): FloorModel {
-  const { layout } = d;
+/** What the floor shows of an office with this floor plan. */
+export function floorModel(d: OfficeData, { mode, perspective, selectedId, reducedMotion }: FloorSettings, layout = d.layout): FloorModel {
   const staff = agentsInOrder(d).filter((a) => !a.dismissed_at);
   const queues = queueDepths(d);
   const slots = new Map(layout.desk_slots.filter((s) => s.agent_id).map((s) => [s.agent_id, s]));

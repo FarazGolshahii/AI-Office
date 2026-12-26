@@ -149,6 +149,35 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
   });
 
   // The window is hidden, or shows another screen: no frame, and nobody planned anything.
+  it('stays clean when one looks away now and then, and finds people in the middle of their walks', () => {
+    let [least, joined, seen] = [Infinity, 0, 0];
+    for (let seed = 1; seed <= 12; seed++) {
+      const rnd = random(seed);
+      const floor = office(24);
+      const people = [...floor.places.keys()];
+      const any = () => people[Math.floor(rnd() * people.length)];
+      const c = controller(floor);
+      const met = new Set<object>();
+      let hidden = 0;
+      for (let now = 0; now < 60_000; now += FRAME) {
+        if (rnd() < 0.03) c.add(walkTo(any(), any(), now));
+        if (now >= hidden && rnd() < 0.003) hidden = now + 1000 + rnd() * 6000;
+        if (now < hidden) continue;
+        c.update(now);
+        const away = [...c.walkers].filter((w) => w.away > 0);
+        for (const w of away) {
+          if (!met.has(w.trip) && w.walked > 1) joined++;
+          met.add(w.trip);
+        }
+        for (let i = 0; i < away.length; i++) for (let j = i + 1; j < away.length; j++) least = Math.min(least, Math.hypot(away[i].x - away[j].x, away[i].y - away[j].y));
+      }
+      seen += met.size;
+    }
+    expect(least).toBeGreaterThan(0.6);
+    expect(seen).toBeGreaterThan(600);
+    expect(joined).toBeGreaterThan(150);
+  });
+
   it.each([8, 16, 24])('an office of %i walks back and forth for a minute, escalations included', (staff) => {
     const rnd = random(staff);
     const floor = office(staff);

@@ -102,6 +102,19 @@ describe('planTrip', () => {
     expect(trip?.stops[3].arrive).toBe(5280);
   });
 
+  it('gets home before somebody else comes past, also when that is sooner than a whole step', () => {
+    const floor = drawn(['a....b']);
+    // Their chair is a bit closer to the aisle than a tile.
+    floor.places.set('a', { x: 0.65, y: 0.5 });
+    const alone = planTrip(request(floor, 'a', 'b'));
+    if (!alone) throw new Error('no trip');
+    const [last, home] = alone.stops.slice(-2);
+    expect(home.arrive - last.arrive).toBe(0.85 * STEP);
+    const table = new ReservationTable();
+    table.hold(last.tile, home.arrive, home.arrive + 5000, 'c');
+    expect(planTrip(request(floor, 'a', 'b', { table }))).toEqual(alone);
+  });
+
   it('never swaps places in a one-tile aisle: somebody stays home until it is free', () => {
     const floor = drawn(['a......b']);
     const table = new ReservationTable();

@@ -31,6 +31,14 @@ const FOCUS_ROOM = 8;
  */
 const PATIENCE_MS = 5000;
 
+/**
+ * What the office says now, for good. Its store keeps its objects, and writes a whole new state into
+ * those of the old one.
+ */
+function copyOf<T>(part: T): T {
+  return JSON.parse(JSON.stringify(part));
+}
+
 export interface OfficeCanvasHandle {
   /** Moves the camera and shows what it sees then. Passes on whether that changed anything. */
   look(move: (camera: Camera) => boolean): boolean;
@@ -81,8 +89,10 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   const [trouble, setTrouble] = createSignal(false);
   let patience: ReturnType<typeof setTimeout> | undefined;
 
+  /** Another object whenever anything about it has changed, and only then. */
+  const layout = createMemo(() => copyOf(props.data.layout));
   const model = createMemo(() =>
-    floorModel(props.data, { mode: props.mode, perspective: props.perspective, selectedId: props.selectedId, reducedMotion: reducedMotion() }),
+    floorModel(props.data, { mode: props.mode, perspective: props.perspective, selectedId: props.selectedId, reducedMotion: reducedMotion() }, layout()),
   );
   /**
    * The model as far as the canvas shows it: a new wing is not there before it is built, and then
@@ -204,6 +214,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     const view = createFloor(picture, {
       camera,
       preference: props.preference,
+      walkMsPerTile: Number(getComputedStyle(picture).getPropertyValue('--walk-ms-per-tile')) || undefined,
       onState: tell,
       onFrame: (view) => {
         setCanvas(view.model);
@@ -234,12 +245,18 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   let known = new Map<string, number>();
   createEffect(() => {
     const view = floor();
-    if (!view) return;
-    const listed = new Map(props.data.walks.map((w) => [`${w.agentId} ${w.startedAt}`, w]));
-    // The office lists a walk until it is over. A fresh snapshot knows of none: nobody is on their
-    // way.
-    if (!listed.size && [...known.values()].some((until) => until > Date.now())) view.stopWalks();
-    for (const [key, walk] of listed) if (!known.has(key)) view.walk(walk);
+    if (!view) {
+      // The next canvas has heard of none.
+      known = new Map();
+      return;
+    }
+    // Somebody may have something for two colleagues at once.
+    const listed = new Map(props.data.walks.map((w) => [`${w.agentId} ${w.toAgentId} ${w.startedAt} ${w.label}`, copyOf(w)]));
+    // The page lists a walk until it is over, and the office for longer. A fresh snapshot knows of
+    // none: nobody is on their way.
+    const now = Date.now();
+    if (!listed.size && [...known.values()].some((until) => until > now)) view.stopWalks();
+    for (const [key, walk] of listed) if (!known.has(key) && walk.until > now) view.walk(walk);
     known = new Map(Array.from(listed, ([key, { until }]) => [key, until]));
   });
 

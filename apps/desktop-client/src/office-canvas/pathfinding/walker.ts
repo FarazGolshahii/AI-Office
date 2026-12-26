@@ -1,18 +1,16 @@
 // Walks on the floor (plan P3.7): `AgentWalkTriggered` becomes a person who gets up, walks to a
 // colleague with a packet, hands it over in a 400 ms burst, pauses and walks home. Trips are
 // planned one per frame and in the order the walks came in, each around all the ones before it.
-// Whoever has to stop (dismissed, moved, paused, stuck, a new snapshot, a desk in the way) fades
-// home and gives the rest of their tiles back. All times are ms on the office's clock, the one
-// events are stamped with.
+// Whoever has to stop (moved, paused, stuck, a new snapshot, a desk in the way) fades home and gives
+// the rest of their tiles back. So does whoever was dismissed, but there is nobody at home. All times
+// are ms on the office's clock, the one events are stamped with.
 
-import type { WalkInfo } from '../../data/state';
+import { WALK_MS_PER_TILE, type WalkInfo } from '../../data/state';
 import type { FloorLayout, FloorPoint } from '../../protocol';
 import { holdTrip, planTrip, planVisit, type Trip, type TripRequest } from './astar';
 import { dockAt, walkGrid, type Dock, type WalkGrid } from './grid';
 import { ReservationTable } from './reservations';
 
-/** `--walk-ms-per-tile`, unless the caller read another value from the tokens. */
-export const WALK_MS_PER_TILE = 280;
 /** The handoff burst (DS-Floor-Kit), and the pause after it (the daemon's `handoff_pause_ms`). */
 export const BURST_MS = 400;
 export const PAUSE_MS = 400;
@@ -22,6 +20,11 @@ export const VISIT_FADE_MS = 80;
 export const STOP_FADE_MS = 140;
 /** A walk that could not start for this long is old news. */
 export const STALE_MS = 30_000;
+/**
+ * Whoever should have set out this long ago is where they would be by now: the window was hidden, or
+ * showed something else. After less they start from their place, because news takes a moment.
+ */
+export const LATE_MS = 1000;
 
 export type WalkPhase = 'waiting' | 'out' | 'burst' | 'pause' | 'home' | 'stopped';
 
@@ -50,6 +53,13 @@ interface Active extends Walker {
   stop: { at: number; away: number } | null;
 }
 
+/** A walk that is still to be made. */
+interface Errand {
+  readonly walk: WalkInfo;
+  /** Since when it could be made: the office said so, and the walker was back from the last one. */
+  since: number;
+}
+
 const BUG_REPORTS: readonly (string | null)[] = ['QA_REJECT', 'REWORK_REQUESTED'];
 
 /** What is in a packet, by the names of its colours: bad news, something to decide, or work. */
@@ -69,10 +79,11 @@ export class WalkController {
   private grid: WalkGrid | null = null;
   private docks = new Map<string, Dock>();
   private readonly table = new ReservationTable();
-  private queue: WalkInfo[] = [];
+  private queue: Errand[] = [];
   private readonly active = new Map<string, Active>();
   private reduced = false;
 
+  /** `stepMs` is how long a step takes, from tile to tile. */
   constructor(private readonly stepMs = WALK_MS_PER_TILE) {}
 
   /** Everyone who is not simply at their own place, first come first. */
@@ -115,14 +126,19 @@ export class WalkController {
     if (reduced) for (const id of [...this.active.keys()]) this.stop(id, now);
   }
 
-  /** A walk to make. Several for one person are made one after the other. */
+  /**
+   * A walk to make. Several for one person are made one after the other. If the floor does not know
+   * the walker or their colleague yet, it waits until it does.
+   */
   add(walk: WalkInfo): void {
-    this.queue.push(walk);
+    // A hidden window plans nothing, perhaps for days.
+    this.forget(walk.startedAt);
+    this.queue.push({ walk, since: walk.startedAt });
   }
 
   /** Somebody has to stop: they were paused or got stuck. Their other walks are off, too. */
   interrupt(agentId: string, now: number): void {
-    this.queue = this.queue.filter((w) => w.agentId !== agentId);
+    this.queue = this.queue.filter(({ walk }) => walk.agentId !== agentId);
     this.stop(agentId, now);
   }
 
@@ -133,29 +149,46 @@ export class WalkController {
   }
 
   /**
-   * Moves everyone to where they are at `now` and lets the next person start. Gives when somebody
-   * looks different next: `now` while anyone moves, `Infinity` once nobody is on their way.
+   * Moves everyone to where they are at `now` and lets the next person start, unless they are to
+   * `wait`. Gives when somebody looks different next: `now` while anyone moves or could, `Infinity`
+   * once nobody is on their way.
    */
-  update(now: number): number {
-    for (const w of this.active.values()) if (!advance(w, now)) this.active.delete(w.walk.agentId);
+  update(now: number, wait = false): number {
+    for (const w of this.active.values()) if (!advance(w, now)) this.comeHome(w, now);
     if (!this.active.size) this.table.clear();
-    this.startNext(now);
+    this.forget(now);
+    if (!wait) this.startNext(now);
     // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
-    if (this.grid && this.queue.some((w) => !this.active.has(w.agentId))) return now;
+    if (this.next()) return now;
     let due = Infinity;
     for (const w of this.active.values()) due = Math.min(due, w.due);
     return due;
   }
 
-  /** Plans the first walk in the queue whose walker is free, if it is still worth making. */
+  /** Drops the walks that are old news at `now`. */
+  private forget(now: number): void {
+    this.queue = this.queue.filter(({ walk }) => now - walk.startedAt <= STALE_MS);
+  }
+
+  /** The first walk in the queue that can be made: the walker is free, and both places are known. */
+  private next(): { errand: Errand; from: Dock; to: Dock } | undefined {
+    for (const errand of this.queue) {
+      const { walk } = errand;
+      const [from, to] = [this.docks.get(walk.agentId), this.goalOf(walk)];
+      if (from && to && !this.active.has(walk.agentId)) return { errand, from, to };
+    }
+    return undefined;
+  }
+
+  /** Plans that walk, unless it leads nowhere. */
   private startNext(now: number): void {
     const { grid, layout } = this;
-    const next = this.queue.findIndex((w) => !this.active.has(w.agentId));
-    if (!grid || !layout || next < 0) return;
-    const [walk] = this.queue.splice(next, 1);
-    const from = this.docks.get(walk.agentId);
-    const to = this.goalOf(walk, grid, layout);
-    if (!from || !to || (from.x === to.x && from.y === to.y) || now - walk.startedAt > STALE_MS) return;
+    const next = this.next();
+    if (!grid || !layout || !next) return;
+    const { errand, from, to } = next;
+    const { walk, since } = errand;
+    this.queue.splice(this.queue.indexOf(errand), 1);
+    if (from.x === to.x && from.y === to.y) return;
 
     this.table.prune(now);
     const request: TripRequest = {
@@ -164,26 +197,38 @@ export class WalkController {
       table: this.table,
       from,
       to,
-      at: Math.ceil(now),
+      at: Math.ceil(now - since > LATE_MS ? since : now),
       dwell: BURST_MS + PAUSE_MS,
       stepMs: this.stepMs,
     };
     const walked = this.reduced ? null : planTrip(request);
     const trip = walked ?? planVisit({ ...request, stepMs: VISIT_FADE_MS });
     if (!trip) return;
-    holdTrip(this.table, trip, walk.agentId);
     const w: Active = { walk, trip, phase: 'waiting', since: 0, x: from.x, y: from.y, away: 0, walked: 0, fade: !walked, due: now, stop: null };
+    if (!advance(w, now)) {
+      this.comeHome(w, now);
+      return;
+    }
+    holdTrip(this.table, trip, walk.agentId);
     this.active.set(walk.agentId, w);
-    advance(w, now);
+  }
+
+  /** Somebody is home at `now`, perhaps for a while already. Their next walk could begin then. */
+  private comeHome({ walk: { agentId }, trip: { stops }, stop }: Active, now: number): void {
+    this.active.delete(agentId);
+    const at = Math.min(now, stop ? stop.at + STOP_FADE_MS : stops[stops.length - 1].arrive);
+    for (const errand of this.queue) if (errand.walk.agentId === agentId) errand.since = Math.max(errand.since, at);
   }
 
   /**
    * Escalations go to the CEO's desk, handoffs to the colleague's place. Nobody visits someone who
    * left.
    */
-  private goalOf(walk: WalkInfo, grid: WalkGrid, layout: FloorLayout): Dock | undefined {
-    if (walk.escalation) return dockAt(grid, layout.ceo_desk);
-    return walk.toAgentId === null ? dockAt(grid, walk.to) : this.docks.get(walk.toAgentId);
+  private goalOf({ escalation, to, toAgentId }: WalkInfo): Dock | undefined {
+    const { grid, layout } = this;
+    if (!grid || !layout) return undefined;
+    if (escalation) return dockAt(grid, layout.ceo_desk);
+    return toAgentId === null ? dockAt(grid, to) : this.docks.get(toAgentId);
   }
 
   /**
@@ -212,7 +257,7 @@ export class WalkController {
       w.since = 0;
       this.table.release(agentId, Math.ceil(now) + STOP_FADE_MS);
     } else {
-      this.active.delete(agentId);
+      this.comeHome(w, now);
       this.table.release(agentId);
     }
   }

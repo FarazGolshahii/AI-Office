@@ -4,12 +4,12 @@
 
 import type { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import type { WalkInfo } from '../../data/state';
+import { WALK_MS_PER_TILE, type WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
 import { floorLayoutFor, OFFICE_SCENES, officeScene, type OfficeScene } from '../fixtures';
 import { floorModel, type FloorModel, type Look, type PersonModel } from '../floorModel';
 import { getFloorPalette, parseColor, type FloorMode, type HairStyle } from '../palette';
-import { BURST_MS, PAUSE_MS, STOP_FADE_MS, VISIT_FADE_MS, WALK_MS_PER_TILE } from '../pathfinding/walker';
+import { BURST_MS, PAUSE_MS, STOP_FADE_MS, VISIT_FADE_MS } from '../pathfinding/walker';
 import { diffLayout, ENTRY_MS, entryAt } from '../growth';
 import { depthKey, project, TH } from '../projection';
 import { BLINK_MS, Signals } from '../signals';
@@ -429,19 +429,47 @@ describe('walks', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('end at once when somebody leaves the office, and when the clock is set back', () => {
-    const scene = open(drawnModel('done'));
-    scene.walk(walk('kai', 'nora'));
-    scene.walk(walk('mia', 'ravi'));
-    for (const now of [0, 16, 500]) scene.update(now);
+  // ADR-0032: "whoever was dismissed fades where they are."
+  it('end where they are when somebody is dismissed: they fade, and nobody is in their chair', () => {
     const model = drawnModel('done');
+    const scene = open(model);
+    const set = () => {
+      scene.walk(walk('kai', 'nora'));
+      for (const now of [0, 500]) scene.update(now);
+      const { x, y } = scene.walker('kai')!;
+      return project(x, y);
+    };
+    const [x, y] = set();
     const left = { ...model, people: model.people.filter((p) => p.id !== 'kai'), desks: model.desks.map((d) => (d.id === 'B1' ? { ...d, state: null } : d)) };
+    const half = 500 + STOP_FADE_MS / 2;
     scene.show(left, 500);
-    scene.update(500);
-    expect(halos(scene).filter((h) => h.x === project(4, 10.15)[0] && h.y === project(4, 10.15)[1])).toEqual([]);
+    expect(scene.update(half)).toBe(half);
+    expect(halos(scene).filter((h) => h.share < 1)).toEqual([{ x, y, share: expect.closeTo(0.5, 6) }]);
+    expect(halos(scene)).toHaveLength(left.people.length + 1);
+    const found: string[] = [];
+    scene.locate((id, at) => found.push(`${id} ${at.x === x && at.y === y}`));
+    expect(found.filter((who) => /kai|true/.test(who))).toEqual(['kai true']);
+    // Whoever is back before that is there once: the half that went, and the half in the chair.
+    scene.show(model, half);
+    scene.update(half);
+    expect(halos(scene).filter((h) => h.share < 1).map((h) => +h.share.toFixed(6))).toEqual([0.5, 0.5]);
+    scene.show(left, half);
+    expect(scene.update(500 + STOP_FADE_MS)).toBe(Infinity);
+    expect(shown(scene)).toEqual(shown(open(left)));
+    // And nothing is left of them that the next one could not use.
+    scene.show(model, 700);
+    const before = count(scene.marks, scene.standing);
+    set();
+    expect(count(scene.marks, scene.standing)).toBe(before);
+  });
+
+  it('end when the clock is set back', () => {
+    const scene = open(drawnModel('done'));
+    scene.walk(walk('mia', 'ravi'));
+    for (const now of [0, 500]) scene.update(now);
     scene.stopWalks(10);
     expect(scene.update(10 + STOP_FADE_MS)).toBe(Infinity);
-    expect(shown(scene)).toEqual(shown(open(left)));
+    expect(shown(scene)).toEqual(shown(open(drawnModel('done'))));
   });
 
   // Issue #10: "Handoff burst: 4 blue specks over 400 ms on arrival."
