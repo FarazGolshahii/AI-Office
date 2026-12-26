@@ -429,3 +429,44 @@
 .floor-overlay[data-view='plan'] .floor-chip[data-kind='SANDBOX'] {
   margin-left: calc((var(--floor-label-scale) - 1) * 84px);
 }
+
+/* ---------- Before the first walk ---------- */
+
+/* When the browser draws something of a kind that is new to it, it makes a graphics program first. That
+   takes 5 to 25 ms, and every picture waits. Here is what comes with whoever walks, the empty seat with
+   the shadow of a token, and the card: in the middle of the stage, for a moment, too faint to be seen.
+   So all this happens when the plan opens, and not in the frames in which people get up. */
+.floor-rehearsal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  width: 46px;
+  height: 46px;
+  border: 2px dashed #a8a397;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 4px 10px rgba(23, 24, 28, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  /* It has a layer of its own while this lasts, and is only drawn for that reason. */
+  animation: floor-rehearsal 200ms;
+}
+.floor-rehearsal::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 50px;
+  box-sizing: border-box;
+  width: 96px;
+  height: 24px;
+  border: 1px solid #cfcabd;
+  border-radius: var(--radius-xs);
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(23, 24, 28, 0.1);
+}
+@keyframes floor-rehearsal {
+  from {
+    opacity: 0.001;
+  }
+}

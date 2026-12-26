@@ -280,6 +280,10 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
           onHotspot={props.onHotspot}
           ref={(handle) => (overlay = handle)}
         />
+        {/* Nobody sees this. Its styles say what it is for. */}
+        <Show when={shown().perspective === 'plan'}>
+          <div class="floor-rehearsal" />
+        </Show>
       </div>
       <Show when={trouble()}>
         <div class="office-canvas__notice" ref={notice}>

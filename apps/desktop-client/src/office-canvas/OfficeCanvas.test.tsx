@@ -544,9 +544,9 @@ describe('the beacon of somebody who is stuck', () => {
 
 // Issue #12: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or state."
 describe('the plan of the office', () => {
-  /** How many names, tokens, chips and open desks there are. */
-  const kinds = (stage: Element) => ['.floor-name', '.floor-person .floor-token', '.floor-chip--hire', '.floor-open'].map((c) => stage.querySelectorAll(c).length);
-  const [IN_THE_ROOM, IN_THE_PLAN] = [[9, 0, 2, 0], [0, 9, 0, 2]];
+  /** How many names, tokens, chips and open desks there are, and whether all that comes with a walk is drawn once. */
+  const kinds = (stage: Element) => ['.floor-name', '.floor-person .floor-token', '.floor-chip--hire', '.floor-open', '.floor-rehearsal'].map((c) => stage.querySelectorAll(c).length);
+  const [IN_THE_ROOM, IN_THE_PLAN] = [[9, 0, 2, 0, 0], [0, 9, 0, 2, 1]];
   /** Where a point of the plan is on the stage. */
   const seen = (camera: Camera, x: number, y: number) => camera.worldToScreen(...PLAN.project(x, y));
 

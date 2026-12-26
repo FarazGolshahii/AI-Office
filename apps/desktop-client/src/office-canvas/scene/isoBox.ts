@@ -118,6 +118,13 @@ export function oval(g: Graphics, [x, y]: Pt, [rx, ry]: Pt, css: string, opacity
   g.ellipse(x, y, rx, ry).fill(paint(css, opacity));
 }
 
+/** Round dots of one colour. Drawn one by one they would take several times as long. */
+export function dots(g: Graphics, all: readonly Pt[], r: number, css: string): void {
+  if (!all.length) return;
+  for (const [x, y] of all) g.ellipse(x, y, r, r);
+  g.fill(paint(css));
+}
+
 /** An upright rectangle with round corners that faces the viewer. */
 export function pill(g: Graphics, x: number, y: number, w: number, h: number, r: number, css: string): void {
   g.roundRect(x, y, w, h, r).fill(paint(css));

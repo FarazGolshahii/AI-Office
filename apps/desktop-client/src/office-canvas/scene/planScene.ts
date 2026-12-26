@@ -84,12 +84,13 @@ export class PlanScene {
   private readonly work = new Sheet();
   private readonly places = new Container();
   private readonly desks = new Map<string, Place>();
-  private readonly ways = new Container();
+  /** A render group of its own, like that of the specks: it changes when somebody sets out or arrives. */
+  private readonly ways = new Container({ isRenderGroup: true });
   private readonly routes = new Map<Trip, Graphics>();
   /** Drawings of ways that nobody is on any more. The next one takes over from them. */
   private readonly spare: Graphics[] = [];
   /** The specks of packets that land, and which of them are to be seen: where, and how far they are. */
-  private readonly bursts = new Container();
+  private readonly bursts = new Container({ isRenderGroup: true });
   private landed = '[]';
   /** Where a packet lands, by whom it is for. Null is you. */
   private readonly papers = new Map<string | null, Pt>();

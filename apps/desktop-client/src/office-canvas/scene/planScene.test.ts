@@ -79,6 +79,9 @@ describe('the plan', () => {
   it('is hidden until somebody wants to see it, and PixiJS goes through it only when it changes', () => {
     const { node } = new PlanScene();
     expect([node.visible, node.isRenderGroup]).toEqual([false, true]);
+    // Not through room and desks either when somebody sets out or a packet lands.
+    const [room, work, places, ways, bursts] = node.children;
+    expect([room, work, places, ways, bursts].map((part) => part.isRenderGroup)).toEqual([false, false, false, true, true]);
   });
 
   it.each(['kickoff', 'live', 'tap', 'frozen', 'done'] as const)('shows room, board and desks of the office: %s', (scene) => {

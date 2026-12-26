@@ -14,7 +14,7 @@ import { AVATAR, CHAIR, GRID, PLAN, PLAN_WALL, planBounds, TILE, wingToCome } fr
 import type { Outline, Pt } from '../projection';
 import { CARDS_MAX, columnSpan } from './boardWall';
 import { DIM } from './desks';
-import { dashes, fill, lines, outlined, oval } from './isoBox';
+import { dashes, dots, fill, lines, outlined, oval } from './isoBox';
 import { LED_BUSY, LED_IDLE } from './racks';
 
 type Colours = Readonly<PlanPalette>;
@@ -282,8 +282,8 @@ export function drawRoute(g: Graphics, trip: Trip, mode: FloorMode): void {
   const [start, before, end] = [way[0], way[way.length - 2], way[way.length - 1]];
   const far = ([x, y]: Pt, [fromX, fromY]: Pt) => Math.hypot(x - fromX, y - fromY);
   // It begins at the edge of their seat, and the last dot keeps off the tip.
-  const dots = dashes(way, 0.1, 7).map(([dot]) => dot).filter((dot) => far(dot, start) > AVATAR / 2 && far(dot, end) > 5);
-  for (const dot of dots) oval(g, dot, [1.25, 1.25], path);
+  const at = dashes(way, 0.1, 7).map(([dot]) => dot).filter((dot) => far(dot, start) > AVATAR / 2 && far(dot, end) > 5);
+  dots(g, at, 1.25, path);
   const length = far(end, before);
   const [dx, dy] = [(end[0] - before[0]) / length, (end[1] - before[1]) / length];
   const arm = (side: number): Pt => [end[0] - 9 * dx - side * dy, end[1] - 9 * dy + side * dx];

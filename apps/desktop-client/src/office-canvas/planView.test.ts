@@ -52,6 +52,21 @@ const modelOf = (scene: Parameters<typeof officeScene>[0], desks = 8): FloorMode
   floorModel(officeScene(scene, desks, NOW), { mode: 'day', perspective: 'plan', selectedId: null, reducedMotion: false });
 const walker = (over: Partial<Walker>) => ({ x: 4.5, y: 7.6, away: 1, phase: 'out', ...over }) as Walker;
 
+const css = repoFile('apps/desktop-client/src/office-canvas/plan-view.css');
+/** The declarations of a rule of the plan's style sheet, as the artboard writes them. */
+function rule(selector: string): string {
+  let at = css.indexOf(`\n${selector} {`);
+  // This is the last selector of another rule.
+  while (at > 0 && css[at - 1] === ',') at = css.indexOf(`\n${selector} {`, at + 1);
+  if (at < 0) throw new Error(`there is no rule for ${selector}`);
+  return css
+    .slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+    .replace(/calc\((\d+) \* var\(--floor-token-px\)\)/g, '$1px')
+    .replace(/(\d\.\d+)(?=\))/g, (v) => Number(v).toFixed(2))
+    .replace(/\s+/g, ' ')
+    .replace(/, (?=[\d.]+[,)])/g, ',');
+}
+
 describe('the plan', () => {
   // Acceptance of #12: "`32 px` tiles, zones, `128 x 64` desks, `46 px` avatars".
   it('has the measures of the Floor artboard', () => {
@@ -65,20 +80,6 @@ describe('the plan', () => {
 
   // Names and tokens are real HTML. Here is what their style sheet has from the drawing.
   it('has tokens, names and cards that look as they do on the artboard', () => {
-    const css = repoFile('apps/desktop-client/src/office-canvas/plan-view.css');
-    /** The declarations of a rule, as the artboard writes them. */
-    const rule = (selector: string): string => {
-      let at = css.indexOf(`\n${selector} {`);
-      // This is the last selector of another rule.
-      while (at > 0 && css[at - 1] === ',') at = css.indexOf(`\n${selector} {`, at + 1);
-      if (at < 0) throw new Error(`there is no rule for ${selector}`);
-      return css
-        .slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
-        .replace(/calc\((\d+) \* var\(--floor-token-px\)\)/g, '$1px')
-        .replace(/(\d\.\d+)(?=\))/g, (v) => Number(v).toFixed(2))
-        .replace(/\s+/g, ' ')
-        .replace(/, (?=[\d.]+[,)])/g, ',');
-    };
     const token = rule('.floor-token,\n.floor-seat');
     for (const part of [`width: ${AVATAR}px`, `height: ${AVATAR}px`]) expect(token).toContain(part);
     const ring = 'border: 3px solid ';
@@ -113,6 +114,24 @@ describe('the plan', () => {
     expect(rule('.floor-beacon')).toContain(`width: max(${BEACON_MIN}px, ${BEACON} * var(--floor-px)); height: max(${BEACON_MIN}px, ${BEACON} * var(--floor-px));`);
     expect(html).toContain('border: 2px dashed #A8A397; background: rgba(255,255,255,0.4)');
     expect(rule('.floor-seat')).toContain('border: 2px dashed var(--floor-chip-dash)');
+  });
+
+  // The browser needs time for whatever it draws for the first time. TC-UI-02 measures that.
+  it('has drawn everything once that comes with a walk before somebody sets out', () => {
+    /** Those declarations of a rule that make a difference to how something is drawn, but for its colours. */
+    const look = (selector: string) => {
+      const all = [...rule(selector).matchAll(/ (border|border-radius|background|box-shadow): ([^;]+);/g)];
+      return Object.fromEntries(all.map(([, what, value]) => [what, value.replace(/ (?:#\w+|var\([\w-]+\))$/, '')]));
+    };
+    const [, lift] = / --floor-lift: ([^;]+);/.exec(rule('.floor-person[data-walking] .floor-token'))!;
+    const [, seat] = / --floor-seat-bg: ([^;]+);/.exec(rule(".floor-overlay[data-view='plan']"))!;
+    expect(look('.floor-seat')).toEqual({ border: '2px dashed', background: 'var(--floor-seat-bg)' });
+    expect(look('.floor-rehearsal')).toEqual({ border: '2px dashed', 'border-radius': 'var(--radius-full)', background: seat, 'box-shadow': lift });
+    expect(rule('.floor-token,\n.floor-seat')).toContain('border-radius: var(--radius-full)');
+    expect(look('.floor-rehearsal::before')).toEqual({ ...look('.floor-token__card'), background: '#ffffff' });
+    // It is as good as invisible while it lasts, and then it is gone.
+    expect(rule('.floor-rehearsal')).toMatch(/ opacity: 0; .* animation: floor-rehearsal \d+ms; /);
+    expect(css).toMatch(/@keyframes floor-rehearsal \{\s+from \{\s+opacity: 0\.001;\s+\}\s+\}/);
   });
 
   it('has every tile twice as large as a square of the grid, and finds it again', () => {
