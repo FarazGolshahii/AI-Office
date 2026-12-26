@@ -185,6 +185,20 @@ test('the zoom buttons go from the whole floor to 125 % and back, and say where 
     expect(await ends()).toEqual(there);
   }
   expect(await viewOf(page)).toBe(whole);
+
+  // A floor that was only dragged aside is as large as it was, and "Zoom out" brings it back.
+  // Beside the room, where nothing lies over the floor.
+  const { x, y, height } = (await stageOf(page).boundingBox())!;
+  await page.mouse.move(x + 60, y + height - 160);
+  await page.mouse.down();
+  await page.mouse.move(x + 180, y + height - 190, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => viewOf(page)).not.toBe(whole);
+  await atRest(page);
+  expect([await zoomOf(page), await ends()]).toEqual([1, ['false', 'false']]);
+  await press(zoomBy(page, 'out'));
+  await expect.poll(() => viewOf(page)).toBe(whole);
+  expect(await ends()).toEqual(['true', 'false']);
 });
 
 test('the floor is as one left it after a look at another page', async ({ page }) => {

@@ -1,7 +1,7 @@
 // The floor's camera (plan P3.2): where the world sits in the stage and how large it is. The canvas
-// and the HTML overlay (P3.6) read the same camera, so they cannot drift apart. Zoom 1 is the size
-// at which Main draws the base room in this stage; a larger office opens fitted, below 1. Pure
-// state: no DOM, no PixiJS and no clock (`tick` is told the time).
+// and the HTML overlay (P3.6) read the same camera, so they cannot drift apart. At zoom 1 the base
+// room fits the stage, as in Main; a larger office opens fitted, below 1. Pure state: no DOM, no
+// PixiJS and no clock (`tick` is told the time).
 
 import { EASE_STANDARD, EASE_ZOOM, type Easing } from './easing';
 import { ISOMETRIC, type Bounds, type Projection, type Pt } from './projection';
@@ -16,7 +16,11 @@ export const ZOOM_MAX = 1.5;
 /** How long a HUD step takes (Main). */
 export const ZOOM_STEP_MS = 240;
 
-/** Main never draws the base room wider than this, in CSS px. */
+/**
+ * At zoom 1 the base room is never wider than this, in CSS px. Main has the same limit for its drawing,
+ * which is 1200 px of the world wide and leaves more free beside the room than ours: here the room is
+ * 2 % larger, as it was in Phase 2.
+ */
 const ROOM_MAX_WIDTH = 1080;
 /** The largest size the isometric floor is ever drawn at, in CSS px per world px. */
 export const SCALE_MAX = (ROOM_MAX_WIDTH / ISOMETRIC.room.w) * ZOOM_MAX;
@@ -77,7 +81,7 @@ function freeSpot([x, y]: Pt, room: Bounds, covers: readonly Bounds[]): Pt {
 export class Camera {
   /** CSS px per world px at zoom 1. Changes when the stage is resized or the projection is another. */
   base = 1;
-  /** Bumped on every change of the view, so a frame can skip what already matches it. */
+  /** Bumped on every change of the view or the floor, so a frame can skip what already matches it. */
   version = 0;
   private lands = false;
   private view: View = { zoom: 1, x: 0, y: 0 };
@@ -91,6 +95,8 @@ export class Camera {
   private frame: Bounds = { x: 0, y: 0, w: 0, h: 0 };
   private projection = ISOMETRIC;
   private floor = ISOMETRIC.room;
+  /** From which view one came when the floor was last looked at in another way, and to which. */
+  private turned: { readonly from: View; readonly to: View } | null = null;
 
   get zoom(): number {
     return this.view.zoom;
@@ -182,24 +188,31 @@ export class Camera {
     if (projection !== this.projection) return this.turn(bounds, projection);
     if (same(this.floor, bounds)) return false;
     this.floor = bounds;
+    // Even if the view stays where it is, one can zoom out further now, or less far.
+    this.version++;
     if (this.fits) return this.fit(ms, EASE_STANDARD);
     const { zoom, x, y } = this.target;
     return this.go(this.within({ zoom: Math.max(zoom, this.minZoom), x, y }), ms, EASE_STANDARD);
   }
 
   /**
-   * Looks at the floor in another way, at once. A fitted view stays fitted; a moved one keeps its zoom
-   * and the tile in its middle.
+   * Looks at the floor in another way, at once. A fitted view stays fitted. A moved one keeps its zoom
+   * and the tile in its middle, as far as the floor can be moved. Whoever turns back without having
+   * moved it is where they were.
    */
   private turn(bounds: Bounds, projection: Projection): boolean {
-    const { zoom, x, y } = this.target;
-    const scale = this.base * zoom;
+    const from = this.target;
+    const scale = this.base * from.zoom;
     const [mx, my] = this.middle;
-    const tile = this.projection.unproject((mx - x) / scale, (my - y) / scale);
+    const tile = this.projection.unproject((mx - from.x) / scale, (my - from.y) / scale);
     this.floor = bounds;
     this.projection = projection;
     this.rescale();
-    this.land(this.fits ? this.centred(this.fitZoom) : this.around(projection.project(...tile), clamp(zoom, this.minZoom, ZOOM_MAX)));
+    const allowed = (zoom: number) => clamp(zoom, this.minZoom, ZOOM_MAX);
+    if (this.fits) this.land(this.centred(this.fitZoom));
+    else if (this.turned?.to === from) this.land(this.within({ ...this.turned.from, zoom: allowed(this.turned.from.zoom) }));
+    else this.land(this.around(projection.project(...tile), allowed(from.zoom)));
+    this.turned = { from, to: this.view };
     return true;
   }
 
@@ -237,9 +250,12 @@ export class Camera {
   private nextStep(dir: 1 | -1): number | undefined {
     const fit = this.fitZoom;
     const steps = [fit, ...ZOOM_PRESETS.filter((p) => p > fit * STEP_GAP)];
-    const at = this.target.zoom;
-    if (dir > 0) return steps.find((s) => s > at * STEP_GAP);
-    return steps.reverse().find((s) => s < at / STEP_GAP);
+    const { zoom, x, y } = this.target;
+    if (dir > 0) return steps.find((s) => s > zoom * STEP_GAP);
+    // The last step out is the whole floor in its place. It may only have been dragged out of there.
+    const home = this.centred(fit);
+    const aside = zoom > fit / STEP_GAP && Math.hypot(x - home.x, y - home.y) > 1;
+    return steps.reverse().find((s) => s < zoom / STEP_GAP) ?? (aside ? fit : undefined);
   }
 
   /** Drags the floor by CSS px. It cannot leave the stage. False when it did not move. */

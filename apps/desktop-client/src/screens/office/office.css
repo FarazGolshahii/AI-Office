@@ -45,7 +45,7 @@
   align-items: center;
   justify-content: center;
 }
-/* Makes the stage as high as Main draws the base room. The canvas covers all of the stage. */
+/* Makes the stage high enough for the base room. The canvas covers all of the stage. */
 .stage__room {
   width: 100%;
   max-width: 1080px;

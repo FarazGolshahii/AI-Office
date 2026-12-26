@@ -129,7 +129,7 @@ function OfficeFloor() {
                 onClick={() => zoomBy(-1)}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-                  <path d="M10.5 17a6.5 6.5 0 1 0 0-13a6.5 6.5 0 0 0 0 13zM20 20l-4.6-4.6M7.5 10.5h6" />
+                  <path d="M5 12h14" />
                 </svg>
               </button>
               <button

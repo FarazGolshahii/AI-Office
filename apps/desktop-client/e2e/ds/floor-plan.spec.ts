@@ -348,7 +348,26 @@ test('it takes the place of the room in the next frame, in the middle of a walk,
   await expect(stage).toHaveAttribute('data-builds', '1');
 });
 
-// Plan P3.11: "a toggle / low-power mode".
+test('a view that somebody has moved is there again after a look at the other one', async ({ page }) => {
+  const stage = await openFloor(page, 'day', 'Shown');
+  const view = () => layerOf(stage).evaluate((el) => el.style.transform);
+  for (let i = 0; i < 2; i++) await choose(page, 'Zoom', 'In');
+  const { x, y } = (await stage.boundingBox())!;
+  await page.mouse.move(x + 60, y + 560);
+  await page.mouse.down();
+  await page.mouse.move(x + 200, y + 500, { steps: 4 });
+  await page.mouse.up();
+  await settled(page);
+  const moved = await view();
+  for (let i = 0; i < 2; i++) {
+    await choose(page, 'View', 'Plan');
+    expect(await view()).not.toBe(moved);
+    await choose(page, 'View', 'Room');
+    expect(await view()).toBe(moved);
+  }
+});
+
+// Issue #12: "a toggle / low-power mode".
 test('it is drawn when somebody sets out and when they are back, and not while they walk', async ({ page }) => {
   const count = await countGpu(page);
   /** What has gone to the graphics card so far. */

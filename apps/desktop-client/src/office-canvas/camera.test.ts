@@ -193,6 +193,20 @@ describe('HUD steps', () => {
     expect(c.canStep(1)).toBe(false);
   });
 
+  // Plan P3.2: "and fit-to-floor; drag to pan."
+  it('brings back a floor that was only dragged aside, and is idle once it is back by hand', () => {
+    const c = camera();
+    const start = c.toCssTransform();
+    c.panBy(40, -20);
+    expect([c.zoom, c.fitted, c.canStep(-1)]).toEqual([1, false, true]);
+    expect(c.step(-1)).toBe(true);
+    settle(c);
+    expect([c.toCssTransform(), c.fitted, c.canStep(-1)]).toEqual([start, true, false]);
+    c.panBy(40, -20);
+    c.panBy(-40, 20);
+    expect([c.canStep(-1), c.step(-1)]).toEqual([false, false]);
+  });
+
   it('returns to a preset from any zoom the wheel left', () => {
     const c = camera();
     c.zoomTo(1.2);
@@ -396,7 +410,8 @@ describe('what lies over the stage', () => {
       if (to[0] < w - 1e-6 || to[0] > PADDED[0] - w + 1e-6 || to[1] < h - 1e-6 || to[1] > PADDED[1] - h + 1e-6) problems.push(`${i}: over the edge`);
     }
     expect(problems).toEqual([]);
-    expect([moved > 500, blocked < 300]).toEqual([true, true]);
+    expect(moved).toBeGreaterThan(500);
+    expect(blocked).toBeLessThan(300);
   });
 
   it('does not count where it covers all there is', () => {
@@ -462,7 +477,7 @@ describe('the stage and the office change size', () => {
   });
 });
 
-// Plan P3.11: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or state."
+// Issue #12: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or state."
 describe('another way to look at the floor', () => {
   const TILES = [18, 30, 42, 54];
   /** The tile that is in the middle of the stage, in the room. */
@@ -524,12 +539,66 @@ describe('another way to look at the floor', () => {
     expect(Math.min(seen.exact, seen.held)).toBeGreaterThan(80);
   });
 
+  // The plan is flatter than the room: the tile in the middle of the one may not get into the middle
+  // of the other. That must not add up.
+  it('is where it was for whoever turns back, unless they have moved it meanwhile', () => {
+    const rnd = random(312);
+    const at = (c: Camera) => [c.zoom, c.x, c.y];
+    const seen = { still: 0, moved: 0 };
+    for (let i = 0; i < 400; i++) {
+      const tiles = TILES[i % 4];
+      const [room, plan] = [floorBounds(tiles, 13), planBounds(tiles, 13)];
+      const c = camera(room);
+      c.zoomTo(0.5 + rnd(), rnd() * STAGE[0], rnd() * STAGE[1]);
+      c.panBy((rnd() - 0.5) * 700, (rnd() - 0.5) * 300);
+      if (c.fitted) continue;
+      const before = at(c);
+      c.setFloor(plan, 0, PLAN);
+      const there = at(c);
+      for (let turns = 0; turns < 2; turns++) {
+        c.setFloor(room, 0, ISOMETRIC);
+        expect(at(c)).toEqual(before);
+        c.setFloor(plan, 0, PLAN);
+        expect(at(c)).toEqual(there);
+      }
+      seen.still++;
+      if (!c.panBy(60, 0)) continue;
+      const tile = PLAN.unproject(...c.screenToWorld(STAGE[0] / 2, STAGE[1] / 2));
+      c.setFloor(room, 0, ISOMETRIC);
+      const [x, y] = c.worldToScreen(...ISOMETRIC.project(...tile));
+      if (Math.hypot(x - STAGE[0] / 2, y - STAGE[1] / 2) < 1e-6) seen.moved++;
+    }
+    expect(Math.min(seen.still, seen.moved)).toBeGreaterThan(200);
+  });
+
+  it('is where it was after a wing was built meanwhile, too, but not on a stage of another size', () => {
+    const start = () => {
+      const c = camera();
+      c.zoomTo(1.25);
+      c.panBy(-90, 40);
+      const before = [c.zoom, c.x, c.y];
+      c.setFloor(PLAN.room, 0, PLAN);
+      return { c, before };
+    };
+    const [grown, resized] = [start(), start()];
+    grown.c.setFloor(planBounds(30, 13), 360);
+    grown.c.setFloor(floorBounds(30, 13), 0, ISOMETRIC);
+    expect([grown.c.zoom, grown.c.x, grown.c.y]).toEqual(grown.before);
+    const { c, before } = resized;
+    c.resize(700, 600);
+    const tile = PLAN.unproject(...c.screenToWorld(350, 300));
+    c.setFloor(ROOM, 0, ISOMETRIC);
+    expect([c.zoom, c.x, c.y]).not.toEqual(before);
+    expect(c.worldToScreen(...ISOMETRIC.project(...tile))).toEqual([expect.closeTo(350, 6), expect.closeTo(300, 6)]);
+  });
+
   it('is there at once, and a move under way with it, at its goal', () => {
     const c = camera();
     c.step(1);
     c.tick(0);
     c.tick(100);
-    expect([c.moving, c.zoom < 1.12]).toEqual([true, true]);
+    expect(c.moving).toBe(true);
+    expect(c.zoom).toBeLessThan(1.12);
     const { version } = c;
     c.setFloor(PLAN.room, 360, PLAN);
     expect([c.moving, c.zoom, c.version]).toEqual([false, 1.12, version + 1]);
@@ -577,13 +646,20 @@ describe('the overlay’s transform', () => {
     }
   });
 
-  it('changes version exactly when it changes', () => {
+  it('changes version exactly when it or the floor changes', () => {
     const c = camera();
     const { version } = c;
     expect([c.fit(), c.step(-1), c.resize(...STAGE), c.setFloor(floorBounds(18, 13))]).toEqual([false, false, false, false]);
     expect(c.version).toBe(version);
     c.panBy(5, 0);
     expect(c.version).toBe(version + 1);
+    // A wing is built beside a view that somebody has moved: it stays where it is, and there is more
+    // to zoom out to.
+    const { zoom, x, y, fitZoom } = c;
+    expect(c.setFloor(WINGS[0])).toBe(false);
+    expect([c.zoom, c.x, c.y]).toEqual([zoom, x, y]);
+    expect(c.fitZoom).toBeLessThan(fitZoom);
+    expect(c.version).toBe(version + 2);
   });
 
   it('lands at once with reduced motion', () => {
