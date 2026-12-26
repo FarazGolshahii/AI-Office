@@ -164,7 +164,7 @@ jobs:
   ui-a11y:
     name: UI Design System, A11y, TC-UI-01 & TC-UI-02 (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -215,10 +215,11 @@ jobs:
                 `- **Main thread (<= 16 ms on dedicated hardware):** ${fmt(ch.mainThread)}`,
                 `- **Worker ring cap (5,000 lines):** ${fmt(ch.workerRings)}`,
                 `- **Code view rendering (lines 5,001–10,000):** ${fmt(ch.codeView)}`,
+                `- **Exceptions:** ${fmt(ch.exceptions)}`,
               ];
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
-              if (!ch.workerRings?.pass || !ch.codeView?.pass) {
-                console.error("Functional TC-UI-01 invariant failed (workerRings or codeView).");
+              if (!ch.workerRings?.pass || !ch.codeView?.pass || !ch.exceptions?.pass) {
+                console.error("Functional TC-UI-01 invariant failed (workerRings, codeView or exceptions).");
                 process.exit(1);
               }
             '
@@ -236,8 +237,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # Collisions, unfinished walks, idle frames and leaks fail the build. This runner has no
-      # graphics card, so frame rates are only reported.
+      # Collisions, unfinished walks, idle frames, leaks and uncaught exceptions fail the build. This
+      # runner has no graphics card, so frame rates are only reported.
       - name: TC-UI-02 office floor under load
         shell: bash
         run: |

@@ -343,7 +343,7 @@ describe('walks', () => {
     expect(changes).toBeGreaterThan(100);
   });
 
-  // Row 7.8: "Keep allocations minimal / reuse containers".
+  // Issue #7: "Keep allocations minimal / reuse containers for steady 60 FPS under streaming."
   it('make nothing new for the next ones to set out', () => {
     const { scene, people } = crowd();
     everybody(scene, people, 0);
@@ -444,7 +444,7 @@ describe('walks', () => {
     expect(shown(scene)).toEqual(shown(open(left)));
   });
 
-  // Plan P3.9: "Handoff burst: 4 blue specks over 400 ms on arrival."
+  // Issue #10: "Handoff burst: 4 blue specks over 400 ms on arrival."
   it('end with four specks around the packet for 400 ms, and the ones that are fades with none', () => {
     const blue = (scene: DynamicScene) => shown(scene).standing.filter((s) => s.colour === 0xa9bcf4 || s.colour === 0x7d97ea);
     for (const reducedMotion of [false, true]) {

@@ -277,7 +277,8 @@ test('a move of the camera is one write to the page in each frame, however many 
     return frames;
   });
   const moves = written.filter((writes) => writes.length > 0);
-  expect(moves.length).toBeGreaterThan(5);
+  // It is no jump. How many frames it has in its 240 ms depends on the machine.
+  expect(moves.length).toBeGreaterThan(1);
   // On the way dots turn into tokens and those into names, and the chips on the wall part no more:
   // three attributes of the layer.
   const others = moves.map((writes) => writes.join()).filter((writes) => writes !== 'style of the layer');

@@ -1,31 +1,36 @@
 #!/usr/bin/env node
 // TC-UI-02, the office floor under load (QA plan; implementation plan P3.10).
 //
-// Plays three offices on the real Office screen and counts what happens on the floor:
+// Plays four offices on the real Office screen and counts what happens on the floor:
 //   floor      8 people stream and walk at once, and the Inspector shows the code of one of them;
 //   tc-ui-02   12 people walk at once on 32 × 24 tiles while desks are put up around them;
-//   war-room   16 people in an office of three wings walk at once, 8 of them streaming.
+//   war-room   16 people in an office of three wings walk at once, 8 of them streaming, and in the
+//              middle of it all night falls;
+//   plan       the 8 people of the first one, in the plan view.
 //
 // In each of them it checks that
-//   - nobody walks through anybody else, by the places people are drawn at, and every walk ends;
+//   - nobody walks through anybody else, neither by the trips they made nor by the places they were
+//     drawn at, and everybody arrives unless a desk is put up in their way;
 //   - not one frame is drawn afterwards, when nobody has anything to do;
-//   - the frame rate holds, and in the first one no main-thread task that runs JavaScript takes
-//     longer than 16 ms.
-// Then it leaves the floor and comes back a few times, and checks that nothing is left behind.
+//   - everybody walks at once, the frame rate holds, a frame leaves no more garbage than it may, and
+//     where somebody's code is shown no main-thread task that runs JavaScript takes longer than 16 ms.
+// Then it leaves the floor and comes back a few times, and checks that the canvas is there in time and
+// that nothing is left behind. No exception may go uncaught in all that time.
 //
 // The client is the real thing, as in TC-UI-01: a production build in headless Edge or Chrome. The
 // office service is a stand-in (e2e/support/standin.ts) that plays the scenes of
 // e2e/support/stress.ts. The numbers come from the floor's own counters (telemetry.ts), which only
 // diagnostic builds have, and from a DevTools performance trace of the same seconds.
 //
-//   node scripts/tc-ui-02.mjs [--scene floor|tc-ui-02|war-room] [--strict] [--density 1]
+//   node scripts/tc-ui-02.mjs [--scene floor|tc-ui-02|war-room|plan] [--strict] [--density 1]
 //                             [--browser <path>] [--headful] [--out <file>] [--trace <folder>]
 //                             [--dev]
 //
-// Walks, idle frames and leaks do not depend on the machine, and always count. Frame rates and task
-// lengths need a graphics card and a quiet machine with steady clocks (see TC-UI-01): they are
-// always reported, but count only with --strict. --density is the number of canvas px for each CSS
-// px: 2 is a sharp screen.
+// Walks, idle frames, leaks and exceptions do not depend on the machine, and always count. How fast
+// everything goes needs a graphics card and a quiet machine with steady clocks (see TC-UI-01): that is
+// always reported, but counts only with --strict. So does whether all of them walk at once: one of them
+// sets out in each frame, and with few frames the first is home before the last gets up. --density is
+// the number of canvas px for each CSS px: 2 is a sharp screen.
 //
 // Exit code 0 when every check that counts passes, 1 when one fails, 2 when the run itself failed or
 // proves nothing: when frame rates fail with --strict although the browser has no graphics card to
@@ -36,20 +41,24 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { analyse, evaluate, mainThreads, message, openBrowser, openPage, REPO, round, serveApp, sleep, sweepOldRuns, traceOf, typeScript, waitFor } from './harness.mjs';
+import { analyse, evaluate, exceptionsCheck, mainThreads, message, openBrowser, openPage, REPO, round, serveApp, sleep, sweepOldRuns, traceOf, typeScript, waitFor } from './harness.mjs';
 
 /** What this check leaves in the temp folder while it runs begins with this. */
 const PREFIX = 'tc-ui-02-';
 /**
  * What each scene has to hold: so many frames a second, 99 % of them no longer than this, and no
  * task with JavaScript longer than that (plan P3.10, QA plan §2). A frame of 16.7 ms lasts up to a
- * millisecond more by the browser's clock.
+ * millisecond more by the browser's clock. And no more KB of garbage a frame than this, from the whole
+ * page.
  */
 const LIMITS = {
-  floor: { fps: 59.5, p99Ms: 17.7, taskMs: 16 },
-  'tc-ui-02': { fps: 58 },
-  'war-room': { fps: 55 },
+  floor: { fps: 59.5, p99Ms: 17.7, taskMs: 16, garbageKb: 250 },
+  'tc-ui-02': { fps: 58, garbageKb: 60 },
+  'war-room': { fps: 55, garbageKb: 75 },
+  plan: { fps: 59.5, p99Ms: 17.7, taskMs: 16, garbageKb: 250 },
 };
+/** From asking for a canvas to having one, in ms (issue #2), once the browser's own graphics run. */
+const INIT_MS = 80;
 /** The service sends what was streamed in batches of 16 ms (ARCHITECTURE.md). */
 const BATCH_MS = 16;
 /**
@@ -110,6 +119,16 @@ const GRAPHICS = `(() => {
 /** What drawing without a graphics card is called. */
 const SOFTWARE = /swiftshader|llvmpipe|basic render|software/i;
 
+/** How long it took until the floor had its canvas, in ms. */
+const INIT = `performance.getEntriesByName('office-canvas:init').pop().duration`;
+
+/** The buttons over the floor. */
+const BUTTONS = { iso: 'Isometric view', plan: 'Plan view', day: 'Day lighting', night: 'Night lighting' };
+
+/** Presses the one for this view or this lighting. */
+const press = ({ cdp, page }, what) =>
+  waitFor(BUTTONS[what], () => evaluate(cdp, page, `(() => { const button = document.querySelector('.stage button[aria-label="${BUTTONS[what]}"]'); button.click(); return button.getAttribute('aria-pressed') === 'true'; })()`), 10_000);
+
 /** Opens the Office screen of an office, in a page that knows of no other. */
 async function openOffice({ cdp, page, origin }, office, inspected) {
   await cdp.send('Page.navigate', { url: 'about:blank' }, page);
@@ -161,6 +180,9 @@ function picturesOf(events, mains) {
   times.sort((a, b) => a - b);
   const within = (share) => round(times[Math.max(0, Math.ceil(share * times.length) - 1)] ?? 0);
   const total = times.reduce((sum, ms) => sum + ms, 0);
+  // Like the floor's own: how many took up to so many ms, but more than a tenth of a ms less.
+  const histogram = new Map();
+  for (const ms of times) histogram.set(Math.ceil(ms * 10) / 10, (histogram.get(Math.ceil(ms * 10) / 10) ?? 0) + 1);
   return {
     count: times.length,
     fps: total ? round((1000 * times.length) / total) : 0,
@@ -169,6 +191,7 @@ function picturesOf(events, mains) {
     p99: within(0.99),
     max: within(1),
     dropped: own.filter((e) => e.name === 'DroppedFrame').length,
+    histogram: [...histogram],
   };
 }
 
@@ -185,7 +208,7 @@ function collectionsOf(events, mains) {
 // One scene -------------------------------------------------------------------------------------
 
 /** Lets everything in the scene happen when it is due, and streams all the while. */
-async function play(office, scene, written) {
+async function play(browser, office, scene, written) {
   const steps = [...scene.steps];
   const start = performance.now();
   let batches = 0;
@@ -196,6 +219,7 @@ async function play(office, scene, written) {
       const step = steps.shift();
       if (step.office) office.change(step.office, Date.now());
       if (step.events) office.send(step.events, Date.now());
+      if (step.lighting) await press(browser, step.lighting);
     }
     const since = WRITTEN_MS + batches * BATCH_MS;
     const added = written(scene.writers, since, since + BATCH_MS);
@@ -205,9 +229,12 @@ async function play(office, scene, written) {
   }
 }
 
-async function runScene(browser, office, name, scene, { atRest, written }, opts) {
+async function runScene(browser, office, name, scene, { atRest, auditWalks, written }, opts) {
   const { cdp, page, origin } = browser;
   await openOffice(browser, office, scene.inspected);
+  const initMs = await evaluate(cdp, page, INIT);
+  await press(browser, scene.view);
+  await press(browser, 'day');
   if (scene.writers.length) office.send(written(scene.writers, 0, WRITTEN_MS), Date.now());
   await sleep(1500);
 
@@ -216,7 +243,7 @@ async function runScene(browser, office, name, scene, { atRest, written }, opts)
   let during;
   const trace = await traceOf(cdp, ['disabled-by-default-devtools.timeline.frame'], async () => {
     await evaluate(cdp, page, 'globalThis.__officeFloor.reset()');
-    sent = await play(office, scene, written);
+    sent = await play(browser, office, scene, written);
     during = await countersOf(browser);
   });
   const usedAfter = (await cdp.send('Runtime.getHeapUsage', {}, page)).usedSize;
@@ -229,6 +256,8 @@ async function runScene(browser, office, name, scene, { atRest, written }, opts)
   const asked = scene.steps.flatMap((step) => step.events ?? []).filter((e) => e.type === 'AgentWalkTriggered').length;
   let walks = await countersOf(browser);
   for (const end = Date.now() + 60_000; Date.now() < end && (walks.walking || walks.arrived + walks.stopped < asked); walks = await countersOf(browser)) await sleep(100);
+  const made = await evaluate(cdp, page, 'globalThis.__officeFloor.made()');
+  const { wrong, closest } = auditWalks(scene, made);
 
   // Then nobody has anything to do.
   office.change(atRest(scene.office), Date.now());
@@ -244,13 +273,15 @@ async function runScene(browser, office, name, scene, { atRest, written }, opts)
     scene: name,
     title: scene.title,
     seconds: scene.watch / 1000,
+    initMs: round(initMs),
     disturbed: disturbanceOf(sent, tasks),
     // From the floor's counters, and from the browser's trace.
     frames: { ...rounded(during.frames), fps: round(during.fps), dropped: during.dropped },
     pictures: picturesOf(trace, mains),
     scripts: rounded(during.scripts),
     mainThread: tasks,
-    walks: { asked, arrived: walks.arrived, stopped: walks.stopped, atOnce: walks.mostWalking, collisions: walks.collisions, closest: round(walks.closest ?? 0) },
+    walks: { asked, made: made.length, arrived: walks.arrived, stopped: walks.stopped, atOnce: walks.mostWalking, wrong, closest: round(closest) },
+    drawn: { collisions: walks.collisions, closest: walks.closest === null ? null : round(walks.closest) },
     texturesMb: round(during.textures / 1024 / 1024),
     garbage: { ...collections, perFrameKb: round((usedAfter - usedBefore + freed) / 1024 / Math.max(1, during.scripts.count)) },
     idleFrames: idle,
@@ -258,7 +289,8 @@ async function runScene(browser, office, name, scene, { atRest, written }, opts)
   return { ...result, checks: checksOf(result, scene, LIMITS[name], opts.strict) };
 }
 
-const rounded = (numbers) => Object.fromEntries(Object.entries(numbers).map(([name, n]) => [name, round(n)]));
+/** With its histogram as it is: that has whole tenths already. */
+const rounded = ({ histogram, ...numbers }) => ({ ...Object.fromEntries(Object.entries(numbers).map(([name, n]) => [name, round(n)])), histogram });
 
 /** What shows that the machine was busy with something else, or null on a quiet one. */
 function disturbanceOf({ batches, planned }, { waitedShare }) {
@@ -267,8 +299,13 @@ function disturbanceOf({ batches, planned }, { waitedShare }) {
   return null;
 }
 
-function checksOf({ frames, mainThread, walks, idleFrames }, scene, limits, strict) {
-  const together = walks.atOnce === scene.walkers.length;
+function checksOf({ frames, mainThread, walks, drawn, garbage, idleFrames }, scene, limits, strict) {
+  const wrong = [
+    ...walks.wrong,
+    drawn.collisions > 0 && `two people were drawn on top of each other ${drawn.collisions} times`,
+    walks.made !== walks.asked && `${walks.made} of ${walks.asked} walks were made`,
+    walks.arrived + walks.stopped !== walks.made && `${walks.made - walks.arrived - walks.stopped} walks never ended`,
+  ].filter(Boolean);
   const missed = [
     frames.fps < limits.fps && `${frames.fps} frames a second instead of ${limits.fps}`,
     limits.p99Ms && frames.p99 > limits.p99Ms && `1 % of the frames took over ${frames.p99} ms instead of ${limits.p99Ms}`,
@@ -277,16 +314,18 @@ function checksOf({ frames, mainThread, walks, idleFrames }, scene, limits, stri
   return {
     walks: {
       counts: true,
-      pass: walks.collisions === 0 && walks.arrived + walks.stopped === walks.asked && together,
-      detail: `${walks.arrived} of ${walks.asked} walks arrived, ${walks.stopped} had to stop, ${walks.atOnce} of ${scene.walkers.length} people walked at once, ${walks.collisions} collisions, never closer than ${walks.closest} tiles`,
+      pass: wrong.length === 0,
+      detail: wrong.join('; ') || `${walks.arrived} of ${walks.asked} walks arrived, ${walks.stopped} had to stop for a desk, nobody ever closer to anybody than ${walks.closest} tiles`,
     },
     idle: { counts: true, pass: idleFrames === 0, detail: `${idleFrames} frames in 2.5 s with nothing to do` },
+    together: { counts: strict, pass: walks.atOnce === scene.walkers.length, detail: `${walks.atOnce} of ${scene.walkers.length} people walked at once` },
     frames: { counts: strict, pass: missed.length === 0, detail: missed.join('; ') || `${frames.fps} frames a second, 99 % of them within ${frames.p99} ms` },
+    garbage: { counts: strict, pass: garbage.perFrameKb <= limits.garbageKb, detail: `${garbage.perFrameKb} KB a frame, at most ${limits.garbageKb}` },
   };
 }
 
 /** Leaves the floor and comes back, again and again. */
-async function visit(browser) {
+async function visit(browser, strict) {
   const { cdp, page } = browser;
   const goTo = async (route, there) => {
     await evaluate(cdp, page, `void (location.hash = ${JSON.stringify(route)})`);
@@ -298,7 +337,8 @@ async function visit(browser) {
     await goTo('#/board', `!globalThis.__officeFloor && !!document.querySelector('main h1') && !document.querySelector('[aria-busy="true"]')`);
     const away = await heldBy(browser);
     await goTo('#/office', READY);
-    visits.push({ away, here: await heldBy(browser) });
+    const initMs = round(await evaluate(cdp, page, INIT));
+    visits.push({ away, here: await heldBy(browser), initMs });
   }
   // The first visit also loads what later ones find there.
   const [, second] = visits;
@@ -306,20 +346,23 @@ async function visit(browser) {
   const kinds = ['contexts', 'textures', 'buffers', 'canvases', 'listeners'];
   const grown = kinds.filter((kind) => last.away[kind] > second.away[kind] || last.here[kind] > second.here[kind]);
   const pass = !grown.length && last.away.contexts === 0 && last.here.contexts === 1;
+  const slowest = Math.max(...visits.map((v) => v.initMs));
   return {
     visits,
-    check: {
-      counts: true,
-      pass,
-      detail: `${last.away.contexts} graphics contexts away from the floor and ${last.here.contexts} on it after ${VISITS} visits, ${grown.length ? `more ${grown.join(', ')} each time` : 'nothing grew'} (heap ${last.here.heapKb - second.here.heapKb >= 0 ? '+' : ''}${last.here.heapKb - second.here.heapKb} KB in ${VISITS - 2} visits)`,
+    checks: {
+      init: { counts: strict, pass: slowest < INIT_MS, detail: `the canvas was there within ${slowest} ms on every one of ${VISITS} visits` },
+      leaks: {
+        counts: true,
+        pass,
+        detail: `${last.away.contexts} graphics contexts away from the floor and ${last.here.contexts} on it after ${VISITS} visits, ${grown.length ? `more ${grown.join(', ')} each time` : 'nothing grew'} (heap ${last.here.heapKb - second.here.heapKb >= 0 ? '+' : ''}${last.here.heapKb - second.here.heapKb} KB in ${VISITS - 2} visits)`,
+      },
     },
   };
 }
 
 // The run ----------------------------------------------------------------------------------------
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+async function main(opts) {
   const cleanups = [];
   const report = { tc: 'TC-UI-02', at: new Date().toISOString(), options: { ...opts, out: undefined }, scenes: [], checks: {}, pass: false };
   try {
@@ -338,7 +381,8 @@ async function main() {
     const { cdp, name } = await openBrowser({ browser: opts.browser, headful: opts.headful, prefix: PREFIX, args }, cleanups);
     report.browser = name;
     report.console = [];
-    const page = await openPage(cdp, report.console);
+    const thrown = [];
+    const page = await openPage(cdp, report.console, thrown);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: opts.density, mobile: false }, page);
     report.graphics = await evaluate(cdp, page, GRAPHICS);
     const browser = { cdp, page, origin };
@@ -348,14 +392,18 @@ async function main() {
       cleanups.push(() => office.stop());
       report.scenes.push(await runScene(browser, office, scene, what, stress, opts));
     }
-    const { visits, check } = await visit(browser);
+    await press(browser, 'iso');
+    await press(browser, 'day');
+    const { visits, checks: found } = await visit(browser, opts.strict);
     report.visits = visits;
-    report.checks.leaks = check;
+    report.checks = { ...found, exceptions: { counts: true, ...exceptionsCheck(thrown) } };
 
-    const checks = [...report.scenes.flatMap((scene) => Object.values(scene.checks)), check];
+    const checks = [...report.scenes.flatMap((scene) => Object.values(scene.checks)), ...Object.values(report.checks)];
     report.pass = checks.every((c) => c.pass || !c.counts);
-    const slow = report.scenes.filter((scene) => opts.strict && !scene.checks.frames.pass);
-    const rest = checks.every((c) => c.pass || slow.some((scene) => scene.checks.frames === c));
+    // What a machine without a graphics card, or one that is busy, cannot do.
+    const speed = ({ checks: { together, frames } }) => [together, frames];
+    const slow = report.scenes.filter((scene) => opts.strict && !speed(scene).every((c) => c.pass));
+    const rest = checks.every((c) => c.pass || c === found.init || slow.some((scene) => speed(scene).includes(c)));
     if (slow.length && rest) {
       if (!report.graphics || SOFTWARE.test(report.graphics)) report.inconclusive = 'the browser draws without a graphics card, so the frame rates say nothing about the floor; run it on real hardware';
       else if (slow.every((scene) => scene.disturbed)) report.inconclusive = `${slow[0].disturbed}, so the machine was busy with something else and the frame rates prove nothing; run it again on a quiet machine`;
@@ -381,7 +429,7 @@ async function main() {
 
 function print(report, opts) {
   const line = (label, text) => console.log(`  ${label.padEnd(12)} ${text}`);
-  const verdict = (name, c) => line(c.pass ? 'PASS' : c.counts ? 'FAIL' : 'SLOW', `${name}: ${c.detail}`);
+  const verdict = (name, c) => line(c.pass ? 'PASS' : c.counts ? 'FAIL' : 'NOTE', `${name}: ${c.detail}`);
   console.log(`TC-UI-02: the office floor under load${report.browser ? ` (${report.browser}, ${report.graphics ?? 'no WebGL'})` : ''}`);
   for (const scene of report.scenes) {
     const { frames: f, pictures: p, scripts: s, mainThread: m, garbage: g } = scene;
@@ -389,7 +437,7 @@ function print(report, opts) {
     line('', `frames: ${f.fps} a second; p50 ${f.p50} ms, p95 ${f.p95} ms, p99 ${f.p99} ms, longest ${f.max} ms; ${f.dropped} of ${f.count + f.dropped} dropped`);
     line('', `browser: ${p.fps} pictures a second; p50 ${p.p50} ms, p95 ${p.p95} ms, p99 ${p.p99} ms, longest ${p.max} ms; ${p.dropped} dropped`);
     line('', `script in a frame: p50 ${s.p50} ms, p99 ${s.p99} ms, longest ${s.max} ms; longest task with JavaScript ${m.maxJsMs} ms, ${Math.round(m.busyShare * 100)} % busy`);
-    line('', `${scene.texturesMb} MB of baked pictures; ${g.perFrameKb} KB of garbage a frame, collected ${g.count} times in at most ${g.longestMs} ms`);
+    line('', `canvas after ${scene.initMs} ms; ${scene.texturesMb} MB of baked pictures; garbage collected ${g.count} times in at most ${g.longestMs} ms`);
     for (const t of m.overLimit) line('', `  ${t.ms} ms at +${t.atMs} ms${t.js ? '' : ' (no JavaScript)'}: ${t.inside.join(' · ')}`);
     for (const [name, c] of Object.entries(scene.checks)) verdict(name, c);
   }
@@ -402,4 +450,11 @@ function print(report, opts) {
   console.log(`  report       ${opts.out}`);
 }
 
-await main();
+let opts;
+try {
+  opts = parseArgs(process.argv.slice(2));
+} catch (e) {
+  console.error(message(e));
+  process.exit(2);
+}
+await main(opts);

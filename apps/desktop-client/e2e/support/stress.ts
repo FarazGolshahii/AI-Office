@@ -1,22 +1,28 @@
 // What happens in the offices of the TC-UI-02 check (plan P3.10): who is there, who walks when, and
-// what they write meanwhile. The check itself (scripts/tc-ui-02.mjs) plays it on the real Office
-// screen and measures.
+// what they write meanwhile; and what there is to say about the walks in the end. The check itself
+// (scripts/tc-ui-02.mjs) plays it on the real Office screen and measures.
 
 import type { OfficeData } from '../../src/data/state';
 import { floorLayoutFor, officeScene } from '../../src/office-canvas/fixtures';
-import { tcUi02Floor } from '../../src/office-canvas/pathfinding/testing';
+import { floorModel, type FloorPerspective } from '../../src/office-canvas/floorModel';
+import type { FloorMode } from '../../src/office-canvas/palette';
+import { audit, tcUi02Floor } from '../../src/office-canvas/pathfinding/testing';
+import type { FloorWalk } from '../../src/office-canvas/telemetry';
 import type { Agent, DeskSlot, FloorLayout, ServerEvent } from '../../src/protocol';
 
 export interface StressStep {
   /** So many ms after the start. */
   at: number;
-  /** Either the floor plan changes, or something happens. */
+  /** The floor plan changes, something happens, or somebody switches the light. */
   office?: OfficeData;
   events?: ServerEvent[];
+  lighting?: FloorMode;
 }
 
 export interface StressScene {
   title: string;
+  /** How one looks at the floor. */
+  view: FloorPerspective;
   /** The office before anybody gets up. */
   office: OfficeData;
   /** The people who walk, in the order of their desks. */
@@ -131,9 +137,36 @@ export function written(writers: readonly string[], from: number, to: number): S
   });
 }
 
+/** Two people on the grid are a tile apart, and never closer than this when they get up or sit down. */
+const APART = 0.5;
+
+/**
+ * What is wrong with the walks people made in a scene, in words, and the closest two of them came,
+ * in tiles. It looks at their trips, so it does not matter how many frames there were to draw them.
+ */
+export function auditWalks({ office, steps }: StressScene, walks: readonly FloorWalk[]): { wrong: string[]; closest: number } {
+  const { layout, people } = floorModel(office, { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false });
+  const walked = walks.filter((w) => !w.fade);
+  const found = audit({ layout, places: new Map(people.map((p) => [p.id, p.at])) }, walked);
+  const wrong = [...found.problems];
+  if (walked.length < walks.length) wrong.push(`${walks.length - walked.length} people faded over instead of walking`);
+  if (found.vertexCollisions) wrong.push(`two people were on one tile ${found.vertexCollisions} times`);
+  if (found.edgeSwaps) wrong.push(`two people walked through each other ${found.edgeSwaps} times`);
+  if (found.closestOnGrid < 1 - 1e-9) wrong.push(`two people were ${found.closestOnGrid.toFixed(2)} tiles apart on the grid`);
+  if (found.closest < APART) wrong.push(`two people were ${found.closest.toFixed(2)} tiles apart`);
+  // Nobody stops unless a desk is put up in their way.
+  const plans = steps.flatMap((step) => (step.office ? [step.office.layout] : []));
+  for (const { id, trip, stoppedAt } of walked) {
+    if (stoppedAt === null) continue;
+    const ahead = trip.stops.slice(1, -1).filter((_, i) => trip.stops[i + 2].arrive > stoppedAt);
+    if (!plans.some((plan) => ahead.some(({ x, y }) => !plan.walkable[Math.floor(y) * plan.tiles_w + Math.floor(x)]))) wrong.push(`${id} stopped although nothing was in the way`);
+  }
+  return { wrong, closest: found.closest };
+}
+
 function scene(title: string, office: OfficeData, steps: readonly StressStep[], watch: number, writers = STREAMS): StressScene {
   const walkers = seated(office).map((p) => p.id);
-  return { title, office, walkers, writers: walkers.slice(0, writers), steps, watch };
+  return { title, view: 'iso', office, walkers, writers: walkers.slice(0, writers), steps, watch };
 }
 
 /** All of them, in an office where it is `now`. */
@@ -147,19 +180,20 @@ export function stressScenes(now: number) {
   ];
   const tcUi02 = grid(now, [...first, ...second, ...third]);
   const warRoom = atWork(floorLayoutFor, ['A1', 'A3', 'B2', 'B4', 'E1', 'E4', 'E5', 'E8', 'E9', 'E12', 'E13', 'E16', 'E17', 'E20', 'E21', 'E24'], now);
+  const busy: StressScene = {
+    ...scene(
+      '8 people streaming and walking',
+      floor,
+      [
+        { at: 0, events: everybody(floor, 3) },
+        { at: 5000, events: everybody(floor, 5) },
+      ],
+      12_000,
+    ),
+    inspected: 'kai',
+  };
   return {
-    floor: {
-      ...scene(
-        '8 people streaming and walking',
-        floor,
-        [
-          { at: 0, events: everybody(floor, 3) },
-          { at: 5000, events: everybody(floor, 5) },
-        ],
-        12_000,
-      ),
-      inspected: 'kai',
-    },
+    floor: busy,
     'tc-ui-02': scene(
       '12 people walking at once on 32 × 24 tiles while desks are put up',
       tcUi02,
@@ -172,6 +206,15 @@ export function stressScenes(now: number) {
       15_000,
       0,
     ),
-    'war-room': scene('16 people in 3 wings walking, 8 of them streaming', warRoom, [{ at: 0, events: everybody(warRoom, 5) }], 15_000),
+    'war-room': scene(
+      '16 people in 3 wings walking, 8 of them streaming, and night falls',
+      warRoom,
+      [
+        { at: 0, events: everybody(warRoom, 5) },
+        { at: 8000, lighting: 'night' },
+      ],
+      15_000,
+    ),
+    plan: { ...busy, title: 'The same 8 people in the plan view', view: 'plan' },
   } as const satisfies Record<string, StressScene>;
 }

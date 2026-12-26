@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { build as viteBuild, createServer as createViteServer, preview as vitePreview } from 'vite';
 import { WebSocket } from 'ws';
 
-export const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO = resolve(APP, '../..');
 
 // The app ---------------------------------------------------------------------------------------
@@ -275,6 +275,8 @@ class Cdp {
   send(method, params = {}, sessionId = undefined) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
+      // Nobody would ever answer.
+      if (this.ws.readyState !== WebSocket.OPEN) throw new Error(`${method}: the DevTools connection is closed`);
       this.pending.set(id, { resolve, reject, method });
       this.ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
     });
@@ -332,24 +334,31 @@ export async function openBrowser(options, cleanups) {
 }
 
 /**
- * Attaches to the browser's page and gives the session. `logged` collects the warnings, the errors
- * and the uncaught exceptions of whatever runs in it.
+ * Attaches to the browser's page and gives the session. `logged` collects the warnings and errors of
+ * whatever runs in it, and `thrown` the exceptions that nobody caught. The page moves things for
+ * whoever looks at it, even on a machine whose own animations are switched off.
  */
-export async function openPage(cdp, logged) {
+export async function openPage(cdp, logged, thrown) {
   const { targetInfos } = await cdp.send('Target.getTargets');
   const blank = targetInfos.find((t) => t.type === 'page') ?? { targetId: (await cdp.send('Target.createTarget', { url: 'about:blank' })).targetId };
   const { sessionId: page } = await cdp.send('Target.attachToTarget', { targetId: blank.targetId, flatten: true });
   await cdp.send('Page.enable', {}, page);
   await cdp.send('Runtime.enable', {}, page);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, page);
   cdp.on((msg) => {
     if (msg.sessionId !== page) return;
     if (msg.method === 'Runtime.consoleAPICalled' && (msg.params.type === 'warning' || msg.params.type === 'error')) {
       if (logged.length < 50) logged.push(`${msg.params.type}: ${msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ')}`);
     } else if (msg.method === 'Runtime.exceptionThrown') {
-      if (logged.length < 50) logged.push(`exception: ${msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text}`);
+      if (thrown.length < 50) thrown.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
     }
   });
   return page;
+}
+
+/** A page that throws while it is measured is no better than one that is too slow. */
+export function exceptionsCheck(thrown) {
+  return { pass: thrown.length === 0, detail: thrown.length ? `${thrown.length} not caught: ${thrown.join('; ')}` : 'none that nobody caught' };
 }
 
 // The trace -------------------------------------------------------------------------------------
@@ -364,7 +373,7 @@ export async function traceOf(cdp, categories, run) {
     const off = cdp.on((msg) => {
       if (msg.method === 'Tracing.tracingComplete') {
         off();
-        ok();
+        ok(msg.params);
       }
     });
   });
@@ -377,8 +386,10 @@ export async function traceOf(cdp, categories, run) {
   });
   await run();
   await cdp.send('Tracing.end');
-  await traced;
+  const { dataLossOccurred } = await traced;
   stopListening();
+  // A task that is missing cannot be too long.
+  if (dataLossOccurred) throw new Error('the browser lost a part of the trace');
   return trace;
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-// The cards on the sprint board (plan P3.3: "min(count, 5) cards per column from live task counts").
+// The cards on the sprint board (plan P3.3: "bound to live column counts"), at most five a column.
 
 import { describe, expect, it } from 'vitest';
 import type { BoardCounts } from '../floorModel';

@@ -254,7 +254,7 @@ for (const view of ['Isometric', 'Plan'] as const) {
   }
 }
 
-// Plan P3.11: "a subtle Iso / Plan view toggle in the floor HUD (persisted in UI preferences)".
+// Issue #12: "a subtle Iso / Plan view toggle in the floor HUD (persisted in UI preferences)".
 test('the plan of the office is there at a click, with whoever was picked, and again the next time', async ({ page }) => {
   await open(page);
   const pressed = async () => Promise.all((['Isometric', 'Plan'] as const).map((view) => page.getByRole('button', { name: `${view} view` }).getAttribute('aria-pressed')));
@@ -428,6 +428,7 @@ test('an office in which nothing happens draws nothing', async ({ page }) => {
   office.restart(officeScene('done', 8, now));
   await page.goto(`/?${new URLSearchParams({ daemon: office.url, token: office.token })}#/office`);
   await settle(page, title(page));
+  await drawn(page);
   await page.waitForTimeout(500);
   const before = await count();
   await page.waitForTimeout(2500);

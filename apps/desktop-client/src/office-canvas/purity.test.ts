@@ -45,7 +45,7 @@ describe('office-canvas layering', () => {
     expect(imports(read(file)).filter((from) => /^(solid-js|@solidjs)/.test(from))).toEqual([]);
   });
 
-  // Plan P3.9: "One shared scheduler drives all animations (zero scattered `setInterval` or multiple
+  // Issue #10: "One shared scheduler drives all animations (zero scattered `setInterval` or multiple
   // `requestAnimationFrame` loops)." The one loop is PixiJS's, and the one timer is the signals'.
   it('has one loop and one timer, and the floor asks for its frames in one place', () => {
     const users = (words: RegExp) => files.filter((file) => words.test(code(read(file))));

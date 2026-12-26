@@ -20,8 +20,8 @@ test.beforeEach(async ({ page }) => {
 
 for (const theme of ['day', 'night'] as const) {
   for (const scene of OFFICE_SCENES) {
-    // Plan P3.3: "Static scene visually matches Office-Iso in both Day and Night lighting." #7 on
-    // the board: "All 5 visible states (…), open dashed desks, queue paper stacks, and selection
+    // Issue #6: "Static scene visually matches (…) `Office-Iso` in both Day and Night lighting." #7
+    // on the board: "All 5 visible states (…), open dashed desks, queue paper stacks, and selection
     // rings match Office-Iso across all Appendix D scenes (kickoff, live, tap, frozen, done)."
     test(`the office in ${scene} is as Office-Iso draws it, ${theme}`, async ({ page }) => {
       const stage = await openFloor(page, theme);
@@ -58,7 +58,7 @@ for (const theme of ['day', 'night'] as const) {
   });
 }
 
-// Plan P3.7: "Reduced-motion floor snapshot passes Playwright visual check." Plan P3.9: "disables
+// Issue #5: "Reduced-motion floor snapshot passes Playwright visual check." Issue #10: "disables
 // pulses/blinks and holds steady visual indicators".
 test('with reduced motion Mia is beside Ravi at once, with her bug report, and every signal stands still', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });

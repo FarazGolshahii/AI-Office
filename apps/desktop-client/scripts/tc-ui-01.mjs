@@ -7,7 +7,7 @@
 //   - no main-thread task that runs JavaScript takes longer than 16 ms;
 //   - the SharedWorker's ring buffers hold at most 5,000 lines per agent and stream.
 // It also checks that the code view ends up with exactly the last 5,000 lines, numbered from
-// where the buffer starts.
+// where the buffer starts, with the newest one in view, and that no exception goes uncaught.
 //
 // Everything on the client side is the real thing: the app's build, the SharedWorker data layer,
 // the office store, the Office screen and the Inspector drawer, in headless Edge or Chrome (the
@@ -45,7 +45,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { decode, encode } from '@msgpack/msgpack';
 import { WebSocketServer } from 'ws';
-import { analyse, evaluate, message, openBrowser, openPage, REPO, round, serveApp, sleep, sweepOldRuns, traceOf, waitFor } from './harness.mjs';
+import { analyse, evaluate, exceptionsCheck, message, openBrowser, openPage, REPO, round, serveApp, sleep, sweepOldRuns, traceOf, waitFor } from './harness.mjs';
 
 /** What this check leaves in the temp folder while it runs begins with this. */
 const PREFIX = 'tc-ui-01-';
@@ -331,13 +331,12 @@ async function workerStats(cdp) {
 
 // The run ----------------------------------------------------------------------------------------
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  const snapshot = stressSnapshot(opts.agents);
-  const watched = snapshot.agents[0];
+async function main(opts) {
   const cleanups = [];
   const report = { tc: 'TC-UI-01', at: new Date().toISOString(), options: { ...opts, out: undefined }, checks: {}, pass: false };
   try {
+    const snapshot = stressSnapshot(opts.agents);
+    const watched = snapshot.agents[0];
     const swept = await sweepOldRuns(PREFIX);
     if (swept.length) report.swept = swept;
     const daemon = await startDaemon(snapshot, opts);
@@ -350,7 +349,8 @@ async function main() {
     // Warnings and errors the page logs while it streams (CodeMirror reports a viewport that
     // fails to settle this way).
     report.console = [];
-    const page = await openPage(cdp, report.console);
+    const thrown = [];
+    const page = await openPage(cdp, report.console, thrown);
 
     const url = `${origin}/?daemon=${encodeURIComponent(daemon.url)}&token=${TOKEN}#/office?panel=inspect&agent=${encodeURIComponent(watched.id)}`;
     await cdp.send('Page.navigate', { url }, page);
@@ -438,22 +438,25 @@ async function main() {
                 : `${rings.length} buffers received ${opts.lines} lines each and hold at most ${Math.max(...rings.map((r) => r.lines))}`,
     };
 
-    // 3. The code view holds exactly the newest lines, numbered from where the buffer starts.
+    // 3. The code view holds exactly the newest lines, numbered from where the buffer starts, and
+    // shows the last one.
     const view = await evaluate(cdp, page, CODE_VIEW);
     const held = Math.min(RING_CAPACITY, opts.lines);
     const expected = { lines: held, first: codeLine(0, opts.lines - held), last: codeLine(0, opts.lines - 1), lastNumber: `+${opts.lines}` };
     report.codeView = { ...view, expected };
-    const viewOk = view.lines === expected.lines && view.first === expected.first && view.last === expected.last && view.lastNumber === expected.lastNumber;
+    const { top, height, client } = view.scroll ?? { top: 0, height: Infinity, client: 0 };
+    const viewOk = view.lines === expected.lines && view.first === expected.first && view.last === expected.last && view.lastNumber === expected.lastNumber && height - top - client < 24;
     report.checks.codeView = {
       pass: viewOk,
       detail: viewOk
-        ? `${view.lines} lines, numbered ${opts.lines - held + 1} to ${opts.lines}, first and last lines as streamed`
-        : `got ${view.lines} lines ending at ${view.lastNumber} (first ${JSON.stringify(view.first)}, last ${JSON.stringify(view.last)}); expected ${JSON.stringify(expected)}`,
+        ? `${view.lines} lines, numbered ${opts.lines - held + 1} to ${opts.lines}, first and last lines as streamed, the last one in view`
+        : `got ${view.lines} lines ending at ${view.lastNumber}, ${height - top - client} px above the end (first ${JSON.stringify(view.first)}, last ${JSON.stringify(view.last)}); expected ${JSON.stringify(expected)}`,
     };
+    report.checks.exceptions = exceptionsCheck(thrown);
 
     report.pass = Object.values(report.checks).every((c) => c.pass);
     const c = report.checks;
-    if (!report.pass && report.stream.disturbed && !c.mainThread.pass && c.workerRings.pass && c.codeView.pass) {
+    if (!report.pass && report.stream.disturbed && !c.mainThread.pass && c.workerRings.pass && c.codeView.pass && c.exceptions.pass) {
       const s = report.stream;
       report.inconclusive = `the stand-in daemon needed ${s.measuredSeconds} s for ${s.plannedSeconds} s of batches, so the machine was short of CPU and the task lengths prove nothing; run it again on a quiet machine`;
     }
@@ -504,4 +507,11 @@ function print(report, opts) {
   console.log(`  report       ${opts.out}`);
 }
 
-await main();
+let opts;
+try {
+  opts = parseArgs(process.argv.slice(2));
+} catch (e) {
+  console.error(message(e));
+  process.exit(2);
+}
+await main(opts);

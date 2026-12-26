@@ -1,5 +1,5 @@
 // @vitest-environment node
-// The lights of the sandbox racks (plan P3.3: "LED column state from sandbox runners_busy").
+// The lights of the sandbox racks (plan P3.3: "LEDs follow `SandboxStatus`").
 
 import type { Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';

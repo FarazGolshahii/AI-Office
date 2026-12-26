@@ -153,7 +153,7 @@ describe.each(MODES)('people by %s', (mode) => {
     expect(wrong).toEqual([]);
   });
 
-  // Row 7.7: "Halo 0.14 day / 0.22 night, dashed selection ring".
+  // Issue #7: "State halo ellipse (`0.14` day / `0.22` night alpha) + dashed selection ring".
   it.each([
     ['nobody', 0],
     ['nora', 17],

@@ -5,6 +5,7 @@ import type { WalkInfo } from '../../data/state';
 import type { FloorLayout, FloorPoint, Furniture } from '../../protocol';
 import { floorLayout } from '../fixtures';
 import type { Trip } from './astar';
+import { STOP_FADE_MS } from './walker';
 
 export interface TestFloor {
   layout: FloorLayout;
@@ -91,6 +92,8 @@ export const walkTo = (agentId: string, toAgentId: string | null, startedAt = 0,
 export interface Walked {
   id: string;
   trip: Trip;
+  /** When they had to stop. From then on they stand there and fade away. */
+  stoppedAt?: number | null;
 }
 
 export interface Findings {
@@ -109,8 +112,11 @@ export interface Findings {
 
 type Moving = { from: number; to: number; a: FloorPoint; b: FloorPoint; onGrid: boolean };
 
-/** A trip as straight, evenly paced pieces: the stays and the steps between them. */
-function pieces({ stops }: Trip): Moving[] {
+/**
+ * A trip as straight, evenly paced pieces: the stays and the steps between them, and where it ended
+ * for whoever had to stop.
+ */
+function pieces({ trip: { stops }, stoppedAt }: Walked): Moving[] {
   const list: Moving[] = [];
   stops.forEach((s, i) => {
     const inside = i > 0 && i < stops.length - 1;
@@ -118,7 +124,12 @@ function pieces({ stops }: Trip): Moving[] {
     const next = stops[i + 1];
     if (next) list.push({ from: s.leave, to: next.arrive, a: s, b: next, onGrid: inside && i + 1 < stops.length - 1 });
   });
-  return list;
+  const last = list.find((m) => m.to >= (stoppedAt ?? Infinity));
+  if (stoppedAt == null || !last) return list;
+  const end = between(last, stoppedAt);
+  const walked = list.filter((m) => m.to < stoppedAt);
+  if (stoppedAt > last.from) walked.push({ ...last, to: stoppedAt, b: end, onGrid: false });
+  return [...walked, { from: stoppedAt, to: stoppedAt + STOP_FADE_MS, a: end, b: end, onGrid: false }];
 }
 
 const between = (m: Moving, t: number): FloorPoint => {
@@ -155,7 +166,10 @@ export function audit({ layout, places }: TestFloor, trips: readonly Walked[], s
   const found: Findings = { problems: [], vertexCollisions: 0, edgeSwaps: 0, closestOnGrid: Infinity, closest: Infinity };
   const panes = layout.furniture.filter((f) => f.kind === 'GLASS_WALL');
   const seats: [string, FloorPoint][] = [...places, ['the CEO', layout.ceo_desk]];
-  const all = trips.map((t) => ({ ...t, home: places.get(t.id) ?? { x: 0, y: 0 }, pieces: pieces(t.trip), start: t.trip.stops[0].leave, end: t.trip.stops[t.trip.stops.length - 1].arrive }));
+  const all = trips.map((t) => {
+    const way = pieces(t);
+    return { ...t, pieces: way, start: way[0].from, end: way[way.length - 1].to };
+  });
   const tile = (p: FloorPoint) => `${Math.floor(p.x)},${Math.floor(p.y)}`;
 
   for (const w of all) {
@@ -167,7 +181,7 @@ export function audit({ layout, places }: TestFloor, trips: readonly Walked[], s
       const steps = Math.abs(m.b.x - m.a.x) + Math.abs(m.b.y - m.a.y);
       if (m.onGrid && steps !== 0 && steps !== 1) found.problems.push(`${w.id} does not step to the next tile at ${m.from}`);
     }
-    for (const s of w.trip.stops.slice(1, -1)) {
+    for (const s of w.trip.stops.slice(1, -1).filter((stop) => stop.arrive < w.end)) {
       if (!layout.walkable[Math.floor(s.y) * layout.tiles_w + Math.floor(s.x)]) found.problems.push(`${w.id} stands on a blocked tile at ${s.arrive}`);
       for (const [other, at] of seats) if (other !== w.id && Math.abs(at.x - s.x) < 0.85 && Math.abs(at.y - s.y) < 0.85) found.problems.push(`${w.id} walks over the place of ${other} at ${s.arrive}`);
     }

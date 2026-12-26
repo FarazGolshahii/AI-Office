@@ -186,9 +186,11 @@ describe('before the canvas is there', () => {
     size = [700, 500];
     FakeResizeObserver.report();
     const { base } = camera;
-    expect([base < 0.6, together()]).toEqual([true, true]);
+    expect(base).toBeLessThan(0.6);
+    expect(together()).toBe(true);
     setOffice(officeScene('live', 32, NOW));
-    expect([camera.base, camera.zoom < 0.5, camera.fitted, together()]).toEqual([base, true, true, true]);
+    expect(camera.zoom).toBeLessThan(0.5);
+    expect([camera.base, camera.fitted, together()]).toEqual([base, true, true]);
   });
 
   it('it keeps the padding of the stage free', () => {
@@ -553,7 +555,8 @@ describe('without a canvas', () => {
     setOffice(officeScene('live', 16, NOW));
     expect(stage.querySelectorAll('.floor-name')).toHaveLength(9);
     floor.become('lost');
-    expect([stage.querySelectorAll('.floor-name').length, camera.zoom === camera.fitZoom, camera.fitZoom < 0.8, together()]).toEqual([17, true, true, true]);
+    expect(camera.fitZoom).toBeLessThan(0.8);
+    expect([stage.querySelectorAll('.floor-name').length, camera.zoom, together()]).toEqual([17, camera.fitZoom, true]);
     setOffice(officeScene('live', 24, NOW));
     expect(stage.querySelectorAll('.floor-name')).toHaveLength(25);
   });

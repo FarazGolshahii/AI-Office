@@ -9,6 +9,8 @@ import { audit, office, randomFloor, tcUi02Floor, walkTo, type Findings, type Te
 import { WalkController } from './walker';
 
 const FRAME = 16;
+/** How many random floors people walk on. OFFICE_FLOORS=7500 takes a few minutes. */
+const FLOORS = Number(process.env.OFFICE_FLOORS ?? 100);
 
 /** Lets people walk and collects every trip that was made, stopped ones as far as they got. */
 function simulate(c: WalkController, frames: number, eachFrame: (now: number, frame: number) => void): Walked[] {
@@ -97,7 +99,7 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(least).toBeGreaterThan(0.6);
   });
 
-  // Plan P3.8: "Hiring agents past 8 and 16 seats expands wings cleanly, updates A* walkable grid".
+  // Issue #9: "Hiring agents past 8 and 16 seats expands wings cleanly, updates A* walkable grid".
   it('stays clean while offices grow from 7 people into their third wing, and everybody walks', () => {
     const problems = new Set<string>();
     let [least, furthest, stopped, trips] = [Infinity, 0, 0, 0];
@@ -141,9 +143,12 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(least).toBeGreaterThan(0.6);
     // Busy offices: people get as far as the third wing, and some are on what is somebody's place
     // all at once.
-    expect([furthest > 42, stopped > 20, trips > 500]).toEqual([true, true, true]);
+    expect(furthest).toBeGreaterThan(42);
+    expect(stopped).toBeGreaterThan(20);
+    expect(trips).toBeGreaterThan(500);
   });
 
+  // The window is hidden, or shows another screen: no frame, and nobody planned anything.
   it.each([8, 16, 24])('an office of %i walks back and forth for a minute, escalations included', (staff) => {
     const rnd = random(staff);
     const floor = office(staff);
@@ -162,10 +167,10 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(found.closest).toBeGreaterThan(0.75);
   });
 
-  it('100 random floors with up to 14 people, everybody walking at once', () => {
+  it(`${FLOORS} random floors with up to 14 people, everybody walking at once`, { timeout: 30_000 + 100 * FLOORS }, () => {
     let trips = 0;
     let closest = Infinity;
-    for (let seed = 1; seed <= 100; seed++) {
+    for (let seed = 1; seed <= FLOORS; seed++) {
       const rnd = random(seed);
       const floor = randomFloor(rnd);
       const people = [...floor.places.keys()];
@@ -180,7 +185,7 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
       trips += walked.length;
       closest = Math.min(closest, found.closest);
     }
-    expect(trips).toBeGreaterThan(1300);
+    expect(trips).toBeGreaterThan(13 * FLOORS);
     expect(closest).toBeGreaterThan(0.6);
   });
 });

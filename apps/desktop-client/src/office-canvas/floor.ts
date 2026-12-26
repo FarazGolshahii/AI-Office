@@ -271,6 +271,7 @@ class Floor implements FloorView {
       this.still = this.due = this.people.pass(time);
       changed = this.plan.update(this.people.walkers) || changed;
     }
+    this.telemetry?.follow(this.people.walkers, time);
     this.world.position.set(this.camera.x, this.camera.y);
     this.world.scale.set(this.camera.scale);
     this.ticker.next(this.scene.pending || this.camera.moving ? 0 : this.due - time);

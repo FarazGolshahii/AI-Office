@@ -2,6 +2,7 @@
 // TC-UI-02 check (scripts/tc-ui-02.mjs) reads it over the DevTools protocol. Counting makes next to
 // no garbage: that would show up in what is counted.
 
+import type { Trip } from './pathfinding/astar';
 import type { Walker } from './pathfinding/walker';
 import { TH, TW } from './projection';
 
@@ -12,6 +13,8 @@ const TOUCH = 0.5;
 /** Times are counted in tenths of a ms. All that took half a second or more count as one. */
 const PER_MS = 10;
 const LONGEST = 500 * PER_MS;
+/** So many walks are remembered, more than any scene of TC-UI-02 has. */
+const WALKS_KEPT = 64;
 
 export interface Spread {
   count: number;
@@ -38,17 +41,25 @@ export interface FloorReport {
   /** Walks that got to where they were going, and walks that had to stop before. */
   arrived: number;
   stopped: number;
-  /** How often two people walked through each other, and the closest two have been, in tiles. */
+  /** How often two people were drawn on top of each other, and the closest they were, in tiles. */
   collisions: number;
   closest: number | null;
   /** Bytes the baked pictures take up on the graphics card. */
   textures: number;
 }
 
+/** A walk as it was made: who walks through whom does not depend on the frames it is drawn in. */
+export interface FloorWalk {
+  id: string;
+  trip: Trip;
+  /** They did not walk but faded over: with reduced motion, or because there is no way. */
+  fade: boolean;
+  /** When they had to stop, on the office's clock, in ms. */
+  stoppedAt: number | null;
+}
+
 /** Everybody as they are drawn. */
 export interface Crowd {
-  /** Everyone who is not simply at their own place. */
-  readonly walkers: Iterable<Walker>;
   /** Goes through the places people are at, in world px. Whoever fades is at two of them. */
   locate(see: (id: string, at: { readonly x: number; readonly y: number }) => void): void;
 }
@@ -96,8 +107,10 @@ export class Telemetry {
   private readonly ys: number[] = [];
   /** Pairs that are walking through each other. */
   private readonly touching = new Set<string>();
-  /** Walks that have arrived or stopped. */
+  /** The last walks that began, and those of all that have arrived or stopped. */
+  private walks: Walker[] = [];
   private readonly over = new WeakSet<Walker>();
+  private readonly stops = new WeakMap<Walker, number>();
   private walking = 0;
   private mostWalking = 0;
   private arrived = 0;
@@ -118,18 +131,26 @@ export class Telemetry {
     this.before = last ? null : now;
   }
 
-  /** Looks at everybody in this frame. */
-  look(people: Crowd): void {
+  /** Follows whoever is on their way at `now`, on the office's clock. */
+  follow(walkers: Iterable<Walker>, now: number): void {
     this.walking = 0;
-    for (const walker of people.walkers) {
+    for (const walker of walkers) {
       if (walker.away > 0) this.walking++;
+      if (!this.walks.includes(walker)) {
+        this.walks.push(walker);
+        if (this.walks.length > WALKS_KEPT) this.walks.shift();
+      }
+      if (walker.phase === 'stopped' && !this.stops.has(walker)) this.stops.set(walker, now - walker.since);
       if (walker.phase === 'waiting' || walker.phase === 'out' || this.over.has(walker)) continue;
       this.over.add(walker);
       if (walker.phase === 'stopped') this.stopped++;
       else this.arrived++;
     }
     this.mostWalking = Math.max(this.mostWalking, this.walking);
+  }
 
+  /** Looks at where everybody is drawn in this frame. */
+  look(people: Crowd): void {
     this.ids.length = this.xs.length = this.ys.length = 0;
     people.locate(this.see);
     this.compare();
@@ -153,6 +174,11 @@ export class Telemetry {
     };
   }
 
+  /** The last walks, in the order they began. */
+  made(): FloorWalk[] {
+    return this.walks.map((w) => ({ id: w.walk.agentId, trip: w.trip, fade: w.fade, stoppedAt: this.stops.get(w) ?? null }));
+  }
+
   /** Counts from here on. */
   reset(): void {
     this.frames.clear();
@@ -161,6 +187,7 @@ export class Telemetry {
     this.mostWalking = this.walking;
     this.dropped = this.arrived = this.stopped = this.collisions = 0;
     this.closest = Infinity;
+    this.walks = [];
   }
 
   private readonly see = (id: string, at: { readonly x: number; readonly y: number }): void => {

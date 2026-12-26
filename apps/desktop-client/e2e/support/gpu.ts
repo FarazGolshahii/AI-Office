@@ -1,5 +1,5 @@
-// What a page does with the graphics card and what it leaves behind (plan P3.1 "zero leaked
-// textures or listeners", "no idle spinning"; plan P3.3 "NOT redrawn every animation frame"),
+// What a page does with the graphics card and what it leaves behind (issue #2: "zero leaked textures
+// or listeners", "disable continuous idle spinning"; issue #6: "NOT redrawn every animation frame"),
 // counted inside the page from its first script on.
 
 import type { Page } from '@playwright/test';

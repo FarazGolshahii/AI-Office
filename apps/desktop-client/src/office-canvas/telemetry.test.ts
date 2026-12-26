@@ -12,9 +12,8 @@ import { random } from './testing';
 
 const PERIOD = 1000 / 60;
 
-/** People at these tiles, none of them on their way. */
-const crowd = (places: Readonly<Record<string, FloorPoint>>, walkers: readonly Walker[] = []): Crowd => ({
-  walkers,
+/** People who are drawn at these tiles. */
+const crowd = (places: Readonly<Record<string, FloorPoint>>): Crowd => ({
   locate: (see) => {
     for (const [id, { x, y }] of Object.entries(places)) {
       const [px, py] = project(x, y);
@@ -22,7 +21,7 @@ const crowd = (places: Readonly<Record<string, FloorPoint>>, walkers: readonly W
     }
   },
 });
-const walker = (phase: WalkPhase, away = 1) => ({ phase, away }) as Walker;
+const walker = (phase: WalkPhase, away = 1, since = 0) => ({ walk: walkTo('ana', 'ben'), phase, away, since }) as Walker;
 
 describe('frame times', () => {
   it('are counted from one frame to the next, and not across a rest', () => {
@@ -120,19 +119,18 @@ describe('people', () => {
     const telemetry = new Telemetry(() => 0);
     const [x, y] = project(5, 5);
     telemetry.look({
-      walkers: [walker('stopped', 0.5)],
       locate: (see) => {
         see('ana', { x, y });
         see('ana', { x: x + 1, y });
       },
     });
-    expect(telemetry.report()).toMatchObject({ collisions: 0, closest: null, walking: 1 });
+    expect(telemetry.report()).toMatchObject({ collisions: 0, closest: null });
   });
 
   it('arrive or have to stop, once for each walk', () => {
     const telemetry = new Telemetry(() => 0);
     const [ana, ben] = [walker('waiting', 0), walker('out')];
-    const look = () => telemetry.look(crowd({}, [ana, ben]));
+    const look = () => telemetry.follow([ana, ben], 0);
     look();
     expect(telemetry.report()).toMatchObject({ walking: 1, mostWalking: 1, arrived: 0, stopped: 0 });
     Object.assign(ana, { phase: 'out', away: 1 });
@@ -146,22 +144,53 @@ describe('people', () => {
     // Whoever has to stop after that did arrive.
     ana.phase = 'stopped';
     look();
-    telemetry.look(crowd({}));
+    telemetry.follow([], 0);
     expect(telemetry.report()).toMatchObject({ walking: 0, mostWalking: 2, arrived: 1, stopped: 1 });
+  });
+
+  it('leave their trips behind, with the moment at which they had to stop, however late somebody looks', () => {
+    const telemetry = new Telemetry(() => 0);
+    const [ana, ben] = [walker('out'), { ...walker('home'), walk: walkTo('ben', 'ana'), fade: true, trip: { stops: [], goal: 0 } } as Walker];
+    telemetry.follow([ana], 5000);
+    telemetry.follow([ana, ben], 5016);
+    Object.assign(ana, { phase: 'stopped', since: 30 });
+    telemetry.follow([ana, ben], 5140);
+    Object.assign(ana, { since: 90 });
+    telemetry.follow([ana], 5200);
+    telemetry.follow([], 5300);
+    expect(telemetry.made()).toEqual([
+      { id: 'ana', trip: ana.trip, fade: ana.fade, stoppedAt: 5110 },
+      { id: 'ben', trip: ben.trip, fade: true, stoppedAt: null },
+    ]);
+    telemetry.reset();
+    expect(telemetry.made()).toEqual([]);
+  });
+
+  it('are not all remembered: a floor that is open for days keeps the last walks only', () => {
+    const telemetry = new Telemetry(() => 0);
+    const walkers = Array.from({ length: 200 }, (_, i) => ({ ...walker('out'), walk: walkTo(`p${i}`, 'ben') }) as Walker);
+    for (const w of walkers) telemetry.follow([w], 0);
+    const kept = telemetry.made().map((w) => w.id);
+    expect(kept).toEqual(walkers.slice(-kept.length).map((w) => w.walk.agentId));
+    // More than the scenes of TC-UI-02 have.
+    expect(kept.length).toBeGreaterThanOrEqual(32);
+    expect(kept.length).toBeLessThan(100);
   });
 
   it('are counted afresh after a reset, but nothing twice', () => {
     const telemetry = new Telemetry(() => 0);
     const ana = walker('burst');
-    const both = crowd({ ana: { x: 5, y: 5 }, ben: { x: 5.2, y: 5 } }, [ana]);
+    const both = crowd({ ana: { x: 5, y: 5 }, ben: { x: 5.2, y: 5 } });
     telemetry.frame(0, 1, false);
     telemetry.frame(50, 1, false);
     telemetry.look(both);
+    telemetry.follow([ana], 0);
     telemetry.reset();
     // Whoever is on their way still is.
     expect(telemetry.report()).toEqual({ ...new Telemetry(() => 0).report(), walking: 1, mostWalking: 1 });
     telemetry.frame(5000, 1, false);
     telemetry.look(both);
+    telemetry.follow([ana], 5000);
     expect(telemetry.report()).toMatchObject({ frames: { count: 0 }, scripts: { count: 1 }, dropped: 0, walking: 1, mostWalking: 1, arrived: 0, collisions: 0 });
     expect(telemetry.report().closest).toBeCloseTo(0.2, 9);
   });
@@ -180,7 +209,8 @@ describe('people', () => {
       for (const w of control.walkers) trips.set(w.walk.agentId, { id: w.walk.agentId, trip: w.trip });
       // The plan knows of nobody who sits at their desk.
       const walkers = [...control.walkers].filter((w) => w.away > 0);
-      telemetry.look(crowd(Object.fromEntries(walkers.map((w) => [w.walk.agentId, w])), walkers));
+      telemetry.look(crowd(Object.fromEntries(walkers.map((w) => [w.walk.agentId, w]))));
+      telemetry.follow(walkers, now);
       now += 1;
     } while (control.holds > 0 && now < 120_000);
     const { closest, ...found } = telemetry.report();

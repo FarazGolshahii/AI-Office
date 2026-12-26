@@ -902,13 +902,15 @@ describe('the plan of the office', () => {
     expect([renderer.drawn, floor.builds]).toEqual([drawn + 1, 2]);
   });
 
-  it('is no picture of the room for whoever counts', async () => {
+  it('is no picture of the room for whoever counts, but people walk through it as well', async () => {
     const { floor } = await settled(as('plan', done()));
     const counters = globalThis.__officeFloor!;
     counters.reset();
     floor.walk(between('mia', 'nora'));
-    renderer.run();
-    expect(counters.report()).toMatchObject({ walking: 0, mostWalking: 0, arrived: 0 });
+    do renderer.wait(FRAME);
+    while (floor.walker('mia'));
+    expect(counters.report()).toMatchObject({ walking: 0, mostWalking: 1, arrived: 1, collisions: 0, closest: null });
+    expect(counters.made()).toMatchObject([{ id: 'mia', fade: false, stoppedAt: null }]);
     floor.dispose();
   });
 });
@@ -1165,7 +1167,7 @@ describe('sleep', () => {
   });
 });
 
-// Plan P3.10: "Export frame-time histograms (p50, p95, p99, dropped frames) via CDP performance
+// Issue #11: "Export frame-time histograms (p50, p95, p99, dropped frames) via CDP performance
 // tracing and in-app dev counters".
 describe('what the floor counts', () => {
   const live = () => officeScene('live', 16, Date.now());
@@ -1191,6 +1193,7 @@ describe('what the floor counts', () => {
     }
     const report = counters.report();
     expect(report).toMatchObject({ walking: 0, mostWalking: most, arrived: 8, stopped: 0, collisions: 0, dropped: 0 });
+    expect(counters.made().map((w) => w.id)).toEqual(team);
     expect(most).toBeGreaterThan(4);
     expect(report.closest).toBeCloseTo(least, 6);
     expect(report.frames).toMatchObject({ p50: FRAME, max: FRAME });

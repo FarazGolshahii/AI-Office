@@ -1,5 +1,5 @@
-// How the office floor is shown (plan P3.11): "a subtle Iso / Plan view toggle in the floor HUD
-// (persisted in UI preferences)".
+// How the office floor is shown (plan P3.11; issue #12: "a subtle Iso / Plan view toggle in the floor
+// HUD (persisted in UI preferences)").
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
