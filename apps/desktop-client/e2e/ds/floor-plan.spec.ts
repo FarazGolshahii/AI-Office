@@ -150,18 +150,18 @@ for (const [state, theme, prepare] of [
   ['night', 'night', async () => {}],
   ['reduced motion', 'day', (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' })],
 ] as const) {
-  // Issue #12: "Plan view passes `axe` with 0 violations in Day and Night themes."
-  test(`axe has nothing to say about it: ${state}`, async ({ page }) => {
-    const stage = await openPlan(page, theme);
-    await prepare(page);
-    for (const [level, people] of LEVELS) {
+  for (const [level, people] of LEVELS) {
+    // Issue #12: "Plan view passes `axe` with 0 violations in Day and Night themes."
+    test(`axe has nothing to say about it: ${state}, ${level}`, async ({ page }) => {
+      const stage = await openPlan(page, theme);
+      await prepare(page);
       await choose(page, 'People', people);
       // Mia is on her way, with a card.
       await office.show('live', 'kai', 800);
       await expect(layerOf(stage)).toHaveAttribute('data-level', level);
-      await checkA11y(page, { name: `${state}-${level}`, strict: true });
-    }
-  });
+      await checkA11y(page, { strict: true });
+    });
+  }
 }
 
 // ---------------------------------------------------------------- The keyboard

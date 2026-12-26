@@ -106,18 +106,18 @@ for (const [state, prepare] of [
   ['night', (page: Page) => choose(page, 'Theme', 'Night')],
   ['reduced motion', (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' })],
 ] as const) {
-  // Issue #8: "`axe` reports **0 violations** across default, selected, night, and reduced-motion
-  // states."
-  test(`axe has nothing to say about it: ${state}`, async ({ page }) => {
-    const stage = await openFloor(page, 'day', 'Shown');
-    await choose(page, 'Scene', 'Live');
-    await prepare(page);
-    for (const [level, people] of LEVELS) {
+  for (const [level, people] of LEVELS) {
+    // Issue #8: "`axe` reports **0 violations** across default, selected, night, and reduced-motion
+    // states."
+    test(`axe has nothing to say about it: ${state}, ${level}`, async ({ page }) => {
+      const stage = await openFloor(page, 'day', 'Shown');
+      await choose(page, 'Scene', 'Live');
+      await prepare(page);
       await choose(page, 'People', people);
       await expect(layerOf(stage)).toHaveAttribute('data-level', level);
-      await checkA11y(page, { name: `${state}-${level}`, strict: true });
-    }
-  });
+      await checkA11y(page, { strict: true });
+    });
+  }
 }
 
 // ---------------------------------------------------------------- The keyboard
