@@ -6,23 +6,26 @@
 import { describe, expect, it } from 'vitest';
 import { random } from '../testing';
 import { audit, office, randomFloor, tcUi02Floor, walkTo, type Findings, type TestFloor, type Walked } from './testing';
-import { WalkController } from './walker';
+import { LATE_MS, WalkController } from './walker';
 
 const FRAME = 16;
 /** How many random floors people walk on. OFFICE_FLOORS=7500 takes a few minutes. */
 const FLOORS = Number(process.env.OFFICE_FLOORS ?? 100);
 
+/** Somebody's trip, and when they were first seen on it. */
+type Seen = Walked & { readonly from: number };
+
 /**
  * Lets people walk and collects every trip that was made, stopped ones as far as they got. `length`
  * gives how many ms a frame takes.
  */
-function simulate(c: WalkController, frames: number, eachFrame: (now: number, frame: number) => void, length = () => FRAME): Walked[] {
-  const trips = new Map<object, Walked>();
+function simulate(c: WalkController, frames: number, eachFrame: (now: number, frame: number) => void, length = () => FRAME): Seen[] {
+  const trips = new Map<object, Seen>();
   let now = 0;
   for (let frame = 0; ; frame++, now += length()) {
     if (frame < frames) eachFrame(now, frame);
     const due = c.update(now);
-    for (const { walk, trip, phase, since } of c.walkers) trips.set(trip, { id: walk.agentId, trip, stoppedAt: phase === 'stopped' ? now - since : null });
+    for (const { walk, trip, phase, since } of c.walkers) trips.set(trip, { id: walk.agentId, trip, stoppedAt: phase === 'stopped' ? now - since : null, from: trips.get(trip)?.from ?? now });
     if (due === Infinity && frame >= frames) break;
     if (frame > frames + 20_000) throw new Error('somebody never came home');
   }
@@ -181,14 +184,14 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(joined).toBeGreaterThan(150);
   });
 
-  // One trip is planned in a frame. On a slow computer without a graphics card, the last of many who
-  // leave together set out in the past, and nobody may have been in their way then either: the check
-  // in the browser looks at whole trips.
-  it.each([0.2, 1, 3, 5, 6, 7, 10])('stays clean at %f frames a second, with everybody on the way at once', (fps) => {
+  // Four trips at most are planned in a frame. On a very slow computer the last of many who leave
+  // together set out in the past, and nobody may have been in their way then either: the check in the
+  // browser looks at whole trips.
+  it.each([0.2, 0.5, 1, 2, 3, 4, 6])('stays clean at %f frames a second, with everybody on the way at once', (fps) => {
     let late = 0;
     for (let seed = 1; seed <= 10; seed++) {
       const rnd = random(seed);
-      for (const floor of [tcUi02Floor(12), office(8), office(24)]) {
+      for (const floor of [tcUi02Floor(24), office(8), office(24)]) {
         const people = [...floor.places.keys()];
         const c = controller(floor);
         const waves = [0, 5000];
@@ -202,8 +205,7 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
           },
           () => Math.round((700 + 600 * rnd()) / fps),
         );
-        // Of two that begin at the same moment, one was planned later than that.
-        late += trips.length - new Set(trips.map(({ trip }) => trip.stops[0].arrive)).size;
+        late += trips.filter(({ trip, from }) => from - trip.stops[0].arrive > LATE_MS).length;
         const found = audit(floor, trips);
         clean(found);
         expect(found.closest).toBeGreaterThan(0.6);
@@ -212,8 +214,8 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
     expect(late).toBeGreaterThan(0);
   });
 
-  // The scene that the browser plays, as slowly as it is played without a graphics card.
-  it('stays clean at 4 frames a second while desks are put up around them', () => {
+  // The scene that the browser plays, as slowly as it is played without a graphics card, and slower.
+  it.each([1, 4])('stays clean at %i frames a second while desks are put up around them', (fps) => {
     const { layout, places } = tcUi02Floor(12);
     const people = [...places].sort(([, a], [, b]) => a.y - b.y || a.x - b.x).map(([id]) => id);
     const without = (desks: readonly number[]) => {
@@ -230,7 +232,7 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
       const c = controller(before);
       const trips = simulate(
         c,
-        40,
+        12 * fps,
         (now, frame) => {
           if (!frame) people.forEach((id, i) => c.add(walkTo(id, people[(i + 5) % people.length], now)));
           // Three more every two seconds.
@@ -239,7 +241,7 @@ describe('TC-UI-02', { timeout: 30_000 }, () => {
             c.setFloor(without(missing).layout, places, now);
           }
         },
-        () => Math.round(150 + 250 * rnd()),
+        () => Math.round((700 + 600 * rnd()) / fps),
       );
       expect(trips).toHaveLength(people.length);
       stopped += trips.filter((w) => w.stoppedAt !== null).length;

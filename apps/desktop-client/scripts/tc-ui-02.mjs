@@ -28,9 +28,9 @@
 //
 // Walks, idle frames, leaks and exceptions do not depend on the machine, and always count. How fast
 // everything goes needs a graphics card and a quiet machine with steady clocks (see TC-UI-01): that is
-// always reported, but counts only with --strict. So does whether all of them walk at once: one of them
-// sets out in each frame, and with few frames the first is home before the last gets up. --density is
-// the number of canvas px for each CSS px: 2 is a sharp screen.
+// always reported, but counts only with --strict. So does whether all of them walk at once: at most
+// four of them set out in a frame, and with hardly any frames the first is home before the last gets
+// up. --density is the number of canvas px for each CSS px: 2 is a sharp screen.
 //
 // Exit code 0 when every check that counts passes, 1 when one fails, 2 when the run itself failed or
 // proves nothing: when frame rates fail with --strict although the browser has no graphics card to

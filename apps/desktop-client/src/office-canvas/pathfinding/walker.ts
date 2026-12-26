@@ -26,6 +26,13 @@ export const STALE_MS = 30_000;
  * place, because news takes a moment.
  */
 export const LATE_MS = 1000;
+/**
+ * Of many who leave together somebody sets out every so many ms: one in each frame, or several where
+ * frames take longer, as without a graphics card. No more than this in one frame, because planning
+ * takes time.
+ */
+const TURN_MS = 1000 / 60;
+const TURNS = 4;
 
 export type WalkPhase = 'waiting' | 'out' | 'burst' | 'pause' | 'home' | 'stopped';
 
@@ -83,6 +90,8 @@ export class WalkController {
   private queue: Errand[] = [];
   private readonly active = new Map<string, Active>();
   private reduced = false;
+  /** When the last frame was, if somebody has to wait for the next one to set out. */
+  private waiting: number | null = null;
 
   /** `stepMs` is how long a step takes, from tile to tile. */
   constructor(private readonly stepMs = WALK_MS_PER_TILE) {}
@@ -150,17 +159,19 @@ export class WalkController {
   }
 
   /**
-   * Moves everyone to where they are at `now` and lets the next person start, unless they are to
+   * Moves everyone to where they are at `now` and lets whoever is next start, unless they are to
    * `wait`. Gives when somebody looks different next: `now` while anyone moves or may set out,
    * `Infinity` once nobody is on their way.
    */
   update(now: number, wait = false): number {
     for (const w of this.active.values()) if (!advance(w, now)) this.comeHome(w, now);
     this.forget(now);
-    if (!wait) this.startNext(now);
+    const turns = this.waiting === null ? 1 : Math.min(TURNS, Math.max(1, Math.round((now - this.waiting) / TURN_MS)));
+    for (let i = 0; i < turns && !wait; i++) this.startNext(now);
     if (!this.active.size && !this.queue.length) this.table.clear();
-    // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
-    if (!wait && this.next()) return now;
+    // Whoever could set out as well has their turn in the next frame.
+    this.waiting = !wait && this.next() ? now : null;
+    if (this.waiting !== null) return now;
     let due = Infinity;
     for (const w of this.active.values()) due = Math.min(due, w.due);
     return due;

@@ -185,6 +185,40 @@ describe('WalkController', () => {
     }
   });
 
+  it('plans several where frames take long, but no more than four', () => {
+    const floor = office(24);
+    const people = floor.layout.desk_slots.slice(0, 24).map((desk) => desk.id);
+    /** How many of 24 who are asked at once have set out by each frame. */
+    const outAfter = (frame: number) => {
+      const c = controller(floor);
+      people.forEach((id, i) => c.add(walkTo(id, people[(i + 5) % people.length])));
+      const trips = new Set<object>();
+      return people.map((_, i) => {
+        c.update(i * frame);
+        for (const { trip } of c.walkers) trips.add(trip);
+        return trips.size;
+      });
+    };
+    expect(outAfter(FRAME)).toEqual(people.map((_, i) => i + 1));
+    // As quickly with 30 and with 15 frames a second.
+    expect(outAfter(1000 / 30).slice(0, 5)).toEqual([1, 3, 5, 7, 9]);
+    expect(outAfter(1000 / 15).slice(0, 5)).toEqual([1, 5, 9, 13, 17]);
+    // Without a graphics card there are fewer than that.
+    for (const frame of [200, 1000]) expect(outAfter(frame).slice(0, 8)).toEqual([1, 5, 9, 13, 17, 21, 24, 24]);
+  });
+
+  it('starts with one again when nobody had to wait', () => {
+    const c = controller(office(8));
+    c.add(walkTo('A1', 'B1'));
+    c.update(0);
+    // The floor drew nothing for a while, and then three want to set out.
+    for (const id of ['A2', 'A3', 'A4']) c.add(walkTo(id, 'B2', 500));
+    c.update(500);
+    expect([...c.walkers].map((w) => w.walk.agentId)).toEqual(['A1', 'A2']);
+    c.update(500 + FRAME);
+    expect([...c.walkers].map((w) => w.walk.agentId)).toEqual(['A1', 'A2', 'A3']);
+  });
+
   it('plans the next one in the next frame, also while everybody who is away stands still', () => {
     const c = controller(line());
     c.add(walkTo('a', 'b', 0));
