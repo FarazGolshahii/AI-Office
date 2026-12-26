@@ -240,8 +240,9 @@ export function getFloorPalette(mode: FloorMode): Readonly<FloorPalette> {
 }
 
 /**
- * The plan's own colours (plan P3.11): by day those of the Floor artboard, at night what Office-Iso
- * has for the same things.
+ * The plan's own colours (plan P3.11): by day those of the Floor artboard. That has no night, so there
+ * they are what Office-Iso has for the same things. Values marked "derived" are in no drawing and need
+ * a design review, as in `tokens.css`.
  */
 export interface PlanPalette {
   /** Floor and its grid, outer walls, glass with its pane, and the office door with its way. */
@@ -335,7 +336,7 @@ const PLAN_NIGHT: Readonly<PlanPalette> = {
   ceo: NIGHT_PALETTE.ceoFloor,
   library: NIGHT_PALETTE.rug2,
   board: NIGHT_PALETTE.glassF,
-  boardEdge: 'rgba(140,175,240,0.20)',
+  boardEdge: 'rgba(140,175,240,0.20)', // derived
   zone: NIGHT_PALETTE.rug,
   wing: NIGHT_PALETTE.ghost,
   wingEdge: NIGHT_PALETTE.dash,
@@ -359,6 +360,7 @@ const PLAN_NIGHT: Readonly<PlanPalette> = {
   columns: [
     ['#BDB8AC', '#2B303D', '#3C4459'],
     ['#BDB8AC', '#2B303D', '#3C4459'],
+    // Their edges are derived: 45 % of the head over the card.
     ['#E3A008', '#4A3B12', '#8F680E'],
     ['#5374DF', '#24305E', '#394F98'],
     ['#D63030', '#4A2023', '#892729'],
@@ -435,9 +437,7 @@ export function opaqueOn(css: string, ground: string, opacity = 1): string {
   return toCss([16, 8, 0].map((shift) => ((hex >> shift) & 255) * share + ((under >> shift) & 255) * (1 - share)));
 }
 
-/**
- * A saturated shirt colour from the identity tint (Office-Iso: "a saturated version of the tint").
- */
+/** The colour of somebody's shirt (plan §1.5: "a saturated version of the person's identity tint"). */
 export function shirtColour(tint: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(tint.trim());
   if (!m) return '#6F8FE6';

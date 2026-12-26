@@ -4,7 +4,8 @@
 
 import { deskOrder, type OfficeData, type WalkInfo } from '../data/state';
 import type { Agent, Consult, Hotspot, HotspotKind } from '../protocol';
-import { agentActivity, agentName, shortRole, stateLabel, visibleState } from '../stores/selectors';
+import { agentActivity, agentName, openBlockers, shortRole, stateLabel, visibleState } from '../stores/selectors';
+import { boxAt, nearestFree, type Box, type Size } from './boxes';
 import type { Camera } from './camera';
 import type { DeskModel, FloorModel, PersonModel } from './floorModel';
 import { SITS_BACK, whereabouts } from './hitTest';
@@ -48,9 +49,13 @@ export function labelSize(level: NameLevel, fitZoom: number): number {
   return 1 / (level === 'tag' ? TOKENS_BELOW : DOTS_BELOW);
 }
 
-/** How high heads reach above the floor in Office-Iso, and how far above them a name hangs. */
+/**
+ * How high heads reach above the floor in Office-Iso, how large they are at most, and how far above
+ * them a name hangs.
+ */
 const SEATED_HEAD = 86;
 const STANDING_HEAD = 100;
+const HEAD: Size = [20, 24];
 const NAME_GAP = 2;
 
 /** The top of somebody's head, wherever they are right now. */
@@ -61,6 +66,9 @@ export function headOf(person: Pick<PersonModel, 'at' | 'desk'>, walker: Walker 
 
 /** The middle of a name's lower edge. */
 export const nameAt = ([x, y]: Pt): Pt => [x, y - NAME_GAP];
+
+/** What nothing else may hide of somebody: their name, if it is so large, and their head. */
+export const nameBoxes = (_: Pick<PersonModel, 'desk'>, head: Pt, px: number, size: Size): Box[] => [boxAt(nameAt(head), size, px, 0.5, 1), boxAt(head, HEAD, 1, 0.5, 0)];
 
 /** The middle of the chip on an open desk. */
 export const hireAt = ({ x, y }: Pick<DeskModel, 'x' | 'y'>): Pt => project(x + 1, y + 0.5, 40);
@@ -87,15 +95,28 @@ export const spotsOf = (hotspots: readonly Hotspot[]): Spot[] => hotspots.filter
  * CSS px per world px, they would touch: then each makes room for the other.
  */
 export const CHIPS_TOUCH_BELOW = 0.7;
+const ASIDE: Partial<Record<SpotKind, number>> = { SPRINT_BOARD: 0.95, SANDBOX: 0.1 };
 
-/** The middle of a spot's chip. */
+/** Where the chip of a spot hangs: that point is in its middle, unless it makes room. */
 export function spotAt({ kind, x, y }: Pick<Spot, 'kind' | 'x' | 'y'>): Pt {
   const [dx, dy, z] = CHIP_AT[kind];
   return project(x + dx, y + dy, z);
 }
 
+/** Half as high as a chip is, in CSS px. */
+const CHIP_HALF = 12;
+/** The lower edge of that chip, if a CSS px of it is `px` world px. */
+export function chipFoot(spot: Pick<Spot, 'kind' | 'x' | 'y'>, px: number): Pt {
+  const [x, y] = spotAt(spot);
+  return [x, y + CHIP_HALF * px];
+}
+
+/** How far across its chip that point is, 0 … 1. */
+export const spotAcross = (kind: SpotKind, tight: boolean): number => (tight ? ASIDE[kind] : undefined) ?? 0.5;
+
 export function spotLabel({ kind, label }: Pick<Spot, 'kind' | 'label'>, { runners_busy, runners_max }: OfficeData['sandbox']): string {
-  return kind === 'SANDBOX' ? `Sandbox · ${runners_busy} of ${runners_max} busy` : label;
+  if (kind !== 'SANDBOX') return label;
+  return runners_busy > 0 ? `Sandbox · ${runners_busy} of ${runners_max} busy` : 'Sandbox · idle';
 }
 
 /**
@@ -166,10 +187,36 @@ export function nameDetails(d: OfficeData, a: Agent, now: number): string {
   return `, ${shortRole(a)}, ${stateLabel(visibleState(a))}. ${agentActivity(d, a, now)}. Show in the inspector`;
 }
 
+/** What the sign over the desk of somebody who is stuck says, and a click on it does. */
+export function stuckText(d: OfficeData, a: Agent): string {
+  const task = a.current_task_id ? d.tasks[a.current_task_id] : undefined;
+  return `${a.name} is stuck${task ? ` on ${task.key}` : ''}. Open alerts`;
+}
+
+/** Whom or what somebody waits for: a colleague, or a place of the office. */
+type Awaited = { readonly agentId: string } | { readonly place: SpotKind };
+
 /**
- * Who is asking whom right now. Whoever asks waits for the answer, so that only the last question of
- * each can be open. Not every question gets an answer: the colleague may fail, or somebody stops
- * whoever asked. No matter, it is over once they stop working, or the turn they asked it in ends.
+ * Where the dotted line of somebody who waits leads (ADR-0004): to whoever has a task that theirs
+ * depends on, to you, or to a free slot for a model. Slots have no place of their own on the floor.
+ * They are a matter of the office's machines, and so of its racks. Null if they do not wait, or if
+ * nobody knows for whom.
+ */
+export function awaitedBy(d: OfficeData, a: Agent): Awaited | null {
+  if (a.state === 'PAUSED_HITL') return { place: 'YOUR_DESK' };
+  if (a.state === 'WAITING_SLOT') return { place: 'SANDBOX' };
+  if (a.state !== 'WAITING_FOR_PEER') return null;
+  // Whoever is at no task yet waits until they can begin the next one of theirs.
+  const own = Object.values(d.tasks).filter((t) => (a.current_task_id ? t.id === a.current_task_id : t.assigned_agent_id === a.id && t.status !== 'DONE'));
+  for (const { assigned_agent_id } of own.flatMap((t) => openBlockers(d, t))) if (assigned_agent_id && assigned_agent_id !== a.id) return { agentId: assigned_agent_id };
+  return null;
+}
+
+/**
+ * Who is asking whom right now, in the order they asked. Whoever asks waits for the answer, so that
+ * only the last question of each can be open. Not every question gets an answer: the colleague may
+ * fail, or somebody stops whoever asked. No matter, it is over once they stop working, or the turn
+ * they asked it in ends.
  */
 export function openConsults(d: OfficeData, people: ReadonlyMap<string, PersonModel>): Consult[] {
   const last = new Map<string, Consult>();
@@ -177,63 +224,59 @@ export function openConsults(d: OfficeData, people: ReadonlyMap<string, PersonMo
     const other = last.get(c.from_agent_id);
     if (!other || other.asked_at <= c.asked_at) last.set(c.from_agent_id, c);
   }
-  return [...last.values()].filter((c) => {
+  const open = [...last.values()].filter((c) => {
     const state = people.get(c.from_agent_id)?.state;
     const turn = d.turns[c.from_agent_id];
     const over = turn && Math.max(turn.started_at, turn.ended_at ?? 0) > c.asked_at;
     return c.answered_at === null && !over && (state === 'working' || state === 'waiting') && people.has(c.to_agent_id);
   });
+  return open.sort((a, b) => a.asked_at - b.asked_at);
 }
 
 export function consultText(d: OfficeData, c: Consult): string {
   return `${agentName(d, c.from_agent_id)} asked ${agentName(d, c.to_agent_id)}: ${c.question}`;
 }
 
-/** What a name covers of the floor. */
-export type Box = readonly [left: number, top: number, right: number, bottom: number];
-
-/** So many CSS px. */
-export type Size = readonly [width: number, height: number];
-
-/** The name over `head`, if it is so large. A CSS px is `px` world px. */
-export function nameBoxes(_: Pick<PersonModel, 'desk'>, head: Pt, px: number, [width, height]: Size): Box[] {
-  const [x, y] = nameAt(head);
-  return [[x - (width * px) / 2, y - height * px, x + (width * px) / 2, y]];
-}
-
 /** How far down the floor the bubble between two heads belongs: over the higher one. */
 export const levelOf = (from: Pt, to: Pt): number => Math.min(from[1], to[1]);
 
-/** Around the middle of a question's bubble, in CSS px: its sign, and the bubble without its rim. */
-const SIGN = 6;
-const BUBBLE = 9;
-
 /**
- * How far up a bubble has to go so that no name hides it. Names lie over it, and as they say what
- * people are doing they are wider than in the drawing. One may cover the bubble's edge: only if it
- * covers the sign, the bubble moves up to the next gap that has room for it. From the lowest name to
- * the highest, each is passed at most once.
+ * What the bubble of a question needs, in CSS px. Its button is as large as those have to be (WCAG
+ * 2.5.8), and there is a gap of 1 px around it.
  */
-function liftOver([x, y]: Pt, names: readonly Box[], px: number): number {
-  const meets = ([left, top, right, bottom]: Box, at: number, room: number) => left < x + room && right > x - room && top < at + room && bottom > at - room;
-  if (!names.some((name) => meets(name, y, SIGN * px))) return 0;
-  let at = y;
-  for (const name of [...names].sort((a, b) => b[3] - a[3])) if (meets(name, at, BUBBLE * px)) at = name[1] - BUBBLE * px;
-  return y - at;
+const BUBBLE: Size = [26, 26];
+/** How far the point that pulls a line up is over the level of the two heads that it joins. */
+const PULL = 30;
+
+const round = (v: number) => +v.toFixed(1);
+const curve = ([x, y]: Pt, pull: Pt, end: Pt) => `M${round(x)} ${round(y)}Q${pull.map(round).join(' ')} ${end.map(round).join(' ')}`;
+/** Where a line begins or ends at a head. */
+const crown = ([x, y]: Pt): Pt => [x, y + 4];
+
+/** The line from one head to another, over `level`. */
+export const lineToHead = (from: Pt, to: Pt, level: number): string => curve(crown(from), [(from[0] + to[0]) / 2, level - PULL], crown(to));
+
+/** The line from a head to a place of the office, which it reaches from below. */
+export const lineToPlace = (from: Pt, to: Pt): string => curve(crown(from), [to[0], (from[1] + to[1]) / 2], to);
+
+/** How an open question is drawn: its dotted line, the middle of its bubble and what that needs. */
+export interface ConsultLine {
+  readonly path: string;
+  readonly bubble: Pt;
+  readonly box: Box;
 }
 
 /**
- * The dotted line between two heads, and the middle of its bubble over `level`: as low as the
- * drawing has it, or as high as the names around it need it. `px` is a CSS px of the bubble in world
- * px.
+ * The line between two heads and the bubble on it, over `level`. Names say what people are doing, so
+ * that they are wider than in the drawing: where something is `taken`, the bubble is beside the place
+ * it has there, as near as it gets. `px` is a CSS px of the bubble in world px.
  */
-export function consultLine(from: Pt, to: Pt, level: number, names: readonly Box[] = [], px = 1): { path: string; bubble: Pt } {
-  const [x, top] = [(from[0] + to[0]) / 2, level];
-  const lift = liftOver([x, top - 14], names, px);
-  const round = (v: number) => +v.toFixed(1);
-  // A curve goes half as far up as the point that pulls it.
-  const path = `M${round(from[0])} ${round(from[1] + 4)}Q${round(x)} ${round(top - 30 - 2 * lift)} ${round(to[0])} ${round(to[1] + 4)}`;
-  return { path, bubble: [x, top - 14 - lift] };
+export function consultLine(from: Pt, to: Pt, level: number, taken: readonly Box[] = [], px = 1): ConsultLine {
+  const [x, y] = [(from[0] + to[0]) / 2, level - 14];
+  const bubble = nearestFree([x, y], [BUBBLE[0] * px, BUBBLE[1] * px], taken);
+  // The middle of a curve goes half as far as the point that pulls it.
+  const pull: Pt = [2 * bubble[0] - x, 2 * bubble[1] - y - PULL + 14];
+  return { path: curve(crown(from), pull, crown(to)), bubble, box: boxAt(bubble, BUBBLE, px) };
 }
 
 /** What the floor shows, in one line, for whoever does not see it. */

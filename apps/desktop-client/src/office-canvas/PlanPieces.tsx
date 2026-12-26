@@ -2,7 +2,7 @@
 // on the Floor artboard. The buttons around them are those of `OverlayLayer`, in the plan as in the
 // room, so that the focus stays where it is when one takes the place of the other.
 
-import { onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { onCleanup, onMount, Show } from 'solid-js';
 import { StatusGlyph } from '../components/product/Agent';
 import type { VisibleState } from '../design/status';
 import { initial } from '../lib/format';
@@ -19,7 +19,7 @@ export function Token(props: { agent: Agent; state: VisibleState; text: NameText
     <>
       <span class="floor-token__face" aria-hidden="true">
         <span class="floor-token__ring">
-          <span class="floor-token__disc" style={{ background: props.agent.avatar_tint, color: tintInk(props.agent.avatar_tint) }}>
+          <span class="floor-token__disc" style={{ 'background-color': props.agent.avatar_tint, color: tintInk(props.agent.avatar_tint) }}>
             {initial(props.agent.name)}
           </span>
         </span>
@@ -66,8 +66,8 @@ export function EmptySeat(props: { name: string | null; place: string; ref: (el:
   );
 }
 
-/** You, at your own desk. */
-export function You(props: { children: JSX.Element }) {
+/** You, at your own desk. A click leads to that: `place` says so to whoever does not see it. */
+export function You(props: { place: string }) {
   return (
     <>
       <span class="floor-token__face" aria-hidden="true">
@@ -75,7 +75,23 @@ export function You(props: { children: JSX.Element }) {
           <span class="floor-token__disc">You</span>
         </span>
       </span>
-      <span class="floor-token__name">{props.children}</span>
+      <span class="floor-token__name">
+        You<span> CEO</span>
+      </span>
+      <span class="visually-hidden">, {props.place}</span>
     </>
+  );
+}
+
+/** The sign over the desk of somebody who is stuck. */
+export function Lamp(props: { ref: (el: SVGElement) => void }) {
+  return (
+    <svg class="floor-beacon__lamp" viewBox="0 0 34 34" aria-hidden="true" ref={props.ref}>
+      <circle cx="17" cy="17" r="17" />
+      <circle cx="17" cy="17" r="12" />
+      <svg x="10" y="10" width="14" height="14" viewBox="0 0 12 12">
+        <path d="M6 2.8V6.8M6 9h.01" />
+      </svg>
+    </svg>
   );
 }

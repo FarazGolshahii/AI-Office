@@ -4,9 +4,11 @@
 
 import type { OfficeData } from '../data/state';
 import type { Agent } from '../protocol';
+import type { Box, Size } from './boxes';
 import type { DeskModel, FloorPerspective, PersonModel } from './floorModel';
 import { deskTarget, personTarget, type Targets } from './hitTest';
 import {
+  chipFoot,
   CHIPS_TOUCH_BELOW,
   headOf,
   hireAt,
@@ -15,15 +17,13 @@ import {
   nameBoxes,
   nameText,
   spotAt,
-  type Box,
   type Errand,
   type NameLevel,
   type NameText,
-  type Size,
   type Spot,
 } from './overlayModel';
 import type { Walker } from './pathfinding/walker';
-import { PLAN, planBounds, planDeskTarget, planHireAt, planPersonTarget, planSpotAt, planText, presence, tokenAt, tokenBoxes, WORDS_FROM } from './planView';
+import { PLAN, planBounds, planDeskTarget, planHireAt, planLineEnd, planPersonTarget, planSpotAt, planText, presence, tokenAt, tokenBoxes, WORDS_FROM } from './planView';
 import { floorBounds, ISOMETRIC, type Bounds, type Projection, type Pt } from './projection';
 
 /** Where everything is in the picture, in world px, and what names say. */
@@ -37,7 +37,10 @@ export interface Perspective extends Targets {
   nameAt(head: Pt): Pt;
   /** How much of it there is to see while somebody fades from one place to another. */
   presence(walker: Walker | undefined): number;
-  /** What it covers, if its text is so large. A CSS px is `px` world px. */
+  /**
+   * What nothing else may hide of whoever has their head there: that, and their name, if its text is
+   * so large. A CSS px is `px` world px.
+   */
   nameBoxes(person: Pick<PersonModel, 'desk'>, head: Pt, px: number, size: Size, level: NameLevel): Box[];
   nameText(d: OfficeData, a: Agent, selected: boolean, errand: Errand): NameText;
   /** How far down the bubble of a question between two heads belongs. */
@@ -45,6 +48,8 @@ export interface Perspective extends Targets {
   /** Where chips belong. */
   hireAt(desk: Pick<DeskModel, 'x' | 'y'>): Pt;
   spotAt(spot: Pick<Spot, 'kind' | 'x' | 'y'>): Pt;
+  /** Where the line of whoever waits for a place ends, if a CSS px of its chip is `px` world px. */
+  lineEnd(spot: Pick<Spot, 'kind' | 'x' | 'y'>, px: number): Pt;
   /** On a floor smaller than this, in CSS px per world px, chips have to make do with less room. */
   readonly tightBelow: number;
 }
@@ -64,6 +69,7 @@ export const PERSPECTIVES: Readonly<Record<FloorPerspective, Perspective>> = {
     levelOf,
     hireAt,
     spotAt,
+    lineEnd: chipFoot,
     tightBelow: CHIPS_TOUCH_BELOW,
   },
   plan: {
@@ -81,6 +87,7 @@ export const PERSPECTIVES: Readonly<Record<FloorPerspective, Perspective>> = {
     levelOf: (from, to) => (from[1] + to[1]) / 2,
     hireAt: planHireAt,
     spotAt: planSpotAt,
+    lineEnd: planLineEnd,
     tightBelow: WORDS_FROM,
   },
 };

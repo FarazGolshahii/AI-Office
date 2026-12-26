@@ -6,7 +6,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { ZOOM_MAX } from '../../src/office-canvas/camera';
 import { officeScene } from '../../src/office-canvas/fixtures';
-import type { Alert } from '../../src/protocol';
+import type { Alert, ServerEvent } from '../../src/protocol';
 import { frames, goTo, openApp, settle } from '../support/app';
 import { checkA11y } from '../support/axe';
 import { SOFTWARE_GRAPHICS, STILL } from '../support/floor';
@@ -122,6 +122,86 @@ for (const [state, prepare] of [
   });
 }
 
+// Issue #8: "consult lines". The bubble of a question is a button. It has no place of its own in the
+// layout of the floor, so that it has to find one.
+for (const view of ['Isometric', 'Plan'] as const) {
+  test(`questions hide nothing and nothing hides them, whoever asks whom: ${view.toLowerCase()} view`, async ({ page }) => {
+    const { agents, ...rest } = atWork();
+    const people = Object.values(agents);
+    // Only somebody who works has an open question.
+    office.restart({ ...rest, alerts: {}, agents: Object.fromEntries(people.map((agent) => [agent.id, { ...agent, state: 'CODING' as const }])) });
+    await open(page);
+    await lookAt(page, view);
+    // Everybody asks somebody at the same time. After so many rounds everybody has asked everybody.
+    for (let round = 1; round < people.length; round++) {
+      const asks = people.map((from, i): ServerEvent => {
+        const to = people[(i + round) % people.length];
+        const what = { id: `cns_${round}_${i}`, project_id: '', from_agent_id: from.id, to_agent_id: to.id, task_id: null, question: `round ${round}?` };
+        return { type: 'ConsultStarted', consult: { ...what, answer: null, asked_at: STILL + round, answered_at: null, cost_usd: 0 } };
+      });
+      office.send(asks);
+      await expect(named(page, new RegExp(`: round ${round}\\?$`))).toHaveCount(people.length);
+      await drawn(page);
+      const hidden = await page.locator('.floor-overlay').evaluate((layer) => {
+        const boxOf = (el: Element) => el.getBoundingClientRect();
+        const stage = boxOf(layer.closest('.stage')!);
+        const things = [...layer.querySelectorAll('button, .floor-token__name, .floor-queue, .floor-wing')].filter((el) => boxOf(el).width > 2);
+        return [...layer.querySelectorAll('.floor-question')].flatMap((question) => {
+          const q = boxOf(question);
+          const over = things.filter((thing) => {
+            const t = boxOf(thing);
+            return thing !== question && Math.min(q.right, t.right) - Math.max(q.left, t.left) > 0.1 && Math.min(q.bottom, t.bottom) - Math.max(q.top, t.top) > 0.1;
+          });
+          const inside = q.left >= stage.left && q.right <= stage.right && q.top >= stage.top && q.bottom <= stage.bottom;
+          const what = question.getAttribute('aria-label');
+          return [...over.map((thing) => `${what} / ${thing.textContent}`), ...(inside ? [] : [`${what} is off the stage`])];
+        });
+      });
+      expect(hidden).toEqual([]);
+    }
+  });
+}
+
+/** How far from what it leads to the line of whoever waits ends, in px. */
+async function missedBy(page: Page, who: RegExp, goal: RegExp): Promise<number> {
+  const [x, y] = await named(page, who).evaluate((name) => {
+    const path = name.closest('.floor-person')!.nextElementSibling!.querySelector('path')!;
+    const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!);
+    return [end.x, end.y];
+  });
+  const box = (await named(page, goal).boundingBox())!;
+  return Math.max(box.x - x, x - box.x - box.width, box.y - y, y - box.y - box.height, 0);
+}
+
+// ADR-0004: "The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague,
+// a slot or you)." On a small floor names and chips are larger next to it, and some move aside.
+for (const view of ['Isometric', 'Plan'] as const) {
+  test(`the line of whoever waits leads to what they wait for on every floor: ${view.toLowerCase()} view`, async ({ page }) => {
+    /** Kai waits for you, Omar for a slot and Sara for Ravi. */
+    const waiting = (staff: number) => {
+      const { agents, ...rest } = officeScene('live', staff, STILL);
+      return { ...rest, agents: { ...agents, kai: { ...agents.kai, state: 'PAUSED_HITL' as const }, omar: { ...agents.omar, state: 'WAITING_SLOT' as const } } };
+    };
+    office.restart(waiting(8));
+    await open(page);
+    await lookAt(page, view);
+    for (const staff of [8, 16, 24, 32]) {
+      office.restart(waiting(staff));
+      // Sam has no desk.
+      await expect(page.locator('.floor-person')).toHaveCount(staff + 1);
+      await drawn(page);
+      for (const [who, goal, near] of [
+        [/^Kai/, /^You/, 1],
+        [/^Omar/, /^Sandbox/, 1],
+        // Heads are a little below their names.
+        [/^Sara/, /^Ravi.*, Backend, /, 6],
+      ] as const) {
+        expect(await missedBy(page, who, goal), `${who} of ${staff}`).toBeLessThan(near);
+      }
+    }
+  });
+}
+
 // ---------------------------------------------------------------- What one can do
 
 test('people are picked by their name and by what is drawn below it, and the side panel shows them', async ({ page }) => {
@@ -131,7 +211,8 @@ test('people are picked by their name and by what is drawn below it, and the sid
   await named(page, /^Omar/).click();
   await expect(named(page, /^Omar/)).toHaveAttribute('aria-pressed', 'true');
   await expect(inspector(page)).toContainText('Omar');
-  await clickBelow(page, named(page, /^Lena/), 40);
+  // Her head: Mia's name hides some of the rest.
+  await clickBelow(page, named(page, /^Lena/), 16);
   await expect(named(page, /^Lena/)).toHaveAttribute('aria-pressed', 'true');
   await expect(named(page, /^Omar/)).toHaveAttribute('aria-pressed', 'false');
   await expect(inspector(page)).toContainText('Lena');
@@ -165,6 +246,21 @@ for (const [place, route] of [
     await expect(page).toHaveURL((url) => url.hash === `#${route}`);
   });
 }
+
+// The Floor artboard has "Ravi is stuck on TSK-108. Open alerts" over his desk.
+test('the sign over a desk that needs you leads to what is wrong there', async ({ page }) => {
+  await open(page);
+  await expect(named(page, /is stuck on/)).toHaveCount(0);
+  await lookAt(page, 'Plan');
+  const sign = named(page, 'Ravi is stuck on TSK-11. Open alerts');
+  await sign.click();
+  await expect(page).toHaveURL((url) => url.hash === '#/office?panel=alerts&alert=alr_1');
+  const alerts = page.getByRole('dialog', { name: 'Alerts and approvals' });
+  await expect(alerts).toContainText(STUCK.title);
+  await page.keyboard.press('Escape');
+  await expect(alerts).toHaveCount(0);
+  await expect(sign).toBeFocused();
+});
 
 test('the zoom buttons go from the whole floor to 125 % and back, and say where that ends', async ({ page }) => {
   await open(page);
@@ -230,8 +326,10 @@ for (const view of ['Isometric', 'Plan'] as const) {
       await page.getByRole('button', { name: 'Isometric view' }).focus();
       const hidden: string[] = [];
       const names = await named(page, /./).count();
+      // Everybody, two open desks and five places, and in the plan the sign over Ravi's desk.
+      const onFloor = 8 + 2 + 5 + (view === 'Plan' ? 1 : 0);
       // Backwards through everything on the floor: it comes before the buttons.
-      for (let i = 0; i < 8 + 2 + 5; i++) {
+      for (let i = 0; i < onFloor; i++) {
         await page.keyboard.press('Shift+Tab');
         await frames(page);
         const found = await page.evaluate(() => {
@@ -249,7 +347,7 @@ for (const view of ['Isometric', 'Plan'] as const) {
       }
       expect(hidden).toEqual([]);
       // What is on the floor, two buttons each for the view, the light and the zoom, and the alert.
-      expect(names).toBe(8 + 2 + 5 + 7);
+      expect(names).toBe(onFloor + 7);
     });
   }
 }

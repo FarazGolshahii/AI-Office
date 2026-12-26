@@ -66,6 +66,8 @@ export interface FloorView {
   stopWalks(): void;
   /** Somebody who is on their way. Everybody else is at their own place. */
   walker(agentId: string): Walker | undefined;
+  /** How bright the beacon of somebody who is stuck is in the last frame, 0 … 1. */
+  beacon(agentId: string): number;
   /** Moves the camera, and draws if that changed anything. Passes on what the camera answered. */
   look(move: (camera: Camera) => boolean): boolean;
   /** Gives everything back. Calls after it do nothing. */
@@ -202,6 +204,10 @@ class Floor implements FloorView {
     return this.people.walker(agentId);
   }
 
+  beacon(agentId: string): number {
+    return this.signals.beacon(agentId);
+  }
+
   look(move: (camera: Camera) => boolean): boolean {
     if (this.over || !move(this.camera)) return false;
     this.redraw();
@@ -269,9 +275,11 @@ class Floor implements FloorView {
       this.scene.prints.setScale(this.camera.scale * this.density);
       this.telemetry?.look(this.people);
     } else {
-      // Nothing pulses in the plan. Whoever walks is moved by whoever hears of this frame.
-      this.still = this.due = this.people.pass(time);
-      changed = this.plan.update(this.people.walkers) || changed;
+      // Nothing pulses in the plan. Beacons blink and people walk in it, but not on the canvas: that is
+      // for whoever hears of this frame.
+      this.still = this.people.pass(time);
+      this.due = Math.min(this.signals.blink(time), this.still);
+      changed = this.plan.update(this.people.walkers, (desk) => this.people.arrived(desk)) || changed;
     }
     this.telemetry?.follow(this.people.walkers, time);
     this.world.position.set(this.camera.x, this.camera.y);

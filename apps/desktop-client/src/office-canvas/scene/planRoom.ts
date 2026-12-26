@@ -1,6 +1,8 @@
 // The office from above without its people (plan P3.11): floor, walls, zones, furniture and desks in
-// the shapes of the Floor artboard, standing where the office's own floor plan puts them. They are
-// plain drawings in world px: nothing has to be baked before the plan can be shown.
+// the shapes of the Floor artboard, standing where the office's own floor plan puts them. What that
+// does not have is not drawn: the band of a corridor, stools, or the arm of your desk, which would
+// stand where people walk. They are plain drawings in world px: nothing has to be baked before the
+// plan can be shown.
 
 import type { Graphics } from 'pixi.js';
 import { BOARD_COLUMNS } from '../../design/status';
@@ -66,11 +68,11 @@ function plate(g: Graphics, [x, y, w, h]: Rect, r: number, css: string, edge: st
   outlined(g, turned(rounded([x + 0.5, y + 0.5, w - 1, h - 1], r - 0.5), at, turn), edge, 1);
 }
 
+/** How thick a dashed line is. */
+const DASHED = 1.5;
+
 /** The dashed edge of something that is not there yet. */
-function dashed(g: Graphics, outline: Outline, css: string, edge: string, dash: Pt): void {
-  fill(g, [outline], css);
-  lines(g, dashes([...outline, outline[0]], ...dash), edge, 1.5);
-}
+const dashed = (g: Graphics, outline: Outline, edge: string, dash: Pt): void => lines(g, dashes([...outline, outline[0]], ...dash), edge, DASHED);
 
 /** The top of a desk, on its shadow. */
 function top(g: Graphics, [x, y, w, h]: Rect, css: string, edge: string, shadow: string): void {
@@ -202,7 +204,7 @@ function door(g: Graphics, furniture: readonly Furniture[], C: Colours): void {
   if (!front || !side) return;
   const [x, y] = project(side.x + side.w, front.y + front.h / 2);
   const width = front.x * TILE - x;
-  lines(g, dashes(arc([x, y], width, 4, 3), 3, 3), C.door, 1.5);
+  lines(g, dashes(arc([x, y], width, 4, 3), 3, 3), C.door, DASHED);
   lines(g, [[[x, y], [x, y - width]]], C.wall, 3);
 }
 
@@ -220,7 +222,11 @@ export function drawRoom(g: Graphics, layout: FloorLayout, mode: FloorMode): voi
   lines(g, grid, opaqueOn(C.grid, C.floor), 1);
   for (const zone of layout.zones) ZONES[zone.kind]?.(g, area(zone), C);
   const next = wingToCome(layout);
-  if (next) dashed(g, rounded([next.x, next.y, next.w, next.h], 12), C.wing, C.wingEdge, [6, 6]);
+  if (next) {
+    const wing = rounded([next.x, next.y, next.w, next.h], 12);
+    fill(g, [wing], C.wing);
+    dashed(g, wing, C.wingEdge, [6, 6]);
+  }
   door(g, layout.furniture, C);
   for (const f of layout.furniture) FURNITURE[f.kind]?.(g, area(f), C, f);
 }
@@ -240,24 +246,19 @@ export function drawWork(g: Graphics, layout: FloorLayout, counts: BoardCounts, 
   racks.forEach(([x, y, w, h], i) => oval(g, [x + w - 12, y + h - 10], [3.5, 3.5], i < runnersBusy ? LED_BUSY : LED_IDLE));
 }
 
-/** The sign over a desk that needs you. */
-function beacon(g: Graphics, [x, y]: Pt, css: string, C: Colours): void {
-  oval(g, [x, y], [17, 17], css, 0.16);
-  oval(g, [x, y], [13, 13], C.desk);
-  oval(g, [x, y], [11, 11], css);
-  lines(g, [[[x, y - 3.7], [x, y + 0.9]]], '#FFFFFF', 2.1);
-  oval(g, [x, y + 3.5], [1.05, 1.05], '#FFFFFF');
-}
-
 /**
  * A desk with its upper left corner at (0, 0): somebody's, with whatever is on it, or the outline of
- * one that nobody works at, and of its chair.
+ * one that nobody works at, and of its chair. The sign over a desk that needs you is not in here:
+ * one can press it, so it is a button.
  */
 export function drawDesk(g: Graphics, { x, y, seat, state, papers }: Omit<DeskModel, 'id'>, mode: FloorMode): void {
   const C = getPlanPalette(mode);
   if (state === null) {
-    dashed(g, rounded(DESK, 6), C.open, C.openEdge, [5, 5]);
-    dashed(g, arc(project(seat.x - x, seat.y - y), CHAIR / 2, 0, 4).slice(1), C.open, C.openEdge, [5, 5]);
+    fill(g, [rounded(DESK, 6)], C.open);
+    // Both borders are inside of what they are around, as in CSS.
+    const [, , w, h] = DESK;
+    dashed(g, rounded([DASHED / 2, DASHED / 2, w - DASHED, h - DASHED], 6 - DASHED / 2), C.openEdge, [5, 5]);
+    dashed(g, arc(project(seat.x - x, seat.y - y), (CHAIR - DASHED) / 2, 0, 4).slice(1), C.openEdge, [5, 5]);
     return;
   }
   const { ring, scr } = getStateColors(mode)[state];
@@ -265,13 +266,13 @@ export function drawDesk(g: Graphics, { x, y, seat, state, papers }: Omit<DeskMo
   // Everything by itself, as if the desk were one picture: nothing shows through what lies on it.
   const there = (css: string) => (on ? css : opaqueOn(css, C.floor, DIM));
   top(g, DESK, there(C.desk), there(C.deskEdge), C.shadow);
-  monitor(g, [35, 5, 56, 9], there(C.monitor), on ? scr : there(C.off), on ? ring : null);
-  plate(g, [45, 44, 36, 10], 2, there(C.key), there(C.keyEdge));
+  // The artboard counts from inside of the desk's border.
+  monitor(g, [36, 6, 56, 9], there(C.monitor), on ? scr : there(C.off), on ? ring : null);
+  plate(g, [46, 45, 36, 10], 2, there(C.key), there(C.keyEdge));
   if (papers > 0) {
-    plate(g, [10, 28, 15, 19], 2, there(C.paper), there(C.paperEdge), -9);
-    plate(g, [13, 30, 15, 19], 2, there(C.paper), there(C.paperEdge));
+    plate(g, [11, 29, 15, 19], 2, there(C.paper), there(C.paperEdge), -9);
+    plate(g, [14, 31, 15, 19], 2, there(C.paper), there(C.paperEdge));
   }
-  if (state === 'error') beacon(g, [DESK[2] - 4, 4], ring, C);
 }
 
 /** The way of somebody who brings a colleague something: dots from their seat, and a chevron. */

@@ -55,8 +55,8 @@ export class DynamicScene {
   private readonly walks: WalkController;
   /** Whoever was dismissed on their way. They fade where they are. */
   private readonly leaving = new Map<string, Traveller>();
-  /** Desks that are coming in, and since when. */
-  private readonly entries = new Map<string, number>();
+  /** Desks that are coming in: since when, and how much of each is there. */
+  private readonly entries = new Map<string, { readonly since: number; share: number }>();
   /** Travellers who are back. The next one to set out takes over from them. */
   private readonly spare: Traveller[] = [];
   private mode: FloorMode = 'day';
@@ -98,7 +98,7 @@ export class DynamicScene {
     for (const [id, place] of this.workplaces) if (!desks.some((desk) => desk.id === id)) this.clear(id, place);
 
     for (const id of change?.freed ?? []) this.entries.delete(id);
-    for (const { desk, hired } of people) if (desk !== null && change?.taken.includes(desk) && justHired(hired, now)) this.entries.set(desk, now);
+    for (const { desk, hired } of people) if (desk !== null && change?.taken.includes(desk) && justHired(hired, now)) this.entries.set(desk, { since: now, share: 0 });
     if (reducedMotion) this.finishEntries();
 
     this.walks.setReducedMotion(reducedMotion, now);
@@ -170,21 +170,28 @@ export class DynamicScene {
   }
 
   /**
-   * Has everyone who walks go on, without showing it: what the plan needs of this scene. Gives when
-   * somebody is somewhere else next.
+   * Has everyone who walks and every desk that comes in go on, without showing people: what the plan
+   * needs of this scene. Gives when somebody or something looks different next.
    */
   pass(now: number): number {
-    return this.walks.update(now);
+    const due = this.walks.update(now);
+    for (const desk of this.entries.keys()) this.enter(desk, now);
+    return this.entries.size > 0 ? now : due;
+  }
+
+  /** How much of a desk is there, 0 … 1. That is all of it, unless it is coming in. */
+  arrived(desk: string): number {
+    return this.entries.get(desk)?.share ?? 1;
   }
 
   /** Shows as much of a desk that is coming in as there is by now. Gives how much that is. */
   private enter(desk: string | null, now: number): number {
-    const since = desk === null ? undefined : this.entries.get(desk);
-    if (desk === null || since === undefined) return 1;
-    const share = entryAt(now - since);
-    this.workplace(desk).enter(share);
-    if (share === 1) this.entries.delete(desk);
-    return share;
+    const entry = desk === null ? undefined : this.entries.get(desk);
+    if (desk === null || !entry) return 1;
+    entry.share = entryAt(now - entry.since);
+    this.workplace(desk).enter(entry.share);
+    if (entry.share === 1) this.entries.delete(desk);
+    return entry.share;
   }
 
   private finishEntries(): void {

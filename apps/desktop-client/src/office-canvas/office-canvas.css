@@ -69,6 +69,13 @@
   font: 600 12px/1 var(--font-ui);
 }
 :root[data-theme='night'] .floor-overlay {
+  /* The floor has Office-Iso's colours, as the halos on the canvas do (ADR-0021): these are the same by
+     day and at night. */
+  --idle: #2e9b55;
+  --working: #e3a008;
+  --waiting: #ee6a1f;
+  --error: #d63030;
+  --paused: #8b9099;
   --floor-tag-bg: rgba(20, 23, 29, 0.94);
   --floor-tag-border: #3a4152;
   --floor-tag-ink: #eeeef0;
@@ -89,14 +96,11 @@
   display: flex;
   align-items: center;
   width: max-content;
+  height: 24px;
   transform: translate(-50%, -50%) scale(var(--floor-label-scale));
   white-space: nowrap;
-  pointer-events: auto;
-}
-.floor-name,
-.floor-chip {
-  height: 24px;
   cursor: pointer;
+  pointer-events: auto;
 }
 
 /* ---------- Names ---------- */
@@ -117,7 +121,8 @@
 }
 .floor-person:hover,
 .floor-person:focus-within,
-.floor-chip:focus-visible {
+.floor-chip:focus-visible,
+.floor-question:focus-visible {
   z-index: 4;
 }
 
@@ -149,7 +154,7 @@
   }
 }
 .floor-name__bubble {
-  max-width: 120px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ink-muted);
@@ -158,6 +163,21 @@
   line-height: 16px;
 }
 .floor-name__token {
+  display: none;
+}
+/* DS-Layout: "Three slow blinks when an agent needs you, then a steady red halo." A token hides
+   nothing of the beacon on the desk. */
+.floor-name__beacon {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--error);
+  box-shadow: 0 0 0 3px rgba(214, 48, 48, 0.25);
+}
+.floor-overlay:not([data-level='tag']) .floor-name__beacon {
   display: none;
 }
 
@@ -202,7 +222,8 @@
   box-shadow: 0 0 0 2px var(--floor-path);
 }
 
-/* A token or a dot has no room for words. It says the name while the pointer or the focus is on it. */
+/* A token, a dot or a small open desk has no room for words. It says them while the pointer or the
+   focus is on it. */
 .floor-overlay:not([data-level='tag']) :is(.floor-name__text, .floor-chip__word) {
   position: absolute;
   width: 1px;
@@ -213,7 +234,9 @@
 .floor-overlay:not([data-level='tag']) .floor-name__bubble {
   display: none;
 }
-.floor-overlay:not([data-level='tag'], [data-hushed]) .floor-name:is(:hover, :focus-visible) .floor-name__text {
+.floor-overlay:not([data-level='tag'], [data-hushed]) .floor-name:is(:hover, :focus-visible) .floor-name__text,
+.floor-overlay:not([data-level='tag'], [data-hushed]) .floor-chip:is(:hover, :focus-visible) .floor-chip__word,
+.floor-overlay[data-tight]:not([data-hushed]) .floor-open:is(:hover, :focus-visible) .floor-open__word {
   bottom: 100%;
   left: 50%;
   width: max-content;
@@ -239,6 +262,9 @@
   color: var(--floor-chip-ink);
   font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.02em;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 .floor-chip:hover {
   color: var(--ink);
@@ -256,27 +282,26 @@
   padding: 0;
 }
 /* Small, the chips of the board and the sandbox have no room side by side: each steps aside. */
-.floor-overlay[data-view='iso'][data-tight] .floor-chip[data-kind='SPRINT_BOARD'] {
-  transform: translate(-95%, -50%) scale(var(--floor-label-scale));
-  transform-origin: 95% 50%;
-}
-.floor-overlay[data-view='iso'][data-tight] .floor-chip[data-kind='SANDBOX'] {
-  transform: translate(-10%, -50%) scale(var(--floor-label-scale));
-  transform-origin: 10% 50%;
+.floor-overlay[data-view='iso'][data-tight] .floor-chip[data-kind] {
+  transform: translate(calc(-100% * var(--floor-across)), -50%) scale(var(--floor-label-scale));
+  transform-origin: calc(100% * var(--floor-across)) 50%;
 }
 
 .floor-name:focus-visible,
 .floor-chip:focus-visible,
+.floor-question:focus-visible > span,
 .floor-overlay:not([data-level='tag']) .floor-name:focus-visible {
   box-shadow: var(--focus-ring);
 }
 
-/* ---------- Questions ---------- */
+/* ---------- Lines and questions ---------- */
 
 .floor-line {
   position: absolute;
   top: 0;
   left: 0;
+  /* Under everything else in the layer. */
+  z-index: -1;
   width: 1px;
   height: 1px;
   overflow: visible;
@@ -287,9 +312,23 @@
   stroke-dasharray: 2 6;
   opacity: 0.85;
 }
+/* The button is as large as one has to be, and its bubble as large as it is drawn. */
 .floor-question {
   z-index: 1;
   justify-content: center;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.floor-question:focus-visible {
+  box-shadow: none;
+}
+.floor-question > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   width: 22px;
   height: 22px;
   border: 1.5px solid var(--floor-path);

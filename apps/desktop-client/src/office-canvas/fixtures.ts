@@ -197,10 +197,10 @@ const CARDS: Readonly<Record<OfficeScene, readonly number[]>> = {
 };
 /**
  * Whose the first tasks in a column are: what they are at, and what waits for them while the office
- * runs.
+ * runs. Sara cannot begin hers before Ravi's stuck one is done.
  */
 const CURRENT: Partial<Record<TaskStatus, readonly string[]>> = { EXECUTING: ['kai', 'omar'], BLOCKED: ['ravi'] };
-const QUEUED: Partial<Record<TaskStatus, readonly string[]>> = { BACKLOG: ['ravi', 'ravi', 'omar'], READY: ['ravi', 'kai'] };
+const QUEUED: Partial<Record<TaskStatus, readonly string[]>> = { BACKLOG: ['ravi', 'ravi', 'omar', 'sara'], READY: ['ravi', 'kai'] };
 
 /**
  * The few words over somebody's head, as the engine writes them. `stuck` is the task that holds
@@ -279,11 +279,13 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0, 
       created_at: hired ?? now - HERE_MS + TEAM.length + i,
     };
   });
-  const stuck = tasks.find((t) => t.status === 'BLOCKED')?.key ?? '';
+  const stuck = tasks.find((t) => t.status === 'BLOCKED');
+  const hers = tasks.find((t) => t.assigned_agent_id === 'sara');
+  if (stuck && hers) hers.depends_on = [stuck.id];
   const agents = [...team, ...wings].flatMap(({ member: [id, name, title, role, avatar_tint, avatar_sprite, desk_slot], state, created_at }, i): Agent[] => {
     if (!state) return [];
     const frozen_reason = state !== 'FROZEN' ? null : scene === 'frozen' ? 'BUDGET_CAP' : 'BENCHED';
-    const current = tasks.find((t) => CURRENT[t.status] && t.assigned_agent_id === id);
+    const current = tasks.find((t) => (CURRENT[t.status] || t === hers) && t.assigned_agent_id === id);
     return [
       {
         id,
@@ -305,7 +307,7 @@ export function officeScene(scene: OfficeScene, desks = WING_CAPACITY, now = 0, 
         primary_model: 'deepseek/deepseek-v4',
         fallback_model: null,
         allowed_tools: [],
-        status_bubble: bubbleOf(state, frozen_reason, role, (current ?? tasks[i % tasks.length])?.key ?? '', stuck),
+        status_bubble: bubbleOf(state, frozen_reason, role, (current ?? tasks[i % tasks.length])?.key ?? '', stuck?.key ?? ''),
         created_at,
         dismissed_at: null,
       },

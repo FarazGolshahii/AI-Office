@@ -224,6 +224,27 @@ describe('a new colleague', () => {
     }
   });
 
+  // The plan draws its desks itself, and asks here how much of each is there.
+  it('comes in while nobody sees it as well', () => {
+    const scene = hire();
+    const [desk] = staff([NOW]).people.filter((p) => p.id === 'ben').map((p) => p.desk!);
+    for (let ms = 0; ms < ENTRY_MS; ms += 20) {
+      expect(scene.pass(NOW + ms)).toBe(NOW + ms);
+      expect([scene.arrived(desk), scene.arrived('E1'), scene.arrived('nowhere')]).toEqual([entryAt(ms), 1, 1]);
+    }
+    expect([scene.pass(NOW + ENTRY_MS), scene.arrived(desk)]).toEqual([Infinity, 1]);
+    // Whoever turns to the room on the way finds as much of it.
+    const other = hire();
+    other.pass(NOW + 60);
+    expect(other.update(NOW + 100)).toBe(NOW + 100);
+    expect(fading(other.standing)).toEqual([1 - entryAt(100), entryAt(100), entryAt(100)]);
+    // With reduced motion it is there at once.
+    change(other, staff([NOW]), staff([NOW], { reducedMotion: true }), NOW + 120);
+    expect([other.arrived(desk), other.pass(NOW + 120)]).toEqual([1, Infinity]);
+    scene.update(NOW + ENTRY_MS);
+    expect(wrong(scene)).toEqual([]);
+  });
+
   it('goes on coming in whatever else changes', () => {
     const scene = hire();
     scene.update(NOW + 100);

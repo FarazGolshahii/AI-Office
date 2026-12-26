@@ -12,7 +12,7 @@ import { getFloorPalette, getPlanPalette, getStateColors, opaqueOn, parseColor, 
 import type { Trip } from '../pathfinding/astar';
 import { AVATAR, GRID, planBounds, TILE, wingToCome } from '../planView';
 import type { Pt } from '../projection';
-import { floorArtboard } from '../testing';
+import { floorArtboard, outside } from '../testing';
 import { CARDS_MAX } from './boardWall';
 import { drawing } from './isoBox';
 import { drawDesk, drawRoom, drawRoute, drawWork } from './planRoom';
@@ -84,6 +84,11 @@ const DESKS = [...html.matchAll(/<div style="([^"]*width: 128px; height: 64px[^"
 }));
 /** Lena sits south of her desk, as everybody does in the office. */
 const LENAS = DESKS[2];
+/** Something on a desk. The artboard counts from inside of the desk's border. */
+function onDesk(style: string): Filled[] {
+  const border = parseFloat(cssOf(LENAS.desk).get('border')!);
+  return painted(style).map(({ at: [x, y, ...size], ...rest }) => ({ at: [x + border, y + border, ...size], ...rest }));
+}
 /** Somebody in each state. */
 const EXAMPLES: Record<VisibleState, string> = { idle: 'lena', working: 'mia', waiting: 'sara', error: 'ravi', paused: 'theo' };
 
@@ -104,12 +109,10 @@ describe('a desk in the plan', () => {
       const [hex, alpha] = css.split(' ');
       return { at, r, css: Number(desk) < 1 ? colour(opaqueOn(hex, FLOOR, Number(alpha) * Number(desk))) : css };
     };
-    const [monitor, lit, keys] = LENAS.things.map((style) => painted(style.replace(stateOf('lena').screen, screen)));
+    const [monitor, lit, keys] = LENAS.things.map((style) => onDesk(style.replace(stateOf('lena').screen, screen)));
     // A desk lies at its own place, and so does what is on it.
     const top = painted(LENAS.desk.replace('left: 72px; top: 440px', 'left: 0px; top: 0px'));
-    const [shadow, ...rest] = drawn((g) => drawDesk(g, deskOf(state), 'day'));
-    const beacon = state === 'error' ? 5 : 0;
-    const things = rest.slice(0, rest.length - beacon);
+    const [shadow, ...things] = drawn((g) => drawDesk(g, deskOf(state), 'day'));
     const lights = things.filter((s) => s.opacity === 0.1);
     expect(things.filter((s) => !lights.includes(s)).map((s) => boxOf(s))).toEqual([...top, ...monitor, ...lit, ...keys].map(there));
     // The shadow of 2 px has soft edges in the drawing: this is where it is half as dark.
@@ -121,21 +124,7 @@ describe('a desk in the plan', () => {
     // It falls on the desk and the monitor, and not on the screen that it comes from.
     expect(things.slice(3, 3 + lights.length)).toEqual(lights);
     const [reach] = lights.map((light) => boxOf(light).at);
-    if (reach) expect(reach).toEqual([31, -0.5, 64, 20]);
-  });
-
-  it('has a sign on its corner that whoever works there needs you', () => {
-    const sign = drawn((g) => drawDesk(g, deskOf('error'), 'day')).slice(-5);
-    // Ravi's desk is at (584, 372).
-    const [, x, y, size] = /aria-label="Ravi is stuck[^"]*" style="position: absolute; left: (\d+)px; top: (\d+)px; width: (\d+)px;/.exec(html)!.map(Number);
-    expect(boxOf(sign[0])).toEqual({ at: [x - 584, y - 372, size, size], r: size / 2, css: colour('rgba(214,48,48,0.16)') });
-    const middle = [x - 584 + size / 2, y - 372 + size / 2];
-    expect(html).toMatch(/width: 22px; height: 22px; border-radius: 999px; background: #D63030; box-shadow: 0 0 0 2px #FFFFFF/);
-    expect(sign.slice(1, 3).map((s) => boxOf(s))).toEqual([26, 22].map((d, i) => filled([middle[0] - d / 2, middle[1] - d / 2, d, d], d / 2, ['#FFFFFF', '#D63030'][i])));
-    // "M6 2.8V6.8M6 9h.01", 14 px of 12, 1.8 wide.
-    const at = (v: number) => round(middle[1] + ((v - 6) * 14) / 12);
-    expect(sign[3]).toMatchObject({ kind: 'line', width: 2.1, at: [middle[0], expect.closeTo(at(2.8), 1), middle[0], expect.closeTo(at(6.8), 1)] });
-    expect(sign[4]).toMatchObject({ kind: 'ellipse', at: [middle[0], expect.closeTo(at(9), 1), 1.05, 1.05], colour: 0xffffff });
+    if (reach) expect(reach).toEqual([32, 0.5, 64, 20]);
   });
 
   it('has papers on it while tasks wait: two sheets, however many there are', () => {
@@ -143,28 +132,35 @@ describe('a desk in the plan', () => {
     expect(sheets(0)).toEqual([]);
     expect(sheets(9)).toEqual(sheets(1));
     // Ravi's. In the drawing the monitor is on the other side of the desk: there they lie 18 px higher.
-    const theirs = DESKS[5].things.slice(3, 5).flatMap((style) => painted(style));
+    const theirs = DESKS[5].things.slice(3, 5).flatMap((style) => onDesk(style));
     expect(sheets(1).map((s, i) => boxOf(s, i < 2 ? -9 : 0))).toEqual(theirs.map(({ at: [x, y, ...size], ...rest }) => ({ at: [x, y + 18, ...size], ...rest })));
     expect(DESKS[5].things[3]).toContain('rotate(-9deg)');
     // They lie on the desk, and not on what else is on it.
-    for (const { at } of sheets(1).map((s) => boxOf(s))) expect([at[0] > 0, at[0] + at[2] < 35, at[1] > 14, at[1] + at[3] < 64]).toEqual([true, true, true, true]);
+    for (const { at: [x, y, w, h] } of sheets(1).map((s) => boxOf(s))) expect(outside({ left: [0, x, 36], right: [0, x + w, 36], top: [15, y, 64], bottom: [15, y + h, 64] })).toEqual([]);
   });
 
   it('is the outline of a desk and of a chair while nobody works there', () => {
     const shapes = drawn((g) => drawDesk(g, deskOf(null), 'day'));
     const [desk, chair] = [/style="([^"]*width: 128px; height: 64px[^"]*dashed[^"]*)"/, /style="([^"]*width: 40px; height: 40px[^"]*dashed[^"]*)"/].map((find) => cssOf(find.exec(html)![1]));
-    const fills = shapes.filter((s) => s.kind === 'polygon').map((s) => boxOf(s));
-    expect(fills[0]).toEqual(filled([0, 0, ...px(desk, 'width', 'height')], px(desk, 'border-radius')[0], desk.get('background')!));
-    // The chair is a tile east and 1.55 tiles south of the desk's corner.
-    expect(fills[1].at).toEqual([TILE - 20, 1.55 * TILE - 20, ...px(chair, 'width', 'height')].map(round));
-    const dashes = shapes.filter((s) => s.kind === 'line');
-    expect([...new Set(dashes.map((s) => `${s.width}px dashed ${colour(getPlanPalette('day').openEdge)}`))]).toEqual([`1.5px dashed ${colour('#A8A397')}`]);
+    const [fill, ...dashes] = shapes;
+    const [width, height] = px(desk, 'width', 'height');
+    expect(boxOf(fill)).toEqual(filled([0, 0, width, height], px(desk, 'border-radius')[0], desk.get('background')!));
+    // One can see the floor through the chair.
+    expect([chair.get('background'), dashes.filter((s) => s.kind !== 'line')]).toEqual([undefined, []]);
     expect([desk.get('border'), chair.get('border')]).toEqual(['1.5px dashed #A8A397', '1.5px dashed #A8A397']);
-    expect(shapes).toHaveLength(fills.length + dashes.length);
-    // Dashes all around, and as much line as there is none.
+    expect(new Set(dashes.map((s) => `${s.width} ${s.colour} ${s.opacity}`))).toEqual(new Set([`1.5 ${parseColor('#A8A397').hex} 1`]));
+    // Dashes all around, and as much line as there is none. Both borders are inside of what they are
+    // around: 0.75 px from its edge to their middle.
     const length = (s: Shape) => pointsOf(s).slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - pointsOf(s)[i][0], y - pointsOf(s)[i][1]), 0);
-    const around = 2 * (128 + 64) - 8 * 6 + 2 * Math.PI * 6 + 40 * Math.PI;
-    expect(dashes.reduce((sum, s) => sum + length(s), 0) / around).toBeCloseTo(0.5, 1);
+    const around = (of: Shape[]) => 2 * of.reduce((sum, s) => sum + length(s), 0);
+    const [edge, seat] = [dashes.filter((s) => s.at[1] < height + 1), dashes.filter((s) => s.at[1] > height + 1)];
+    const r = px(desk, 'border-radius')[0] - 0.75;
+    expect(around(edge) / (2 * (width + height - 3 - 4 * r) + 2 * Math.PI * r)).toBeCloseTo(1, 1);
+    expect(edge.flatMap(pointsOf).filter(([x, y]) => Math.abs(Math.max(Math.abs(x - width / 2) - width / 2, Math.abs(y - height / 2) - height / 2) + 0.75) > 1e-6 && (Math.min(x, width - x) > 6 || Math.min(y, height - y) > 6))).toEqual([]);
+    // The chair is a tile east and 1.55 tiles south of the desk's corner.
+    const middle = px(chair, 'width')[0] / 2 - 0.75;
+    expect(around(seat) / (2 * Math.PI * middle)).toBeCloseTo(1, 1);
+    expect(seat.flatMap(pointsOf).filter(([x, y]) => Math.abs(Math.hypot(x - TILE, y - 1.55 * TILE) - middle) > 0.1 + 1e-6)).toEqual([]);
   });
 });
 
@@ -316,7 +312,9 @@ describe('the room in the plan', () => {
     expect([boxOf(body), boxOf(border), more]).toEqual([filled([x, y, w, h], 10, soft), filled([x, y, w, h], 10, edge), []]);
     // Two seats, and a back along both.
     expect([middle.at[0], middle.at[2]]).toEqual([x + w / 2, x + w / 2]);
-    expect([back.at[1] === back.at[3], back.at[1] > middle.at[3], (back.at[2] - back.at[0]) / w > 0.75]).toEqual([true, true, true]);
+    expect(back.at[1]).toBe(back.at[3]);
+    expect(back.at[1]).toBeGreaterThan(middle.at[3]);
+    expect((back.at[2] - back.at[0]) / w).toBeGreaterThan(0.75);
     expect([middle, back].map((s) => [s.width, s.colour])).toEqual([[1.5, parseColor(edge).hex], [1.5, parseColor(edge).hex]]);
 
     const lamp = only(things('LAMP').slice(0, 1)).map((s) => boxOf(s));
@@ -395,7 +393,9 @@ describe('work in the plan', () => {
     // Columns go along the wall as they do in the room, and cards away from it, without touching.
     const boxes = all.filter((_, n) => n % 2 === 0).map((s) => boxOf(s).at);
     boxes.forEach(([x, y, w, h], n) => {
-      expect([x > 12, x + w < 4 + 47, y >= board.y * TILE, y + h <= (board.y + board.h) * TILE]).toEqual([true, true, true, true]);
+      expect(outside({ left: [12, x, 4 + 47], right: [12, x + w, 4 + 47] }), `card ${n}`).toEqual([]);
+      expect(y).toBeGreaterThanOrEqual(board.y * TILE);
+      expect(y + h).toBeLessThanOrEqual((board.y + board.h) * TILE);
       const after = boxes[n + 1];
       if (!after) return;
       if (columns[n + 1].i === columns[n].i) expect([after[1], after[0] - x - w > 1]).toEqual([y, true]);
@@ -419,7 +419,9 @@ describe('work in the plan', () => {
     const racks = layout.furniture.filter((f) => f.kind === 'RACK');
     work(NONE).forEach((s, i) => {
       const [x, y, w, h] = boxOf(s).at.map((v) => v / TILE);
-      expect([x > racks[i].x, y > racks[i].y, x + w < racks[i].x + racks[i].w, y + h < racks[i].y + racks[i].h]).toEqual([true, true, true, true]);
+      const { x: west, y: north } = racks[i];
+      const [east, south] = [west + racks[i].w, north + racks[i].h];
+      expect(outside({ left: [west, x, east], right: [west, x + w, east], top: [north, y, south], bottom: [north, y + h, south] }), `rack ${i}`).toEqual([]);
     });
   });
 

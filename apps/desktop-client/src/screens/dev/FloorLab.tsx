@@ -219,6 +219,7 @@ export default function FloorLab() {
               camera={camera}
               preference={preference}
               onPick={setSelected}
+              onAlert={(id) => setAsked(`Alerts of ${id}`)}
               onHire={(desk) => setAsked(`Hire for ${desk}`)}
               onHotspot={(spot) => setAsked(`Open ${spot.route}`)}
               onState={setState}

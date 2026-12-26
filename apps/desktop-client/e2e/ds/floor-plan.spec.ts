@@ -21,6 +21,8 @@ test.beforeEach(async ({ page }) => {
 
 const layerOf = (stage: Locator) => stage.locator('.floor-overlay');
 const named = (stage: Locator, name: string | RegExp) => stage.getByRole('button', { name });
+/** Kai himself, and not what he asks. */
+const KAI = /^Kai.*, Frontend, /;
 /** What moves with somebody. */
 const personOf = (page: Page, name: RegExp) => page.locator('.floor-person', { has: page.getByRole('button', { name }) });
 
@@ -92,7 +94,7 @@ test('everything on the page is where the canvas has it, at every zoom', async (
   const stage = await openPlan(page);
   await choose(page, 'Scene', 'Live');
   // Kai's seat, and the open desk next to the glass office.
-  const [kai, desk] = [named(stage, /^Kai/), named(stage, /^Open desk E1/)];
+  const [kai, desk] = [named(stage, KAI), named(stage, /^Open desk E1/)];
   const near = ([x, y]: Pt, [there, then]: Pt) => Math.hypot(x - there, y - then) < 0.6;
   expect(near(await middleOf(kai), await onPage(stage, 4, 10.15))).toBe(true);
   expect(near(await middleOf(desk), await onPage(stage, 16.2, 5.5))).toBe(true);
@@ -120,22 +122,23 @@ test('a screen reader hears of the wings, of everybody and of the tasks that wai
     - region "Office floor":
       - img "Office floor with 9 people at 10 desks"
       - text: Expansion wing
-      - 'img "Kai asked Omar: is task.status an enum?"'
       - button "Nora , Analyst, Idle. Free. Show in the inspector"
       - button "Omar , Architect, Working. TSK-8 · Task 8. Show in the inspector"
       - img "1 task waiting for Omar"
       - button "Lena , UI/UX, Idle. Free. Show in the inspector"
       - button "Theo , Docs, Paused. Benched by you. Show in the inspector"
       - button "Kai , Frontend, Working. TSK-7 · Task 7. Show in the inspector" [pressed]
+      - 'button "Kai asked Omar: is task.status an enum?"'
       - img "1 task waiting for Kai"
       - button "Ravi , Backend, Needs you. TSK-11 · blocked. Show in the inspector"
+      - button "Ravi is stuck on TSK-11. Open alerts"
       - img "3 tasks waiting for Ravi"
       - button "Mia Bug report TSK-11 → Ravi , QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector"
       - button "Sara , Security, Waiting. Waiting on TSK-11. Show in the inspector"
       - button "Open desk E1, hire someone for it"
       - button "Open desk E2, hire someone for it"
       - button "Sam , Scrum Master, Working. Watching 11 tasks. Show in the inspector"
-      - button "Your desk"
+      - button "You CEO , Your desk"
       - button "Sprint board"
       - button "Library"
       - button "Sandbox · 1 of 2 busy"
@@ -171,7 +174,8 @@ for (const [level, people] of LEVELS) {
     await choose(page, 'Scene', 'Live');
     await expect(layerOf(stage)).toHaveAttribute('data-level', level);
     const buttons = await named(stage, /./).count();
-    expect(buttons).toBe(Number(people) + 2 + 5);
+    // Everybody, two open desks, a question and five places, and one of eight is stuck.
+    expect(buttons).toBe(Number(people) + 2 + 1 + 5 + Number(people) / 8);
     await page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name: 'In' }).focus();
     for (let index = 0; index < buttons; index++) {
       await page.keyboard.press('Tab');
@@ -184,7 +188,9 @@ for (const [level, people] of LEVELS) {
         // At any size, whoever has the focus says all of their name.
         const name = button.querySelector<HTMLElement>('.floor-token__name');
         const says = !name || (name.offsetWidth > 10 && name.scrollWidth <= name.clientWidth);
-        return { index: [...el.querySelectorAll('button')].indexOf(button), ringed: getComputedStyle(button).boxShadow === ring, says };
+        // Around what one sees of it: the bubble of a question is smaller than its button.
+        const ringed = [button, ...button.children].some((part) => getComputedStyle(part).boxShadow === ring);
+        return { index: [...el.querySelectorAll('button')].indexOf(button), ringed, says };
       });
       expect(now).toEqual({ index, ringed: true, says: true });
     }
@@ -224,14 +230,22 @@ test('Enter, Space and the mouse do in it what they do in the room', async ({ pa
   await expect(named(stage, /^Kai/)).toHaveAttribute('aria-pressed', 'true');
   for (const [name, wish] of [
     ['Open desk A4, hire someone for it', 'Hire for A4'],
-    ['Your desk', 'Open /desk'],
+    [/^You CEO/, 'Open /desk'],
     ['Sprint board', 'Open /board'],
     ['Library', 'Open /library'],
-    ['Sandbox · 0 of 2 busy', 'Open /settings#sandbox'],
-  ]) {
+    ['Sandbox · idle', 'Open /settings#sandbox'],
+  ] as const) {
     await named(stage, name).click();
     await expect(asked).toHaveText(wish);
   }
+  // Somebody gets stuck: there is a sign over their desk, which leads to what is wrong.
+  await choose(page, 'Scene', 'Live');
+  const sign = named(stage, 'Ravi is stuck on TSK-11. Open alerts');
+  await sign.press('Enter');
+  await expect(asked).toHaveText('Alerts of ravi');
+  await named(stage, 'Library').click();
+  await sign.click();
+  await expect(asked).toHaveText('Alerts of ravi');
 });
 
 // ---------------------------------------------------------------- Room for all of it
@@ -250,7 +264,7 @@ for (const people of [8, 16, 24, 32]) {
         return { box: [left, top, left + width, top + height], width, height };
       };
       const small: string[] = [];
-      const all = ['token__face', 'token__name', 'token__card', 'chip', 'open', 'queue', 'wing', 'question'].map((name) => `.floor-${name}`);
+      const all = ['token__face', 'token__name', 'token__card', 'chip', 'open', 'queue', 'wing', 'question', 'beacon'].map((name) => `.floor-${name}`);
       const things = [...el.querySelectorAll<HTMLElement>(all.join())].flatMap((thing) => {
         const { box, width, height } = seen(thing);
         const whose = thing.closest('button')?.textContent ?? '';
@@ -276,7 +290,7 @@ for (const people of [8, 16, 24, 32]) {
           const words = [...text.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
           if (words && text.offsetWidth > 1 && parseFloat(getComputedStyle(text).fontSize) * scale < 10.99) small.push(`${text.className} of ${whose}`);
         }
-        return [{ name: `${thing.className} ${whose || thing.textContent}`, whose, box, rim: thing.matches('.floor-question') ? 5 : 0 }];
+        return [{ name: `${thing.className} ${whose || thing.textContent}`, whose, box }];
       });
       return { things, small, says: el.querySelector<HTMLElement>('.floor-open__word')!.offsetWidth > 2 };
     });
@@ -286,7 +300,7 @@ for (const people of [8, 16, 24, 32]) {
     expect(things.length).toBeGreaterThan(people);
     const hidden = things.flatMap((a, i) =>
       things.slice(i + 1).flatMap((b) => {
-        const [w, h] = [0, 1].map((side) => Math.min(a.box[side + 2], b.box[side + 2]) - Math.max(a.box[side], b.box[side]) - a.rim - b.rim);
+        const [w, h] = [0, 1].map((side) => Math.min(a.box[side + 2], b.box[side + 2]) - Math.max(a.box[side], b.box[side]));
         return w > 0.5 && h > 0.5 && !(a.whose && a.whose === b.whose) ? [`${a.name} / ${b.name}: ${w.toFixed(1)} × ${h.toFixed(1)}`] : [];
       }),
     );
@@ -336,7 +350,7 @@ test('it takes the place of the room in the next frame, in the middle of a walk,
     expect(await turn('Plan')).toEqual({ frames: 1, drawn: true });
     await settled(page);
     await expect(mia).toBeFocused();
-    await expect(named(stage, /^Kai/)).toHaveAttribute('aria-pressed', 'true');
+    await expect(named(stage, KAI)).toHaveAttribute('aria-pressed', 'true');
     const now = await tileOf('plan');
     expect(Math.hypot(now[0] - tile[0], now[1] - tile[1])).toBeLessThan(0.02);
     expect(await turn('Room')).toEqual({ frames: 1, drawn: true });

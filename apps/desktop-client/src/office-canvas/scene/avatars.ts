@@ -34,6 +34,19 @@ export const SPECKS = [
   { x: -28, y: 8, size: 4, css: '#7D97EA' },
 ] as const;
 
+/** A drawing of each speck, around its own middle. */
+export const speckParts = SPECKS.map(({ size, css }) => part((g) => oval(g, [0, 0], [size / 2, size / 2], css)));
+
+/**
+ * Has the specks of a packet that landed at (x, y) fly: `share` of the burst is over, 0 … 1. They are
+ * the children of `specks`.
+ */
+export function scatter(specks: Container, [x, y]: Pt, share: number): void {
+  const { reach, opacity } = burstAt(share);
+  specks.alpha = opacity;
+  specks.children.forEach((speck, i) => speck.position.set(x + SPECKS[i].x * reach, y + SPECKS[i].y * reach));
+}
+
 /** One layer of a figure, drawn as if they sat or stood at world (0, 0). */
 interface Layer {
   readonly id: string;
@@ -136,7 +149,7 @@ export function avatarPictures(mode: FloorMode): Picture[] {
         ),
       ],
     },
-    ...SPECKS.map(({ size, css }, i) => ({ id: `speck-${i}`, parts: [part((g) => oval(g, [0, 0], [size / 2, size / 2], css))] })),
+    ...speckParts.map((speck, i) => ({ id: `speck-${i}`, parts: [speck] })),
     ...haloPictures('seated', C),
     ...haloPictures('standing', C),
   ];
@@ -196,11 +209,8 @@ export class StandingFigure extends Figure {
   /** The packet lands: `share` of the burst is over, 0 … 1. `null` when there is none. */
   burst(share: number | null): void {
     this.specks.visible = share !== null;
-    if (share === null) return;
-    const { reach, opacity } = burstAt(share);
     const [x, y, w, h] = PACKET;
-    this.specks.alpha = opacity;
-    this.specks.children.forEach((speck, i) => speck.position.set(x + w / 2 + SPECKS[i].x * reach, y + h / 2 + SPECKS[i].y * reach));
+    if (share !== null) scatter(this.specks, [x + w / 2, y + h / 2], share);
   }
 }
 

@@ -824,7 +824,7 @@ describe('the plan of the office', () => {
   });
 
   // "low-power floor mode"
-  it('is drawn when somebody sets out and when they arrive, and not while they walk', async () => {
+  it('is drawn when somebody sets out and while a packet lands, and not while they walk', async () => {
     const seen: Pt[] = [];
     const { floor } = await settled(as('plan', done()), {
       onFrame: (floor) => {
@@ -832,22 +832,90 @@ describe('the plan of the office', () => {
         if (mia) seen.push([mia.x, mia.y]);
       },
     });
-    const { drawn } = renderer;
     floor.walk(between('mia', 'nora'));
-    const pictures: number[] = [];
+    const pictures: Record<string, number> = {};
     let frames = 0;
     do {
+      const { drawn } = renderer;
       frames += renderer.wait(FRAME);
-      pictures.push(renderer.drawn - drawn);
+      const phase = floor.walker('mia')?.phase ?? 'back';
+      pictures[phase] = (pictures[phase] ?? 0) + renderer.drawn - drawn;
     } while (floor.walker('mia'));
-    // The news itself, her way, and the end of it.
-    expect([frames > 100, pictures[pictures.length - 1]]).toEqual([true, 3]);
+    // The news itself, her way, four specks for 400 ms, and the end of them.
+    expect([frames > 100, pictures]).toEqual([true, { waiting: 1, out: 1, burst: BURST_MS / FRAME, pause: 1, home: 0, back: 0 }]);
     // Whoever puts her on the page hears of every step.
     expect(new Set(seen.map(String)).size).toBeGreaterThan(80);
     expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
   });
 
-  it('rests while people work and while somebody is stuck: nothing pulses in it', async () => {
+  // Under a clock that stands still, as in a test, this would keep a computer without a graphics card
+  // busy for good.
+  it('is drawn once for each moment, however many frames that has', async () => {
+    let now = 5000;
+    const floor = await open({ clock: () => now });
+    const staff = (scene: 'live' | 'done', hires: number[]) => as('plan', floorModel(officeScene(scene, 9, now, hires), SETTINGS));
+    floor.update(staff('done', []));
+    renderer.run();
+    // Somebody gets stuck, somebody new comes in, and Mia has something for Nora.
+    floor.update(staff('live', [now]));
+    floor.walk({ ...between('mia', 'nora'), startedAt: now });
+    const [seen, again] = [new Set<string>(), [] as number[]];
+    do {
+      renderer.wait(3 * FRAME);
+      const { drawn } = renderer;
+      renderer.wait(3 * FRAME);
+      if (renderer.drawn > drawn) again.push(now);
+      seen.add(floor.walker('mia')!.phase);
+      now += FRAME;
+      renderer.wait(FRAME);
+    } while (floor.walker('mia'));
+    expect([again, [...seen]]).toEqual([[], ['waiting', 'out', 'burst', 'pause', 'home']]);
+  });
+
+  // DS-Layout: "Three slow blinks when an agent needs you, then a steady red halo."
+  it('blinks for whoever is stuck, on the button over their desk: for the canvas that is no picture', async () => {
+    const seen: number[] = [];
+    const { floor } = await settled(as('plan', done()), { onFrame: (floor) => seen.push(floor.beacon('ravi')) });
+    expect([renderer.wanted, floor.beacon('ravi')]).toEqual([false, 1]);
+    const { drawn } = renderer;
+    seen.length = 0;
+    floor.update(as('plan', live()));
+    const frames = renderer.run();
+    // Whoever shows the button hears of each frame, and the canvas has one new picture: the news.
+    expect([seen.length, renderer.drawn - drawn, seen[frames - 1]]).toEqual([frames, 1, 1]);
+    expect(frames * FRAME).toBeGreaterThan(BLINKS * BLINK_MS - FRAME);
+    expect(frames * FRAME).toBeLessThan(BLINKS * BLINK_MS + 3 * FRAME);
+    expect(Math.min(...seen)).toBeCloseTo(0.35, 2);
+    // It goes on in the room where it was, and the other way round.
+    floor.update(as('plan', live({ people: [] })));
+    renderer.run();
+    floor.update(as('plan', live()));
+    renderer.wait(500);
+    const halfway = floor.beacon('ravi');
+    floor.update(live());
+    renderer.frame();
+    expect([halfway < 0.5, floor.beacon('ravi')]).toEqual([true, halfway]);
+  });
+
+  it('has a new colleague’s desk come in, and then rests', async () => {
+    const staff = (hires: number[]) => as('plan', floorModel(officeScene('done', 9, Date.now(), hires), SETTINGS));
+    const { floor } = await settled(staff([]));
+    const { drawn } = renderer;
+    floor.update(staff([Date.now()]));
+    const frames = renderer.run();
+    // 220 ms.
+    expect(frames * FRAME).toBeGreaterThan(ENTRY_MS - FRAME);
+    expect(frames * FRAME).toBeLessThan(ENTRY_MS + 3 * FRAME);
+    expect([renderer.drawn - drawn, renderer.wanted, vi.getTimerCount()]).toEqual([frames, false, 0]);
+    // With reduced motion it is there with one picture.
+    const { floor: still } = await settled({ ...staff([]), reducedMotion: true });
+    const before = renderer.drawn;
+    still.update({ ...staff([Date.now()]), reducedMotion: true });
+    renderer.run();
+    expect(renderer.drawn - before).toBe(1);
+  });
+
+  it('rests while people work: nothing pulses in it', async () => {
     const { floor } = await settled(as('plan', live({ runnersBusy: 2 })));
     expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
     vi.advanceTimersByTime(3_600_000);

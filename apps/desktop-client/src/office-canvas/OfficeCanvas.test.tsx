@@ -25,6 +25,8 @@ class FakeFloor implements FloorView {
   readonly builds = 0;
   model: FloorModel | null = null;
   readonly walkers = new Map<string, Walker>();
+  /** Whose beacon is not as bright as it can be. */
+  readonly dimmed = new Map<string, number>();
   readonly models: FloorModel[] = [];
   /** What it was told, apart from models. */
   readonly told: string[] = [];
@@ -54,6 +56,9 @@ class FakeFloor implements FloorView {
   }
   walker(agentId: string) {
     return this.walkers.get(agentId);
+  }
+  beacon(agentId: string) {
+    return this.dimmed.get(agentId) ?? 1;
   }
   look(move: (camera: Camera) => boolean) {
     const moved = move(this.options.camera);
@@ -129,6 +134,7 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW), came
       covers={covers}
       preference={preference}
       onPick={(id) => asked.push(`pick ${id}`)}
+      onAlert={(id) => asked.push(`alerts of ${id}`)}
       onHire={(desk) => asked.push(`hire ${desk}`)}
       onHotspot={(spot) => asked.push(`open ${spot.route}`)}
       onView={({ zoom }) => views.push(zoom)}
@@ -167,7 +173,7 @@ describe('before the canvas is there', () => {
   it('names and chips are, on a floor that fits the stage', () => {
     const { stage, camera, together, layer, over } = show();
     expect([camera.zoom, camera.base]).toEqual([1, Math.min(934 / floorBounds(18, 13).w, 624 / floorBounds(18, 13).h)]);
-    expect([together(), layer.querySelectorAll('button').length]).toEqual([true, 15]);
+    expect([together(), layer.querySelectorAll('button').length]).toEqual([true, 16]);
     expect(over('Kai')).toContain('translate(');
     const picture = stage.querySelector('[role="img"]')!;
     expect(picture.getAttribute('aria-label')).toBe('Office floor with 9 people at 10 desks');
@@ -503,8 +509,40 @@ describe('with the canvas', () => {
   });
 });
 
-// Plan P3.11: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or
-// state."
+// The beacon on the canvas is under a name, so each name has one on it as well.
+describe('the beacon of somebody who is stuck', () => {
+  it('is as bright on their name and over their desk as on the canvas, and simply on without one', async () => {
+    const { stage, asked, turn, look } = show();
+    /** How far each is turned down. Nothing says so of one that is on. */
+    const lamps = () => [...stage.querySelectorAll<HTMLElement>('.floor-name__beacon, .floor-beacon__lamp')].map((el) => el.style.opacity);
+    expect(lamps()).toEqual(['']);
+    const floor = await start();
+    floor.dimmed.set('ravi', 0.35);
+    floor.dimmed.set('kai', 0.5);
+    expect(lamps()).toEqual(['']);
+    floor.frame(0);
+    expect(lamps()).toEqual(['0.35']);
+    floor.dimmed.set('ravi', 0.8);
+    floor.frame(16);
+    expect(lamps()).toEqual(['0.8']);
+    floor.dimmed.delete('ravi');
+    floor.frame(32);
+    expect(lamps()).toEqual(['']);
+
+    floor.dimmed.set('ravi', 0.6);
+    turn('plan');
+    look((c) => c.setFloor(planBounds(18, 13), 0, PLAN));
+    floor.frame(48);
+    expect(lamps()).toEqual(['0.6']);
+    stage.querySelector<HTMLButtonElement>('.floor-beacon')!.click();
+    expect(asked).toEqual(['alerts of ravi']);
+    // No canvas, no blinking.
+    floor.become('lost');
+    expect(lamps()).toEqual(['']);
+  });
+});
+
+// Issue #12: "Toggling Iso ↔ Plan switches instantaneously with zero lost selections, walks, or state."
 describe('the plan of the office', () => {
   /** How many names, tokens, chips and open desks there are. */
   const kinds = (stage: Element) => ['.floor-name', '.floor-person .floor-token', '.floor-chip--hire', '.floor-open'].map((c) => stage.querySelectorAll(c).length);

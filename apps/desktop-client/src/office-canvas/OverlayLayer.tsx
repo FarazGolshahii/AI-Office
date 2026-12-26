@@ -8,32 +8,39 @@ import { StatusGlyph } from '../components/product/Agent';
 import type { OfficeData } from '../data/state';
 import { statusVar, type VisibleState } from '../design/status';
 import { initial, plural } from '../lib/format';
-import type { Agent, Hotspot } from '../protocol';
+import type { Agent } from '../protocol';
 import { agentName, tintInk } from '../stores/selectors';
+import { boxAt, type Box, type Size } from './boxes';
 import type { Camera } from './camera';
 import type { FloorModel, PersonModel } from './floorModel';
 import { justHired } from './growth';
 import {
+  awaitedBy,
   consultLine,
   consultText,
   errandOf,
   labelSize,
   layerStyle,
+  lineToHead,
+  lineToPlace,
   nameDetails,
   nameLevel,
   openConsults,
   readingOrder,
+  spotAcross,
   spotLabel,
   spotsOf,
+  stuckText,
+  type ConsultLine,
   type Errand,
   type NameLevel,
   type NameText,
-  type Size,
+  type Spot,
 } from './overlayModel';
 import type { Walker } from './pathfinding/walker';
 import { PERSPECTIVES } from './perspective';
-import { EmptySeat, Token, You } from './PlanPieces';
-import { cardTurns, queueAt, wingNames } from './planView';
+import { EmptySeat, Lamp, Token, You } from './PlanPieces';
+import { beaconAt, beaconBox, cardTurns, queueAt, wingNames } from './planView';
 import type { Pt } from './projection';
 import './office-canvas.css';
 
@@ -52,11 +59,15 @@ export interface OverlayLayerProps {
   camera: Camera;
   /** Somebody who is on their way. Everybody else is at their own place. */
   walker: (agentId: string) => Walker | undefined;
+  /** How bright the beacon of somebody who is stuck is, 0 … 1. */
+  beacon: (agentId: string) => number;
   /** The time, for how long somebody has been free. */
   now: number;
   onPick: (agentId: string) => void;
+  /** Somebody is stuck: what is wrong? */
+  onAlert: (agentId: string) => void;
   onHire: (slotId: string) => void;
-  onHotspot: (hotspot: Hotspot) => void;
+  onHotspot: (spot: Spot) => void;
   ref: (overlay: OverlayHandle) => void;
 }
 
@@ -69,8 +80,11 @@ const byId = <T extends { id: string }>(things: () => readonly T[]) => createMem
 /** What a row is about. When it goes, its row still sees it as it was until the row goes, too. */
 const kept = <T extends object>(find: () => T | undefined) => createMemo<T>((last) => find() ?? last!);
 
-/** Somebody's name over their head in the room, with their state and what they are doing. */
-function Tag(props: { agent: Agent; state: VisibleState; text: NameText }) {
+/**
+ * Somebody's name over their head in the room, with their state and what they are doing. It hides the
+ * beacon on their desk, so there is one on it as well.
+ */
+function Tag(props: { agent: Agent; state: VisibleState; text: NameText; beacon: (el: HTMLElement) => void }) {
   return (
     <>
       <span class="floor-name__token" aria-hidden="true" style={{ background: props.agent.avatar_tint, color: tintInk(props.agent.avatar_tint) }}>
@@ -89,6 +103,9 @@ function Tag(props: { agent: Agent; state: VisibleState; text: NameText }) {
           </>
         )}
       </Show>
+      <Show when={props.state === 'error'}>
+        <span class="floor-name__beacon" aria-hidden="true" ref={props.beacon} />
+      </Show>
     </>
   );
 }
@@ -105,31 +122,60 @@ export function OverlayLayer(props: OverlayLayerProps) {
   /** How many world px a CSS px of a name takes up. */
   const px = () => labelSize(level(), fitZoom()) / base();
   /**
-   * Esc puts away the name that a token or a dot shows while the pointer or the focus is on it
-   * (WCAG 1.4.13).
+   * Esc puts away the words that a token, a dot or a small open desk shows while the pointer or the
+   * focus is on it (WCAG 1.4.13).
    */
   const [hushed, setHushed] = createSignal(false);
 
   const desks = byId(() => readingOrder(props.model.desks));
   const people = byId(() => props.model.people);
   const spots = byId(() => spotsOf(props.model.layout.hotspots));
-  const consults = byId(() => openConsults(props.data, people()));
+  /** The open questions, by who asks. */
+  const consults = createMemo(() => new Map(openConsults(props.data, people()).map((c) => [c.from_agent_id, c])));
+  /** Whom or what each of those who wait waits for. A question that is open has a line of its own. */
+  const awaited = createMemo(() => {
+    const all = new Map<string, PersonModel | Spot>();
+    for (const id of people().keys()) {
+      const agent = props.data.agents[id];
+      const what = agent && !consults().has(id) ? awaitedBy(props.data, agent) : null;
+      if (!what) continue;
+      const there = 'agentId' in what ? people().get(what.agentId) : [...spots().values()].find((spot) => spot.kind === what.place);
+      if (there) all.set(id, there);
+    }
+    return all;
+  });
   const owners = createMemo(() => new Map(props.model.people.map((p) => [p.desk, p.id])));
   const wings = createMemo(() => (plan() ? wingNames(props.model.layout) : []));
 
-  /** How large each name is at zoom 1, in CSS px. Its words change that, its level and the font. */
-  const names = new Map<string, HTMLElement>();
+  /**
+   * How large each name and each chip is at zoom 1, in CSS px, by whose it is. The words change that,
+   * the level and the font.
+   */
+  const measured = new Map<string, HTMLElement>();
   const [sizes, setSizes] = createSignal<ReadonlyMap<string, Size>>(new Map());
-  const sizing = new ResizeObserver(() => setSizes(new Map(Array.from(names, ([id, el]) => [id, [el.offsetWidth, el.offsetHeight]]))));
-  /** Has an eye on the size of a name, until the function it gives is called. */
+  const sizing = new ResizeObserver(() => setSizes(new Map(Array.from(measured, ([id, el]) => [id, [el.offsetWidth, el.offsetHeight]]))));
+  /** Has an eye on the size of a name or a chip, until the function it gives is called. */
   const measure = (id: string, el: HTMLElement) => {
-    names.set(id, el);
+    measured.set(id, el);
     sizing.observe(el);
     return () => {
       sizing.unobserve(el);
-      names.delete(id);
+      measured.delete(id);
     };
   };
+  /**
+   * What the chips cover, and in the plan the beacons, which are on their desks in the room. In the
+   * plan the places are along the walls, where no question gets.
+   */
+  const chips = createMemo(() => {
+    const open = [...desks().values()].map(({ id, x, y }) => [id, view().hireAt({ x, y })] as const);
+    const places = plan() ? [] : [...spots().values()].map((spot) => [spot.id, view().spotAt(spot), spotAcross(spot.kind, tight())] as const);
+    const boxes = [...open, ...places].flatMap(([id, at, across]) => {
+      const size = sizes().get(id);
+      return size ? [boxAt(at, size, px(), across)] : [];
+    });
+    return [...boxes, ...(plan() ? [...desks().values()].filter((desk) => desk.state === 'error').map((desk) => beaconBox(desk, px())) : [])];
+  });
 
   const followers = new Set<() => void>();
   let version = -1;
@@ -153,15 +199,15 @@ export function OverlayLayer(props: OverlayLayerProps) {
   };
 
   /**
-   * Runs `place` now and after every change of what it reads, in each frame while somebody is on
-   * their way, and once more when they are back.
+   * Runs `place` now and after every change of what it reads, in each frame while something about it
+   * moves, and once more when that is over.
    */
-  const keepWith = (onTheirWay: () => boolean, place: () => void) => {
-    let away = false;
+  const keepWith = (moves: () => boolean, place: () => void) => {
+    let moving = false;
     const catchUp = () => {
-      const was = away;
-      away = onTheirWay();
-      if (away || was) place();
+      const was = moving;
+      moving = moves();
+      if (moving || was) place();
     };
     followers.add(catchUp);
     onCleanup(() => followers.delete(catchUp));
@@ -176,6 +222,125 @@ export function OverlayLayer(props: OverlayLayerProps) {
   /** Keeps an element where `place` says. */
   const pinned = (place: () => Pt) => (el: HTMLElement) => createEffect(() => put(el, place()));
 
+  /** Has an element blink as somebody's beacon does. */
+  const blinks = (agentId: string) => (el: HTMLElement | SVGElement) =>
+    keepWith(
+      () => props.beacon(agentId) < 1,
+      () => {
+        const bright = props.beacon(agentId);
+        el.style.opacity = bright < 1 ? bright.toFixed(3) : '';
+      },
+    );
+
+  /** What draws a question, by who asks it. */
+  const drawQuestion = new Map<string, (line: ConsultLine) => void>();
+  /**
+   * Each question belongs between its two, wherever they are. It hides nobody and no chip, and none
+   * that was asked before it, and nothing hides it. Whoever passes by does not disturb it: everybody
+   * else is taken to be at their own place.
+   */
+  keepWith(
+    () => [...consults().values()].some((c) => (props.walker(c.from_agent_id) ?? props.walker(c.to_agent_id)) !== undefined),
+    () => {
+      const before: Box[] = [];
+      for (const { from_agent_id, to_agent_id } of consults().values()) {
+        const [from, to] = [people().get(from_agent_id), people().get(to_agent_id)];
+        if (!from || !to) continue;
+        const head = (person: PersonModel) => view().headOf(person, person === from || person === to ? props.walker(person.id) : undefined);
+        const taken = [...people().values()].flatMap((person) => {
+          const size = sizes().get(person.id);
+          return size ? view().nameBoxes(person, head(person), px(), size, level()) : [];
+        });
+        const line = consultLine(head(from), head(to), view().levelOf(head(from), head(to)), [...taken, ...chips(), ...before], px());
+        before.push(line.box);
+        drawQuestion.get(from_agent_id)?.(line);
+      }
+    },
+  );
+
+  /** A dotted line between two places. Its path is in world px. */
+  const Line = (line: { ref: (path: SVGPathElement) => void }) => (
+    <svg class="floor-line" aria-hidden="true">
+      <path ref={line.ref} transform={`scale(${base()})`} />
+    </svg>
+  );
+
+  /**
+   * Somebody asks a colleague something. The bubble says what, and shows whoever asks. When it goes
+   * while it has the focus, that goes `back`.
+   */
+  const Question = (row: { id: string; back: () => void }) => {
+    let path!: SVGPathElement;
+    let bubble!: HTMLButtonElement;
+    const consult = kept(() => consults().get(row.id));
+    const text = () => consultText(props.data, consult());
+    const draw = (line: ConsultLine) => {
+      path.setAttribute('d', line.path);
+      put(bubble, line.bubble);
+    };
+    drawQuestion.set(row.id, draw);
+    onCleanup(() => {
+      // Whoever moves to another desk has a new one already.
+      if (drawQuestion.get(row.id) === draw) drawQuestion.delete(row.id);
+      if (bubble === document.activeElement) row.back();
+    });
+    return (
+      <>
+        <Line ref={(el) => (path = el)} />
+        <button type="button" class="floor-question" aria-label={text()} title={text()} ref={bubble} onClick={() => props.onPick(row.id)}>
+          <span>?</span>
+        </button>
+      </>
+    );
+  };
+
+  /** From whoever waits to what they wait for, wherever the two are. */
+  const Wait = (row: { id: string }) => {
+    let path!: SVGPathElement;
+    const person = kept(() => people().get(row.id));
+    const goal = kept(() => awaited().get(row.id));
+    const head = (who: PersonModel) => view().headOf(who, props.walker(who.id));
+    /** From here to there. */
+    const line = (from: Pt, to: PersonModel | Spot): string => {
+      if ('kind' in to) return lineToPlace(from, view().lineEnd(to, px()));
+      const end = head(to);
+      return lineToHead(from, end, view().levelOf(from, end));
+    };
+    keepWith(
+      () => (props.walker(row.id) ?? props.walker(goal().id)) !== undefined,
+      () => path.setAttribute('d', line(head(person()), goal())),
+    );
+    return <Line ref={(el) => (path = el)} />;
+  };
+
+  /**
+   * Somebody is stuck and needs you. In the plan one can press the sign that says so. When it goes
+   * while it has the focus, that goes `back`.
+   */
+  const Beacon = (row: { id: string; desk: string; back: () => void }) => {
+    let el!: HTMLButtonElement;
+    const agent = kept(() => props.data.agents[row.id]);
+    const desk = kept(() => desks().get(row.desk));
+    const text = () => stuckText(props.data, agent());
+    const pin = pinned(() => beaconAt(desk()));
+    onCleanup(() => el === document.activeElement && row.back());
+    return (
+      <button
+        type="button"
+        class="floor-beacon"
+        aria-label={text()}
+        title={text()}
+        ref={(button) => {
+          el = button;
+          pin(button);
+        }}
+        onClick={() => props.onAlert(row.id)}
+      >
+        <Lamp ref={blinks(row.id)} />
+      </button>
+    );
+  };
+
   const Name = (row: { id: string; ref?: (el: HTMLElement) => void }) => {
     let place!: HTMLDivElement;
     let el!: HTMLButtonElement;
@@ -188,6 +353,8 @@ export function OverlayLayer(props: OverlayLayerProps) {
     const comesIn = opened && justHired(person().hired, Date.now());
     const text = createMemo(() => view().nameText(props.data, agent(), person().selected, errand()));
     const card = () => (turned() ? 'left' : 'right');
+    /** The focus comes back from something of theirs that goes. */
+    const back = () => el.focus({ preventScroll: true });
 
     // All of a name in the room. In the plan it is the words alone: tokens are all as large.
     createEffect(() => !plan() && onCleanup(measure(row.id, el)));
@@ -232,7 +399,7 @@ export function OverlayLayer(props: OverlayLayerProps) {
             onMouseEnter={() => setHushed(false)}
             onFocus={() => setHushed(false)}
           >
-            <Show when={plan()} fallback={<Tag agent={agent()} state={person().state} text={text()} />}>
+            <Show when={plan()} fallback={<Tag agent={agent()} state={person().state} text={text()} beacon={blinks(row.id)} />}>
               <Token agent={agent()} state={person().state} text={text()} measure={(name) => measure(row.id, name)} />
             </Show>
             <span class="visually-hidden">{nameDetails(props.data, agent(), props.now)}</span>
@@ -241,6 +408,13 @@ export function OverlayLayer(props: OverlayLayerProps) {
         <Show when={plan() && errand() !== undefined}>
           <EmptySeat name={text().parcel && agent().name} place={person().desk === null ? 'the board' : 'desk'} ref={pinned(() => view().headOf(person(), undefined))} />
         </Show>
+        <Show when={consults().has(row.id)}>
+          <Question id={row.id} back={back} />
+        </Show>
+        <Show when={awaited().has(row.id)}>
+          <Wait id={row.id} />
+        </Show>
+        <Show when={plan() && person().state === 'error' && person().desk}>{(desk) => <Beacon id={row.id} desk={desk()} back={back} />}</Show>
       </>
     );
   };
@@ -254,9 +428,12 @@ export function OverlayLayer(props: OverlayLayerProps) {
         class={plan() ? 'floor-open' : 'floor-chip floor-chip--hire'}
         ref={(button) => {
           pin(button);
+          createEffect(() => onCleanup(measure(row.desk, button)));
           row.ref(button);
         }}
         onClick={() => props.onHire(row.desk)}
+        onMouseEnter={() => setHushed(false)}
+        onFocus={() => setHushed(false)}
       >
         <span aria-hidden="true">+</span>
         <span class={plan() ? 'floor-open__word' : 'floor-chip__word'}>{plan() ? 'Open desk' : 'Hire'}</span>
@@ -309,49 +486,23 @@ export function OverlayLayer(props: OverlayLayerProps) {
     const label = () => spotLabel(spot(), props.data.sandbox);
     /** In the plan one sees you at your desk. */
     const you = () => plan() && spot().kind === 'YOUR_DESK';
+    const pin = pinned(() => view().spotAt(spot()));
     return (
-      <button type="button" class={you() ? 'floor-token floor-token--you' : 'floor-chip'} data-kind={spot().kind} ref={pinned(() => view().spotAt(spot()))} onClick={() => props.onHotspot(spot())}>
+      <button
+        type="button"
+        class={you() ? 'floor-token floor-token--you' : 'floor-chip'}
+        data-kind={spot().kind}
+        style={{ '--floor-across': spotAcross(spot().kind, true) }}
+        ref={(button) => {
+          pin(button);
+          createEffect(() => !plan() && onCleanup(measure(row.id, button)));
+        }}
+        onClick={() => props.onHotspot(spot())}
+      >
         <Show when={you()} fallback={label()}>
-          <You>{label()}</You>
+          <You place={label()} />
         </Show>
       </button>
-    );
-  };
-
-  /** Somebody asks a colleague something. */
-  const Question = (row: { id: string }) => {
-    let path!: SVGPathElement;
-    let bubble!: HTMLSpanElement;
-    const consult = kept(() => consults().get(row.id));
-    const from = kept(() => people().get(consult().from_agent_id));
-    const to = kept(() => people().get(consult().to_agent_id));
-    /**
-     * These two wherever they are, everybody else at their own place: whoever passes by does not
-     * disturb them.
-     */
-    const head = (person: PersonModel) => view().headOf(person, person.id === from().id || person.id === to().id ? props.walker(person.id) : undefined);
-    keepWith(
-      () => (props.walker(from().id) ?? props.walker(to().id)) !== undefined,
-      () => {
-        const around = [...people().values()].flatMap((person) => {
-          const size = sizes().get(person.id);
-          return size ? view().nameBoxes(person, head(person), px(), size, level()) : [];
-        });
-        const [start, end] = [head(from()), head(to())];
-        const line = consultLine(start, end, view().levelOf(start, end), around, px());
-        path.setAttribute('d', line.path);
-        put(bubble, line.bubble);
-      },
-    );
-    return (
-      <>
-        <svg class="floor-line" aria-hidden="true">
-          <path ref={path} transform={`scale(${base()})`} />
-        </svg>
-        <span class="floor-question" role="img" aria-label={consultText(props.data, consult())} title={consultText(props.data, consult())} ref={bubble}>
-          ?
-        </span>
-      </>
     );
   };
 
@@ -360,10 +511,11 @@ export function OverlayLayer(props: OverlayLayerProps) {
   onCleanup(() => document.removeEventListener('keydown', hush));
   props.ref({ follow: () => untrack(follow) });
 
-  // Lines lie under everything. The Tab key goes from desk to desk as one reads them, then to
-  // whoever has none, then to the places of the office. What belongs to one of them is in an element
-  // of its own. In one list with all the rest, a button would be taken out of the page and put back
-  // when something comes before it and after it at once, and the focus would be gone.
+  // The Tab key goes from desk to desk as one reads them, then to whoever has none, then to the
+  // places of the office. The question that somebody asks comes right after their name. What belongs
+  // to one of them is in an element of its own. In one list with all the rest, a button would be
+  // taken out of the page and put back when something comes before it and after it at once, and the
+  // focus would be gone.
   return (
     <div class="floor-overlay" data-view={props.model.perspective} data-level={level()} data-tight={tight() ? 'true' : undefined} data-hushed={hushed() ? 'true' : undefined} ref={layer}>
       <For each={wings()}>
@@ -373,7 +525,6 @@ export function OverlayLayer(props: OverlayLayerProps) {
           </span>
         )}
       </For>
-      <For each={[...consults().keys()]}>{(id) => <Question id={id} />}</For>
       <For each={[...desks().keys()]}>
         {(id) => (
           <div>

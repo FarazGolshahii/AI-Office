@@ -4,9 +4,10 @@
 
 import type { Agent, FloorLayout } from '../protocol';
 import { shortRole } from '../stores/selectors';
+import { boxAt, type Box, type Size } from './boxes';
 import type { DeskModel, PersonModel } from './floorModel';
 import { whereabouts, type HitTarget } from './hitTest';
-import type { Box, Errand, NameLevel, NameText, Size, Spot, SpotKind } from './overlayModel';
+import type { Errand, NameLevel, NameText, Spot, SpotKind } from './overlayModel';
 import { packetTone, type Walker } from './pathfinding/walker';
 import { ROOM_H, ROOM_W, type Bounds, type Outline, type Projection, type Pt } from './projection';
 
@@ -102,8 +103,17 @@ export function planText(a: Agent, errand: Errand): NameText {
   };
 }
 
-/** The middle of the number of tasks that wait on a desk, on the corner of its papers. */
-export const queueAt = ({ x, y }: Pick<DeskModel, 'x' | 'y'>): Pt => [x * TILE + 29.5, y * TILE + 28.5];
+/** The middle of the papers on a desk. A packet lands there. */
+export const papersAt = ({ x, y }: Pick<DeskModel, 'x' | 'y'>): Pt => [x * TILE + 20, y * TILE + 39.5];
+/** The middle of the number of tasks that wait there, on the corner of its papers. */
+export const queueAt = ({ x, y }: Pick<DeskModel, 'x' | 'y'>): Pt => [x * TILE + 30.5, y * TILE + 29.5];
+/** The middle of the sign over the desk of somebody who is stuck, on its other corner. */
+export const beaconAt = ({ x, y }: Pick<DeskModel, 'x' | 'y'>): Pt => [(x + 2) * TILE - 4, y * TILE + 4];
+/** How wide that is, in world px, and at least on the screen: one can press it (WCAG 2.5.8). */
+export const BEACON = 34;
+export const BEACON_MIN = 24;
+/** What it covers, if a CSS px is `px` world px. */
+export const beaconBox = (desk: Pick<DeskModel, 'x' | 'y'>, px: number): Box => boxAt(beaconAt(desk), [BEACON, BEACON], Math.max(1, (BEACON_MIN * px) / BEACON));
 
 /** An open desk has room for "Open desk" on a floor of this size, in CSS px per world px. */
 export const WORDS_FROM = 0.66;
@@ -126,6 +136,22 @@ const CHIP_AT: Readonly<Record<SpotKind, Pt>> = {
 export function planSpotAt({ kind, x, y }: Pick<Spot, 'kind' | 'x' | 'y'>): Pt {
   const [dx, dy] = CHIP_AT[kind];
   return project(x + dx, y + dy);
+}
+
+/**
+ * How far right of that corner the line of whoever waits comes to a chip from below, in CSS px. The
+ * racks' chip makes room for the sprint board's the more, the smaller the floor is (plan-view.css).
+ * Here the line reaches it on every floor.
+ */
+const UNDER_CHIP = 60;
+
+/**
+ * Where the line of whoever waits for a place ends, if a CSS px of its chip is `px` world px: at the
+ * lower edge of that, or in the middle of your token, which hides it.
+ */
+export function planLineEnd(spot: Pick<Spot, 'kind' | 'x' | 'y'>, px: number): Pt {
+  const [x, y] = planSpotAt(spot);
+  return [spot.kind === 'YOUR_DESK' ? x : x + UNDER_CHIP * px, y];
 }
 
 /** Free space around the desks of a wing to come, in world px: more above them, for its name. */

@@ -6,7 +6,7 @@
 .floor-overlay[data-view='plan'] {
   --floor-px: calc(var(--floor-base) * 1px / var(--floor-label-scale));
   --floor-token-px: max(var(--floor-px), 26px / 46);
-  --floor-you: #7445d6;
+  --floor-fade: rgba(255, 255, 255, 0.3);
   --floor-card-border: #cfcabd;
   --floor-seat-bg: rgba(255, 255, 255, 0.4);
   --floor-plan-ink: #5c5e67;
@@ -19,9 +19,9 @@
   font: 400 11px/1 var(--font-mono);
 }
 :root[data-theme='night'] .floor-overlay[data-view='plan'] {
-  --floor-you: #a78bfa;
+  --floor-fade: rgba(28, 34, 51, 0.3); /* derived */
   --floor-card-border: #4a5163;
-  --floor-seat-bg: rgba(255, 255, 255, 0.05);
+  --floor-seat-bg: rgba(255, 255, 255, 0.05); /* derived */
   --floor-plan-ink: #b4b7bf;
 }
 
@@ -76,11 +76,12 @@
   font-size: max(11px, 15 * var(--floor-token-px));
   font-weight: 600;
 }
-/* The rim is on the edge of the glyph's circle. Together they are 18 of the artboard's px wide. */
+/* The rim is on the edge of the glyph's circle. Together they are 18 of the artboard's px wide, and
+   reach 2 of them beyond the ring on the right, and 1 below it. */
 .floor-token__face svg {
   position: absolute;
-  right: calc(-4.2 * var(--floor-token-px));
-  bottom: calc(-3.2 * var(--floor-token-px));
+  right: calc(-1.2 * var(--floor-token-px));
+  bottom: calc(-0.2 * var(--floor-token-px));
   width: max(11px, 16.4 * var(--floor-token-px));
   height: max(11px, 16.4 * var(--floor-token-px));
   overflow: visible;
@@ -98,8 +99,10 @@
 .floor-token[data-state='error'] {
   --floor-halo: 0 0 0 calc(5 * var(--floor-token-px)) rgba(214, 48, 48, 0.18);
 }
-.floor-token[data-state='paused'] .floor-token__face {
-  opacity: 0.6;
+/* Whoever is paused is faint in the drawing, all of them. Here it is the colour they are known by: one
+   can still read the letter and see the state (WCAG 1.4.3, 1.4.11). */
+.floor-token[data-state='paused'] .floor-token__disc {
+  background-image: linear-gradient(var(--floor-fade), var(--floor-fade));
 }
 .floor-person[data-walking] .floor-token {
   --floor-lift: 0 4px 10px rgba(23, 24, 28, 0.16);
@@ -254,7 +257,7 @@
 /* ---------- You, and empty seats ---------- */
 
 .floor-token--you {
-  --floor-ring: var(--floor-you);
+  --floor-ring: var(--decision);
 }
 .floor-token--you .floor-token__name {
   max-width: none;
@@ -268,6 +271,9 @@
   z-index: 1;
   border: 2px dashed var(--floor-chip-dash);
   background: var(--floor-seat-bg);
+}
+.floor-seat .floor-token__name {
+  box-shadow: none;
 }
 
 /* ---------- Desks ---------- */
@@ -294,6 +300,9 @@
   cursor: pointer;
   pointer-events: auto;
   transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
 }
 .floor-open > span:first-child {
   font-size: 16px;
@@ -305,6 +314,7 @@
 .floor-open:focus-visible {
   z-index: 4;
   box-shadow: var(--focus-ring);
+  transition: none;
 }
 .floor-overlay[data-tight] .floor-open__word {
   position: absolute;
@@ -329,6 +339,54 @@
   font: 700 11px/16px var(--font-ui);
   text-align: center;
   transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+}
+
+/* The sign over the desk of somebody who is stuck. There is nothing on top of it. */
+.floor-beacon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  width: max(24px, 34 * var(--floor-px));
+  height: max(24px, 34 * var(--floor-px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(var(--floor-label-scale));
+}
+.floor-beacon:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.floor-beacon__lamp {
+  display: block;
+  fill: var(--error);
+}
+.floor-beacon__lamp circle:first-child {
+  fill-opacity: 0.16;
+}
+.floor-beacon__lamp circle + circle {
+  stroke: var(--floor-selected-bg);
+  stroke-width: 2;
+}
+.floor-beacon__lamp path {
+  stroke: #ffffff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+/* A question as DS-Floor-Kit has it over the plan. */
+.floor-overlay[data-view='plan'] .floor-question > span {
+  width: auto;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--action-border);
+  border-radius: 9px;
+  color: var(--action-ink);
+  font-size: 11px;
 }
 
 /* ---------- Places ---------- */

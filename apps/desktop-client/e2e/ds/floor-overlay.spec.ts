@@ -18,6 +18,8 @@ test.beforeEach(async ({ page }) => {
 
 const layerOf = (stage: Locator) => stage.locator('.floor-overlay');
 const named = (stage: Locator, name: string | RegExp) => stage.getByRole('button', { name });
+/** Kai himself, and not what he asks. */
+const KAI = /^Kai.*, Frontend, /;
 /** What the floor last asked its host for. */
 const asked = (page: Page) => page.locator('.floor-lab__asked');
 /** Where the camera is, as the layer's style says. */
@@ -79,12 +81,12 @@ test('a screen reader hears who is there, in which state, at what, and where the
   await expect(stage).toMatchAriaSnapshot(`
     - region "Office floor":
       - img "Office floor with 9 people at 10 desks"
-      - 'img "Kai asked Omar: is task.status an enum?"'
       - button "Nora , Analyst, Idle. Free. Show in the inspector"
       - button "Omar Working on TSK-8 , Architect, Working. TSK-8 · Task 8. Show in the inspector"
       - button "Lena , UI/UX, Idle. Free. Show in the inspector"
       - button "Theo Benched , Docs, Paused. Benched by you. Show in the inspector"
       - button "Kai Working on TSK-7 , Frontend, Working. TSK-7 · Task 7. Show in the inspector" [pressed]
+      - 'button "Kai asked Omar: is task.status an enum?"'
       - button "Ravi TSK-11 needs you , Backend, Needs you. TSK-11 · blocked. Show in the inspector"
       - button "Mia → Ravi , QA Tester, Working. Bug report · TSK-11 → Ravi. Show in the inspector"
       - button "Sara Waiting on TSK-11 , Security, Waiting. Waiting on TSK-11. Show in the inspector"
@@ -131,7 +133,8 @@ const focused = (stage: Locator) =>
     const [at, stage] = [button.getBoundingClientRect(), el.getBoundingClientRect()];
     return {
       index: [...el.querySelectorAll('button')].indexOf(button as HTMLButtonElement),
-      ringed: getComputedStyle(button).boxShadow === ring,
+      // Around what one sees of it: the bubble of a question is smaller than its button.
+      ringed: [button, ...button.children].some((part) => getComputedStyle(part).boxShadow === ring),
       /** How far it is from the nearest edge of the stage. */
       room: Math.min(at.left - stage.left, at.top - stage.top, stage.right - at.right, stage.bottom - at.bottom),
     };
@@ -144,8 +147,8 @@ for (const [level, people] of LEVELS) {
     await choose(page, 'People', people);
     await choose(page, 'Scene', 'Live');
     const buttons = await named(stage, /./).count();
-    // The desks, with the two of the next wing, then Sam and four places.
-    expect(buttons).toBe(Number(people) + 2 + 5);
+    // The desks, with the two of the next wing and what Kai asks, then Sam and four places.
+    expect(buttons).toBe(Number(people) + 2 + 1 + 5);
     const before = await view(stage);
     await page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name: 'In' }).focus();
     for (let index = 0; index < buttons; index++) {
@@ -172,11 +175,16 @@ test('Enter and Space do what a click does', async ({ page }) => {
     ['Your desk', 'Open /desk'],
     ['Sprint board', 'Open /board'],
     ['Library', 'Open /library'],
-    ['Sandbox · 0 of 2 busy', 'Open /settings#sandbox'],
+    ['Sandbox · idle', 'Open /settings#sandbox'],
   ]) {
     await named(stage, name).press('Enter');
     await expect(asked(page)).toHaveText(wish);
   }
+  // A question shows whoever asks it.
+  await choose(page, 'Scene', 'Live');
+  await expect(named(stage, KAI)).toHaveAttribute('aria-pressed', 'false');
+  await named(stage, /^Kai asked Omar/).press('Enter');
+  await expect(named(stage, KAI)).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('whatever the Tab key reaches comes into view on a floor larger than its stage', async ({ page }) => {
@@ -189,7 +197,7 @@ test('whatever the Tab key reaches comes into view on a floor larger than its st
   await expect.poll(() => zoomOf(stage)).toBe(ZOOM_MAX);
   await page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name: 'In' }).focus();
   const views = new Set<string>();
-  for (let index = 0; index < 15; index++) {
+  for (let index = 0; index < 16; index++) {
     await page.keyboard.press('Tab');
     await frames(page);
     const now = await focused(stage);
@@ -210,25 +218,22 @@ for (const people of [8, 16, 24, 32]) {
     await choose(page, 'People', String(people));
     await office.show('live', '');
     const things = await stage.evaluate((el) =>
-      [...el.querySelectorAll<HTMLElement>('.floor-overlay button, .floor-question')].map((thing) => {
+      [...el.querySelectorAll<HTMLElement>('.floor-overlay button')].map((thing) => {
         const { left, top, width, height } = thing.getBoundingClientRect();
         const text = thing.querySelector<HTMLElement>(':is(.floor-name__token, .floor-name__text)') ?? thing;
         return {
           name: thing.textContent ?? '',
-          button: thing.matches('button'),
           box: [left, top, left + width, top + height],
           font: parseFloat(getComputedStyle(text).fontSize) * (height / thing.offsetHeight),
-          // Names may cover the edge of a question's bubble, not its sign.
-          rim: thing.matches('button') ? 0 : 5,
         };
       }),
     );
-    expect(things).toHaveLength(people + 2 + 5 + 1);
-    const small = things.filter(({ button, box, font }) => font < 10.99 || (button && Math.min(box[2] - box[0], box[3] - box[1]) < 23.99));
+    expect(things).toHaveLength(people + 2 + 1 + 5);
+    const small = things.filter(({ box, font }) => font < 10.99 || Math.min(box[2] - box[0], box[3] - box[1]) < 23.99);
     expect(small).toEqual([]);
     const hidden = things.flatMap((a, i) =>
       things.slice(i + 1).flatMap((b) => {
-        const [w, h] = [0, 1].map((side) => Math.min(a.box[side + 2], b.box[side + 2]) - Math.max(a.box[side], b.box[side]) - a.rim - b.rim);
+        const [w, h] = [0, 1].map((side) => Math.min(a.box[side + 2], b.box[side + 2]) - Math.max(a.box[side], b.box[side]));
         return w > 0.5 && h > 0.5 ? [`${a.name} / ${b.name}: ${w.toFixed(1)} × ${h.toFixed(1)}`] : [];
       }),
     );

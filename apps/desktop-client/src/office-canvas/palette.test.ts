@@ -1,9 +1,10 @@
 // @vitest-environment node
-// The floor's colours (plan P3.5): every value against Office-Iso itself, and people who look the
-// same as on the Phase 2 floor.
+// The floor's colours (plan P3.5): every value against Office-Iso itself, on the canvas and over it,
+// and people who look the same as on the Phase 2 floor.
 
 import { describe, expect, it } from 'vitest';
 import { VISIBLE_STATES } from '../design/status';
+import { tintInk } from '../stores/selectors';
 import {
   avatarAppearance,
   DAY_PALETTE,
@@ -19,7 +20,7 @@ import {
   STATE_COLORS,
   type PlanPalette,
 } from './palette';
-import { artboardTables, floorArtboard, random, repoFile } from './testing';
+import { artboardTables, contrast, floorArtboard, random, repoFile } from './testing';
 
 /** The artboard's colours for its HTML labels, which are not painted on the canvas. */
 const LABELS = ['tagBg', 'tagBd', 'tagFg', 'tagSh', 'selBg', 'chipBg', 'chipBd', 'chipFg', 'ink'];
@@ -42,6 +43,46 @@ describe('floor palettes', () => {
     expect(getFloorPalette('night')).toBe(NIGHT_PALETTE);
     expect(getStateColors('day')).toBe(STATE_COLORS);
     expect(getStateColors('night').paused.scr).not.toBe(STATE_COLORS.paused.scr);
+  });
+});
+
+// ADR-0021: "By night the floor uses the darker colours of the artboard in design/Office-Iso.dc.html.
+// The status colours stay the same."
+describe('what lies over the floor', () => {
+  const [tokens, room, plan] = ['design/tokens', 'office-canvas/office-canvas', 'office-canvas/plan-view'].map((file) => repoFile(`apps/desktop-client/src/${file}.css`));
+  /** The custom properties in a rule of a style sheet. */
+  const properties = (css: string, selector: string): Record<string, string> => {
+    const at = css.indexOf(`\n${selector} {\n`);
+    if (at < 0) throw new Error(`there is no rule for ${selector}`);
+    return Object.fromEntries([...css.slice(at, css.indexOf('\n}', at)).matchAll(/\n {2}--([\w-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]));
+  };
+  /** What they are by day and at night, as the cascade has it. */
+  const sheets: [css: string, by: Record<'day' | 'night', string>][] = [
+    [tokens, { day: ":root[data-theme='day']", night: ":root[data-theme='night']" }],
+    [room, { day: '.floor-overlay', night: ":root[data-theme='night'] .floor-overlay" }],
+    [plan, { day: ".floor-overlay[data-view='plan']", night: ":root[data-theme='night'] .floor-overlay[data-view='plan']" }],
+  ];
+  const over = (mode: 'day' | 'night') =>
+    Object.assign({}, ...sheets.flatMap(([css, by]) => (mode === 'day' ? [properties(css, by.day)] : [properties(css, by.day), properties(css, by.night)]))) as Record<string, string>;
+
+  it.each(['day', 'night'] as const)('has the colours of the states that the canvas has by %s, with glyphs one can see on them', (mode) => {
+    const css = over(mode);
+    const rings = getStateColors(mode);
+    expect(VISIBLE_STATES.map((state) => css[state])).toEqual(VISIBLE_STATES.map((state) => rings[state].ring.toLowerCase()));
+    // WCAG 1.4.11 for what is no text.
+    for (const state of VISIBLE_STATES) expect([state, contrast(css[`${state}-glyph`], css[state]) >= 3]).toEqual([state, true]);
+  });
+
+  // WCAG 1.4.3.
+  it.each(['day', 'night'] as const)('fades whoever is paused, and one can still read their letter by %s', (mode) => {
+    const tints = [...tokens.matchAll(/--tint-\w+: (#\w{6})/g)].map(([, tint]) => tint);
+    expect(tints).toHaveLength(9);
+    const veil = over(mode)['floor-fade'];
+    const ground = veil.replace(/[\d.]+\)$/, '1)');
+    for (const tint of tints) {
+      const faded = opaqueOn(veil, tint);
+      expect([tint, contrast(tintInk(tint), faded) >= 4.5, contrast(faded, ground) < contrast(tint, ground)]).toEqual([tint, true, true]);
+    }
   });
 });
 

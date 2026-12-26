@@ -6,11 +6,30 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { VisibleState } from '../design/status';
+import { parseColor } from './palette';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 
 /** A file of this repository, by its path from the root. */
 export const repoFile = (path: string): string => readFileSync(join(REPO, path), 'utf8');
+
+/**
+ * Which of these are not between their two limits, in words: a test that expects none says what is
+ * wrong, and by how much.
+ */
+export const outside = (values: Readonly<Record<string, readonly [least: number, value: number, most: number]>>): string[] =>
+  Object.entries(values).flatMap(([what, [least, value, most]]) => (value > least && value < most ? [] : [`${what}: ${value} is not between ${least} and ${most}`]));
+
+/** How well one opaque colour can be told from another, 1 … 21 (WCAG 2.2, "contrast ratio"). */
+export function contrast(a: string, b: string): number {
+  const luminance = (css: string) => {
+    const { hex } = parseColor(css);
+    const [r, g, b] = [16, 8, 0].map((shift) => ((hex >> shift) & 255) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (light + 0.05) / (dark + 0.05);
+}
 
 /** One painted path of the artboard, in paint order (fill, stroke, dashes, filter and class). */
 export interface ArtboardShape {

@@ -4,11 +4,15 @@
 
 import { describe, expect, it } from 'vitest';
 import type { OfficeData, WalkInfo } from '../data/state';
-import type { Consult, Turn } from '../protocol';
+import { AGENT_STATE_TO_VISIBLE } from '../design/status';
+import type { Agent, Consult, Task, Turn } from '../protocol';
+import { boxAt, type Box } from './boxes';
 import { Camera, ZOOM_MAX } from './camera';
 import { floorLayout, OFFICE_SCENES, officeScene } from './fixtures';
 import { floorModel, type FloorModel, type PersonModel } from './floorModel';
 import {
+  awaitedBy,
+  chipFoot,
   CHIPS_TOUCH_BELOW,
   consultLine,
   consultText,
@@ -19,6 +23,8 @@ import {
   labelSize,
   layerStyle,
   levelOf,
+  lineToHead,
+  lineToPlace,
   nameAt,
   nameBoxes,
   nameDetails,
@@ -26,14 +32,15 @@ import {
   nameText,
   openConsults,
   readingOrder,
+  spotAcross,
   spotAt,
   spotLabel,
   spotsOf,
-  type Box,
+  stuckText,
 } from './overlayModel';
 import type { Walker, WalkPhase } from './pathfinding/walker';
 import { floorBounds, type Pt } from './projection';
-import { artboard, random, WALKING_MIA, type Artboard } from './testing';
+import { artboard, floorArtboard, random, WALKING_MIA, type Artboard } from './testing';
 
 const NOW = Date.UTC(2026, 0, 5, 9);
 const SETTINGS = { mode: 'day', perspective: 'iso', selectedId: null, reducedMotion: false } as const;
@@ -167,6 +174,13 @@ describe('chips', () => {
       ['Library', '/library'],
       ['Sandbox · 1 of 2 busy', '/settings#sandbox'],
     ]);
+    // In the drawing's own words.
+    const sandbox = spots[3];
+    for (const scene of ['live', 'done'] as const) {
+      const words = artboard(scene, 'day').spots.map((s) => s.label);
+      expect(words).toContain(spotLabel(sandbox, officeScene(scene).sandbox));
+    }
+    expect(spotLabel(sandbox, { ...live.sandbox, runners_busy: 3, runners_max: 4 })).toBe('Sandbox · 3 of 4 busy');
     expect(spotsOf(floorLayout(32).hotspots)).toHaveLength(4);
   });
 
@@ -175,6 +189,13 @@ describe('chips', () => {
     const [board, sandbox] = [82, 148];
     const [a, b] = spotsOf(live.layout.hotspots).filter((s) => s.kind === 'SPRINT_BOARD' || s.kind === 'SANDBOX');
     expect((spotAt(b)[0] - spotAt(a)[0]) * CHIPS_TOUCH_BELOW).toBeGreaterThan((board + sandbox) / 2);
+    /** The room between them on a floor of so many CSS px per world px. */
+    const gap = (scale: number, tight: boolean) => {
+      const box = (spot: typeof a, width: number) => boxAt(spotAt(spot), [width, 24], 1 / scale, spotAcross(spot.kind, tight));
+      return (box(b, sandbox)[0] - box(a, board)[2]) * scale;
+    };
+    expect([gap(CHIPS_TOUCH_BELOW, false), gap(CHIPS_TOUCH_BELOW, true), gap(0.35, true)].every((px) => px > 0)).toBe(true);
+    expect(gap(0.6, false)).toBeLessThan(0);
   });
 });
 
@@ -214,52 +235,34 @@ describe('a question', () => {
     expect(consultText(live, question)).toBe('Kai asked Omar: is task.status an enum?');
   });
 
-  it('goes up as far as the names around it need, and its line with it', () => {
-    // At the size of the reference window, where the names of Kai and Omar are this wide.
+  it('stays off names and heads, and its line goes with it', () => {
+    // At the size of the reference window.
     const px = 1 / 0.788;
-    expect(nameBoxes(person('kai'), [10, 100], 2, [30, 12])).toEqual([[-20, 74, 40, 98]]);
-    const [kai, omar, nora] = ['kai', 'omar', 'nora'].map((id) => headOf(person(id), undefined));
-    const name = (head: Pt, width: number) => nameBoxes(person('kai'), head, px, [width, 24])[0];
-    const drawn = between(kai, omar);
-    // Omar's covers its edge. That is how the drawing would have it, too.
-    expect(between(kai, omar, [name(kai, 165), name(omar, 175), name(nora, 60)], px)).toEqual(drawn);
-    // Selected, Kai's is wider. The next gap is between it and Nora's.
-    const names = [name(kai, 222), name(omar, 175), name(nora, 60)];
-    const { path, bubble } = between(kai, omar, names, px);
-    expect(bubble[0]).toBe(drawn.bubble[0]);
-    expect(bubble[1]).toBeCloseTo(Math.min(names[0][1], names[1][1]) - 9 * px, 9);
-    expect(bubble[1] - 9 * px).toBeGreaterThan(names[2][3]);
-    // Still a curve from head to head: its middle rises as far as the bubble does.
-    const middle = (d: string) => {
-      const [, y0, , y1, , y2] = d.match(/-?[\d.]+/g)!.map(Number);
-      return (y0 + 2 * y1 + y2) / 4;
-    };
-    expect(middle(drawn.path) - middle(path)).toBeCloseTo(drawn.bubble[1] - bubble[1], 0);
-  });
-
-  it('finds the lowest gap there is, however names hang', () => {
-    const rnd = random(88);
-    const seen = { stays: 0, moves: 0 };
-    const mistakes: string[] = [];
-    for (let round = 0; round < 400; round++) {
-      const px = 1 + rnd();
-      const names = Array.from({ length: Math.floor(rnd() * 12) }, (): Box => {
-        const size = [20 + rnd() * 200, 10 + rnd() * 20] as const;
-        return nameBoxes(person('kai'), [rnd() * 400 - 200, rnd() * -300 + 20], px, size)[0];
-      });
-      const free = (y: number, room: number) => names.every(([left, top, right, bottom]) => left >= room * px || right <= -room * px || top >= y + room * px - 1e-9 || bottom <= y - room * px + 1e-9);
-      const { bubble } = between([-50, 0], [50, 0], names, px);
-      if (free(-14, 6)) {
-        seen.stays++;
-        if (bubble[1] !== -14) mistakes.push(`${round}: left its place`);
-        continue;
-      }
-      seen.moves++;
-      if (!free(bubble[1], 9)) mistakes.push(`${round}: hidden`);
-      for (let y = -14; y > bubble[1] + 0.25; y -= 0.25) if (free(y, 9)) mistakes.push(`${round}: there is room at ${y}, not only at ${bubble[1]}`);
+    expect(nameBoxes(person('kai'), [10, 100], 2, [30, 12])).toEqual([
+      [-20, 74, 40, 98],
+      [0, 100, 20, 124],
+    ]);
+    const [kai, omar] = ['kai', 'omar'].map((id) => headOf(person(id), undefined));
+    /** Everybody's name and head, with names this wide. */
+    const taken = (width: number) => [...people.values()].flatMap((p) => nameBoxes(p, headOf(p, undefined), px, [width, 24]));
+    const drawn = between(kai, omar, [], px);
+    // Names as short as the drawing's leave it where it is, but for a px or two.
+    expect(Math.hypot(...between(kai, omar, taken(60), px).bubble.map((v, i) => v - drawn.bubble[i]))).toBeLessThan(3 * px);
+    for (const width of [90, 120, 175, 222]) {
+      const { path, bubble, box } = between(kai, omar, taken(width), px);
+      // As large as a target has to be, with a gap around it, and all of it is free.
+      expect([(box[2] - box[0]) / px, (box[3] - box[1]) / px]).toEqual([expect.closeTo(26, 9), expect.closeTo(26, 9)]);
+      expect([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]).toEqual(bubble.map((v) => expect.closeTo(v, 9)));
+      expect(taken(width).filter(([left, top, right, bottom]) => Math.min(right, box[2]) - Math.max(left, box[0]) > 1e-9 && Math.min(bottom, box[3]) - Math.max(top, box[1]) > 1e-9)).toEqual([]);
+      // Still a curve from head to head. Its middle goes as far as the bubble does.
+      const middle = (d: string) => {
+        const [x0, y0, x1, y1, x2, y2] = d.match(/-?[\d.]+/g)!.map(Number);
+        return [(x0 + 2 * x1 + x2) / 4, (y0 + 2 * y1 + y2) / 4];
+      };
+      const [was, is] = [middle(drawn.path), middle(path)];
+      expect([is[0] - was[0], is[1] - was[1]]).toEqual(bubble.map((v, i) => expect.closeTo(v - drawn.bubble[i], 0)));
+      expect(path.split(/[MQ ]/).filter((_, i) => i !== 3 && i !== 4)).toEqual(drawn.path.split(/[MQ ]/).filter((_, i) => i !== 3 && i !== 4));
     }
-    expect(mistakes.slice(0, 5)).toEqual([]);
-    expect(Math.min(seen.stays, seen.moves)).toBeGreaterThan(100);
   });
 
   it('makes room for names as large as they are, or get while it stays where it is', () => {
@@ -268,6 +271,12 @@ describe('a question', () => {
     // Closer than that, or farther away.
     expect([labelSize('tag', 0.7316), labelSize('token', 0.4759)]).toEqual([1 / 0.75, 2]);
     expect([labelSize('token', 1), labelSize('tag', 0.4759)]).toEqual([2, 1 / 0.75]);
+  });
+
+  it('comes after those that were asked before it', () => {
+    const third = ask({ id: 'cns_3', from_agent_id: 'sam', to_agent_id: 'kai', asked_at: question.asked_at + 1 });
+    const second = ask({ id: 'cns_2', from_agent_id: 'mia', to_agent_id: 'kai', asked_at: question.asked_at });
+    expect(open([third, question, second])).toEqual(['cns_1', 'cns_2', 'cns_3']);
   });
 
   it.each(OFFICE_SCENES)('is only open where the drawing has one: %s', (scene) => {
@@ -313,5 +322,74 @@ describe('the floor', () => {
   it('says in one line who and what is there', () => {
     expect(floorSummary(floorModel(live, SETTINGS))).toBe('Office floor with 9 people at 10 desks');
     expect(floorSummary(floorModel(officeScene('kickoff', 8, NOW), SETTINGS))).toBe('Office floor with 7 people at 10 desks');
+  });
+});
+
+// ADR-0004: "The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague,
+// a slot or you)."
+describe('the line of somebody who waits', () => {
+  const { sara, kai } = live.agents;
+  const [hers] = Object.values(live.tasks).filter((t) => t.assigned_agent_id === 'sara');
+  const stuck = live.tasks[live.agents.ravi.current_task_id!];
+  /** The office with some of its tasks as they are not. */
+  const withTasks = (...tasks: Task[]): OfficeData => ({ ...live, tasks: { ...live.tasks, ...Object.fromEntries(tasks.map((t) => [t.id, t])) } });
+
+  it('leads to you, or to the racks, whatever else there is to do', () => {
+    for (const agent of [sara, kai]) {
+      expect(awaitedBy(live, { ...agent, state: 'PAUSED_HITL' })).toEqual({ place: 'YOUR_DESK' });
+      expect(awaitedBy(live, { ...agent, state: 'WAITING_SLOT' })).toEqual({ place: 'SANDBOX' });
+    }
+  });
+
+  it('leads to whoever has the task that comes before theirs', () => {
+    expect([hers.depends_on, stuck.assigned_agent_id, awaitedBy(live, sara)]).toEqual([[stuck.id], 'ravi', { agentId: 'ravi' }]);
+    // As in the golden project, where Sara is not at any task yet.
+    const waiting = { ...sara, current_task_id: null };
+    expect(awaitedBy(live, waiting)).toEqual({ agentId: 'ravi' });
+    // What is done holds up nobody, and neither does what nobody does, or what she does herself.
+    const others = ['tsk_1', 'tsk_5'];
+    for (const agent of [sara, waiting]) {
+      expect(awaitedBy(withTasks({ ...stuck, status: 'DONE' }), agent)).toBeNull();
+      expect(awaitedBy(withTasks({ ...stuck, assigned_agent_id: null }), agent)).toBeNull();
+      expect(awaitedBy(withTasks({ ...stuck, assigned_agent_id: 'sara' }), agent)).toBeNull();
+      const [first, second] = others.map((id, i): Task => ({ ...live.tasks[id], assigned_agent_id: [null, 'omar'][i] }));
+      expect(awaitedBy(withTasks(first, second, { ...hers, depends_on: [first.id, second.id, stuck.id] }), agent)).toEqual({ agentId: 'omar' });
+    }
+  });
+
+  it('is only drawn when somebody knows where to', () => {
+    // Kai asked somebody something. This page has not heard whom: what his next task waits for is
+    // not it.
+    const next: Task = { ...hers, id: 'next', assigned_agent_id: 'kai', status: 'READY' };
+    const office = withTasks(next);
+    expect(awaitedBy(office, { ...kai, state: 'WAITING_FOR_PEER' })).toBeNull();
+    expect(awaitedBy(office, { ...kai, state: 'WAITING_FOR_PEER', current_task_id: null })).toEqual({ agentId: 'ravi' });
+    expect(awaitedBy(withTasks({ ...next, status: 'DONE' }), { ...kai, state: 'WAITING_FOR_PEER', current_task_id: null })).toBeNull();
+    expect(awaitedBy(live, { ...sara, current_task_id: 'gone' })).toBeNull();
+    // Whoever does not wait has none.
+    const states = Object.entries(AGENT_STATE_TO_VISIBLE) as [Agent['state'], string][];
+    for (const [state, visible] of states) expect([state, awaitedBy(live, { ...sara, state }) !== null]).toEqual([state, visible === 'waiting']);
+  });
+
+  it('is the arc of a question between two heads, and comes to a chip from below', () => {
+    const [from, to] = ['sara', 'ravi'].map((id) => headOf(person(id), undefined));
+    expect(lineToHead(from, to, levelOf(from, to))).toBe(consultLine(from, to, levelOf(from, to)).path);
+    for (const spot of spotsOf(live.layout.hotspots)) {
+      const [x, y] = spotAt(spot);
+      // A chip is 24 px high.
+      expect(chipFoot(spot, 1.3)).toEqual([x, y + 12 * 1.3]);
+      const [x0, y0, x1, y1, x2, y2] = lineToPlace(from, chipFoot(spot, 1.3)).match(/-?[\d.]+/g)!.map(Number);
+      expect([x0, y0, x2, y2]).toEqual([from[0], from[1] + 4, x, y + 12 * 1.3].map((v) => expect.closeTo(v, 0)));
+      expect([x1 - x2, y1 > y2]).toEqual([expect.closeTo(0, 0), true]);
+    }
+  });
+});
+
+describe('the sign over the desk of somebody who is stuck', () => {
+  it('says so in the artboard’s words', () => {
+    const [, label] = /aria-label="(Ravi is stuck[^"]*)"/.exec(floorArtboard('live').html)!;
+    expect(stuckText(live, live.agents.ravi)).toBe(label.replace('TSK-108', 'TSK-11'));
+    expect(stuckText(live, { ...live.agents.ravi, current_task_id: null })).toBe('Ravi is stuck. Open alerts');
+    expect(stuckText(live, { ...live.agents.ravi, current_task_id: 'gone' })).toBe('Ravi is stuck. Open alerts');
   });
 });

@@ -191,6 +191,25 @@ describe('the beacon of whoever is stuck', () => {
     expect(signals.beacon('sara')).toBeCloseTo(0.35, 9);
   });
 
+  // Rings and lights are on the canvas. In the plan there is only the sign over a desk.
+  it('blinks as it does without them, and then nothing comes any more', () => {
+    const [alone, all] = [new Signals(0), new Signals(0)];
+    for (const signals of [alone, all]) signals.show(office({ ravi: 'error', kai: 'working' }, { runnersBusy: 2 }), 5_300);
+    const wrong: number[] = [];
+    for (let ms = 0; ms < 10_000; ms++) {
+      const due = alone.blink(5_300 + ms);
+      all.update(5_300 + ms);
+      if (alone.beacon('ravi') !== all.beacon('ravi') || due !== (ms < BLINKS * BLINK_MS ? 5_300 + ms : Infinity)) wrong.push(ms);
+    }
+    expect(wrong).toEqual([]);
+    // Whoever gets stuck later begins on time.
+    alone.show(office({ ravi: 'error', kai: 'error' }), 20_000);
+    expect([alone.blink(20_000), alone.blink(20_500), alone.beacon('kai')]).toEqual([20_000, 20_500, expect.closeTo(0.35, 9)]);
+    // With reduced motion it is on.
+    alone.show(office({ ravi: 'error', kai: 'error' }, { reducedMotion: true }), 20_600);
+    expect([alone.blink(20_600), alone.beacon('kai')]).toEqual([Infinity, 1]);
+  });
+
   it('stays on when somebody sets the clock back', () => {
     const signals = new Signals(0);
     signals.show(office({ ravi: 'error' }), 3_600_000);
@@ -260,12 +279,14 @@ describe('pulses and lights', () => {
     const always = opened(at);
     seen(always, at);
     const expected = seen(always, later);
-    // Nobody looked, everything stood still, or nobody worked.
+    // Nobody looked, everything stood still, nobody worked, or there was the plan of the office.
     const still = opened(at, { ...busy, reducedMotion: true });
     still.update(at + 300);
     const idle = opened(at, office());
     idle.update(at + 300);
-    for (const signals of [opened(at), still, idle]) {
+    const plan = opened(at);
+    plan.blink(at + 300);
+    for (const signals of [opened(at), still, idle, plan]) {
       signals.show(busy, later);
       expect(seen(signals, later)).toEqual(expected);
     }

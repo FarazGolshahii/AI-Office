@@ -67,7 +67,7 @@ function stepAt(ms: number, steps: readonly number[], period: number): { step: n
 }
 
 /** How bright a beacon is when `share` of a blink is over: least in the middle. */
-const blink = (share: number) => 1 - (1 - BEACON_LOW) * EASE_IN_OUT(1 - Math.abs(2 * share - 1));
+const brightness = (share: number) => 1 - (1 - BEACON_LOW) * EASE_IN_OUT(1 - Math.abs(2 * share - 1));
 
 /**
  * The specks of a landing packet when `share` of the burst is over: how far they are on their way,
@@ -114,18 +114,17 @@ export class Signals {
    * a beacon blinks, `Infinity` if nothing will.
    */
   update(now: number): number {
-    this.now = now;
+    let due = this.blink(now);
     this.leds = 1;
     this.ring = this.working ? STILL : NO_RING;
     if (this.still) return Infinity;
 
     const { start } = this;
-    let due = Infinity;
     if (this.building) {
       const next = stepAt(now - start, LED_STEPS, LED_MS);
       const dark = Math.min(next.step, LED_STEPS.length - next.step) / LED_DOWN.length;
       this.leds = 1 - (1 - LED_LOW) * dark;
-      due = start + next.due;
+      due = Math.min(due, start + next.due);
     }
     if (this.working) {
       const next = stepAt(now - start, RING_STEPS, PULSE_MS);
@@ -133,6 +132,13 @@ export class Signals {
       this.ring = next.step === 0 ? NO_RING : { width: PULSE.width * share, opacity: PULSE.opacity * (1 - share) };
       due = Math.min(due, start + next.due);
     }
+    return due;
+  }
+
+  /** The same for the beacons alone, which is all that the plan has of this. */
+  blink(now: number): number {
+    this.now = now;
+    let due = Infinity;
     for (const [id, start] of this.stuck) {
       // Done, or the clock was set back: then nobody waits until it is there again.
       if (now >= start + BLINKS * BLINK_MS || now < start - BLINK_MS) this.stuck.set(id, -Infinity);
@@ -144,7 +150,7 @@ export class Signals {
   /** How bright somebody's beacon is, 0 … 1. */
   beacon(id: string): number {
     const since = this.now - (this.stuck.get(id) ?? -Infinity);
-    return since < 0 || since >= BLINKS * BLINK_MS ? 1 : blink((since % BLINK_MS) / BLINK_MS);
+    return since < 0 || since >= BLINKS * BLINK_MS ? 1 : brightness((since % BLINK_MS) / BLINK_MS);
   }
 
   /**

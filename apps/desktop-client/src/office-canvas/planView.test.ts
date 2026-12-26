@@ -5,23 +5,30 @@
 import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../data/state';
 import { shortRole } from '../stores/selectors';
+import { Camera, ZOOM_MAX } from './camera';
 import { floorLayout, OFFICE_SCENES, officeScene } from './fixtures';
 import { floorModel, type FloorModel } from './floorModel';
 import { hitTest, targetsOf } from './hitTest';
-import { spotsOf } from './overlayModel';
+import { labelSize, nameLevel, spotsOf } from './overlayModel';
 import type { Walker } from './pathfinding/walker';
 import { PERSPECTIVES } from './perspective';
 import {
   AVATAR,
   AVATAR_MIN,
+  BEACON,
+  BEACON_MIN,
+  beaconAt,
+  beaconBox,
   cardTurns,
   CHAIR,
   GRID,
+  papersAt,
   PLAN,
   PLAN_WALL,
   planBounds,
   planDeskTarget,
   planHireAt,
+  planLineEnd,
   planPersonTarget,
   planSpotAt,
   planText,
@@ -35,7 +42,7 @@ import {
   WORDS_FROM,
 } from './planView';
 import { contains, type Pt } from './projection';
-import { floorArtboard, random, repoFile } from './testing';
+import { floorArtboard, outside, random, repoFile } from './testing';
 
 const NOW = Date.UTC(2026, 0, 5, 9);
 const STAFF = [8, 16, 24, 32];
@@ -80,7 +87,10 @@ describe('the plan', () => {
     for (const [state, person] of [['working', 'kai'], ['waiting', 'sara'], ['error', 'ravi']]) {
       expect(rule(`.floor-token[data-state='${state}']`)).toBe(` --floor-halo: ${stateOf(person).halo}; `);
     }
-    expect(rule(".floor-token[data-state='paused'] .floor-token__face")).toBe(` opacity: ${stateOf('theo').dim}; `);
+    // All of whoever is paused is faint there. Here it is the colour behind their letter, and
+    // `palette.test.ts` has how faint.
+    expect(Number(stateOf('theo').dim)).toBeLessThan(1);
+    expect(rule(".floor-token[data-state='paused'] .floor-token__disc")).toBe(' background-image: linear-gradient(var(--floor-fade), var(--floor-fade)); ');
     expect(html).toContain(`box-shadow: 0 4px 10px rgba(23,24,28,0.16), ${stateOf('mia').halo}`);
     expect(rule('.floor-person[data-walking] .floor-token')).toBe(' --floor-lift: 0 4px 10px rgba(23,24,28,0.16); ');
     const same: [selector: string, there: string, parts: string[]][] = [
@@ -91,6 +101,16 @@ describe('the plan', () => {
       const [drawn] = html.slice(0, html.indexOf(there)).split('<span style="').slice(-1);
       for (const part of parts) expect([selector, part, rule(selector).includes(`${part};`), drawn.includes(`${part};`)]).toEqual([selector, part, true, true]);
     }
+    // The sign over a desk. `OverlayLayer.test.tsx` has the same measures in its picture.
+    const [, halo, lamp, glyph] = /aria-label="Ravi is stuck[^"]*" style="([^"]*)">\s*<span style="([^"]*)"><svg ([\s\S]*?)<\/svg>/.exec(html)!;
+    expect(halo).toContain('width: 34px; height: 34px; border-radius: 999px; background: rgba(214,48,48,0.16)');
+    expect(lamp).toContain('width: 22px; height: 22px; border-radius: 999px; background: #D63030; box-shadow: 0 0 0 2px #FFFFFF');
+    expect(glyph).toMatch(/^width="14" height="14" viewBox="0 0 12 12".*<path d="M6 2\.8V6\.8M6 9h\.01" fill="none" stroke="#FFFFFF" stroke-width="1\.8" stroke-linecap="round">/);
+    expect(rule('.floor-beacon__lamp circle:first-child')).toBe(' fill-opacity: 0.16; ');
+    expect(rule('.floor-beacon__lamp circle + circle')).toBe(' stroke: var(--floor-selected-bg); stroke-width: 2; ');
+    expect(rule('.floor-beacon__lamp path')).toBe(' stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; ');
+    // It is as large as it is drawn, and one can press it where it would be smaller.
+    expect(rule('.floor-beacon')).toContain(`width: max(${BEACON_MIN}px, ${BEACON} * var(--floor-px)); height: max(${BEACON_MIN}px, ${BEACON} * var(--floor-px));`);
     expect(html).toContain('border: 2px dashed #A8A397; background: rgba(255,255,255,0.4)');
     expect(rule('.floor-seat')).toContain('border: 2px dashed var(--floor-chip-dash)');
   });
@@ -273,12 +293,13 @@ describe('places in the plan', () => {
     // Over the board and over the shelves, from the west wall on: a chip has its lower left corner there.
     for (const [kind, below] of [['SPRINT_BOARD', thing('SPRINT_BOARD')], ['LIBRARY', thing('SHELF')]] as const) {
       const [x, y] = spots.get(kind)!;
-      expect([x > 0, x < 16, y < below.y * 64, below.y * 64 - y < 16]).toEqual([true, true, true, true]);
+      expect(outside({ [`${kind} x`]: [0, x, 16], [`${kind} y`]: [below.y * 64 - 16, y, below.y * 64] })).toEqual([]);
     }
     // Right of the racks.
     const racks = layout.furniture.filter((f) => f.kind === 'RACK');
     const [x, y] = spots.get('SANDBOX')!;
-    expect([x > Math.max(...racks.map((r) => r.x + r.w)) * 64, y > racks[0].y * 64, y < (racks[0].y + 1) * 64]).toEqual([true, true, true]);
+    expect(x).toBeGreaterThan(Math.max(...racks.map((r) => r.x + r.w)) * 64);
+    expect(outside({ y: [racks[0].y * 64, y, (racks[0].y + 1) * 64] })).toEqual([]);
     // You sit south of the middle of your desk, as everybody does.
     const desk = thing('CEO_DESK');
     const you = spots.get('YOUR_DESK')!;
@@ -288,14 +309,64 @@ describe('places in the plan', () => {
     expect(inside(you, zone('CEO_OFFICE'))).toBe(true);
   });
 
+  // ADR-0004: "The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague,
+  // a slot or you)."
+  it('are where the line of whoever waits for them ends, at every zoom of every floor', () => {
+    const css = repoFile('apps/desktop-client/src/office-canvas/plan-view.css');
+    const [, aside] = /data-kind='SANDBOX'\] {\s+margin-left: calc\(\(var\(--floor-label-scale\) - 1\) \* (\d+)px\)/.exec(css)!.map(Number);
+    for (const staff of STAFF) {
+      const { tiles_w, tiles_h, hotspots } = floorLayout(staff);
+      const camera = new Camera();
+      camera.setFloor(planBounds(tiles_w, tiles_h), 0, PLAN);
+      camera.resize(934, 624);
+      const { base, fitZoom } = camera;
+      const [racks, desk] = ['SANDBOX', 'YOUR_DESK'].map((kind) => spotsOf(hotspots).find((spot) => spot.kind === kind)!);
+      for (let zoom = fitZoom; zoom < ZOOM_MAX; zoom += 0.01) {
+        const px = labelSize(nameLevel(zoom), fitZoom) / base;
+        // How large the chip is, and how far it has moved aside: in the layer, which is `base` times
+        // as large as the floor.
+        const scale = Math.max(1, 1 / zoom);
+        const [corner, foot] = planSpotAt(racks);
+        const [x, y] = planLineEnd(racks, px);
+        const along = ((x - corner) * base - (scale - 1) * aside) / scale;
+        // "Sandbox · idle" is 90 px wide or more.
+        expect(outside({ [`${staff} people at ${zoom.toFixed(2)}`]: [5, along, 85] })).toEqual([]);
+        expect(y).toBe(foot);
+        expect(planLineEnd(desk, px)).toEqual(planSpotAt(desk));
+      }
+    }
+  });
+
   it('are the middle of an open desk, and the corner of the papers that wait on one', () => {
     const slot = { x: 6, y: 8.6 };
     expect(planHireAt(slot)).toEqual([6 * 64 + 64, 8.6 * 64 + 32]);
     // "+ Open desk" is 78.4 px wide. The smallest desk that says so has 3 px more on both sides.
     expect((WORDS_FROM * 128 - 78.4) / 2).toBeCloseTo(3, 0);
     const [x, y] = queueAt(slot);
-    // Ravi's on the artboard: the number's circle of 15 px at (22, 3) while his papers are at (13, 12).
-    expect([x - 6 * 64, y - 8.6 * 64].map((v) => +v.toFixed(6))).toEqual([22 + 15 / 2, 3 + 15 / 2 + 18]);
+    // Ravi's on the artboard, inside of the 1 px border of his desk: the number's circle of 15 px at
+    // (22, 3) while his papers are at (13, 12).
+    expect([x - 6 * 64, y - 8.6 * 64].map((v) => +v.toFixed(6))).toEqual([1 + 22 + 15 / 2, 1 + 3 + 15 / 2 + 18]);
+    // A packet lands on the papers: their upper sheet is 15 × 19 px large.
+    expect(html).toContain('left: 13px; top: 12px; width: 15px; height: 19px;');
+    const papers = papersAt(slot);
+    expect([papers[0] - 6 * 64, papers[1] - 8.6 * 64].map((v) => +v.toFixed(6))).toEqual([1 + 13 - 1.5 + 15 / 2, 1 + 12 - 1 + 19 / 2 + 18]);
+  });
+
+  // DS-Floor-Kit: "Beacon. Over a desk that needs you; also shown in the side panel."
+  it('are the other corner of a desk for the sign that whoever works there needs you', () => {
+    // Ravi's desk is at (584, 372).
+    const [, left, top, size] = /aria-label="Ravi is stuck[^"]*" style="position: absolute; left: (\d+)px; top: (\d+)px; width: (\d+)px;/.exec(html)!.map(Number);
+    const slot = { x: 6, y: 5 };
+    const [x, y] = beaconAt(slot);
+    expect([BEACON, x - 6 * 64, y - 5 * 64]).toEqual([size, left - 584 + size / 2, top - 372 + size / 2]);
+    // It shrinks with the floor until it would be too small to press.
+    const width = (px: number) => {
+      const [from, up, to, down] = beaconBox(slot, px);
+      expect([(from + to) / 2, (up + down) / 2, down - up]).toEqual([x, y, to - from].map((v) => expect.closeTo(v, 9)));
+      return to - from;
+    };
+    expect([width(0.5), width(1), width(BEACON / BEACON_MIN)]).toEqual([34, 34, 34].map((v) => expect.closeTo(v, 9)));
+    expect(width(2)).toBeCloseTo(2 * 24, 9);
   });
 });
 
@@ -310,7 +381,8 @@ describe('wings in the plan', () => {
       const within = corners.map(([cx, cy]) => cx > left && cx < right && cy > top && cy < bottom);
       expect(within).toEqual(corners.map(() => wing === wings + 1));
     }
-    expect([left > 0, top > 0, right < layout.tiles_w * 64, bottom < layout.tiles_h * 64]).toEqual([true, true, true, true]);
+    const [wide, high] = [layout.tiles_w * 64, layout.tiles_h * 64];
+    expect(outside({ left: [0, left, wide], top: [0, top, high], right: [0, right, wide], bottom: [0, bottom, high] })).toEqual([]);
 
     const names = wingNames(layout);
     expect(names.map((w) => w.name)).toEqual([...Array.from({ length: wings }, (_, i) => `Wing ${i + 1}`), 'Expansion wing']);
@@ -320,12 +392,13 @@ describe('wings in the plan', () => {
       .forEach(({ x, y, w, h }, i) => {
         // Its lower left corner, where there are no desks.
         const { at, width } = names[i];
-        expect([at[0] > x * 64, at[1] > (y + h - 0.5) * 64, at[1] < (y + h) * 64, at[0] + width < (x + w) * 64]).toEqual([true, true, true, true]);
+        const [west, east, south] = [x * 64, (x + w) * 64, (y + h) * 64];
+        expect(outside({ start: [west, at[0], east], end: [west, at[0] + width, east], y: [south - 32, at[1], south] }), names[i].name).toEqual([]);
         expect(layout.desk_slots.every((slot) => slot.seat.y * 64 + AVATAR / 2 < at[1] - 14)).toBe(true);
       });
     const coming = names[wings];
     const desks = layout.desk_slots.filter((slot) => slot.wing > wings);
-    expect([coming.at[0] > left, coming.at[1] > top, coming.at[0] + coming.width < right]).toEqual([true, true, true]);
+    expect(outside({ start: [left, coming.at[0], right], end: [left, coming.at[0] + coming.width, right], y: [top, coming.at[1], bottom] })).toEqual([]);
     // Beside the base room one of its plants stands there, and the whole name fits before it: it is
     // 110.2 px wide.
     const plants = layout.furniture.filter((f) => f.kind === 'PLANT' && (f.x + f.w) * 64 > left && f.x * 64 < right && (f.y + f.h) * 64 > coming.at[1] && f.y * 64 < coming.at[1] + 14 / 0.7358);

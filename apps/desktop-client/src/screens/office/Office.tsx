@@ -7,9 +7,9 @@ import { EmptyState } from '../../components/ui/Feedback';
 import { Icon } from '../../design/Icon';
 import type { Camera } from '../../office-canvas/camera';
 import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
-import type { Alert, Hotspot } from '../../protocol';
+import type { Alert } from '../../protocol';
 import { now, office } from '../../stores/office';
-import { agentName, floorStatusLine, officeFrozen, pipeline, topAlert } from '../../stores/selectors';
+import { agentName, alertsInOrder, floorStatusLine, officeFrozen, pipeline, topAlert } from '../../stores/selectors';
 import { floorView, setFloorView, setThemeChoice, theme } from '../../stores/ui';
 import { floorCamera, selectAgent } from '../../stores/view';
 import { inspectedAgent, SidePanel } from './SidePanel';
@@ -51,11 +51,6 @@ function OfficeFloor() {
     });
   const zoomBy = (dir: 1 | -1) => staffed() && floor.look((camera) => camera.step(dir));
 
-  const onHotspot = (h: Hotspot) => {
-    if (h.kind === 'HIRE') overlays.openDialog('hire', { step: '1' });
-    else navigate(h.route || '/office');
-  };
-
   return (
     <div class="office">
       <div class="office__main">
@@ -88,8 +83,9 @@ function OfficeFloor() {
               camera={floorCamera}
               covers={() => stage.querySelectorAll('.stage__hud, .stage__alert')}
               onPick={(id) => selectAgent(id)}
+              onAlert={(id) => overlays.openPanel('alerts', { alert: alertsInOrder(office).find((a) => a.agent_id === id)?.id })}
               onHire={(slot) => overlays.openDialog('hire', { step: '1', slot })}
-              onHotspot={onHotspot}
+              onHotspot={(spot) => navigate(spot.route || '/office')}
               onView={onView}
               ref={(handle) => (floor = handle)}
             />

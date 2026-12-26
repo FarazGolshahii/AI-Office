@@ -6,7 +6,6 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import { Button } from '../components/ui/Button';
 import { Notice } from '../components/ui/Feedback';
 import type { OfficeData } from '../data/state';
-import type { Hotspot } from '../protocol';
 import { reducedMotion } from '../stores/ui';
 import { ZOOM_STEP_MS, type Camera, type Margins } from './camera';
 import { floorModel, type FloorModel, type FloorPerspective } from './floorModel';
@@ -15,7 +14,7 @@ import { diffLayout } from './growth';
 import { hitTest, targetsOf } from './hitTest';
 import type { FloorOptions, FloorView, RendererState } from './index';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
-import { floorSummary } from './overlayModel';
+import { floorSummary, type Spot } from './overlayModel';
 import type { FloorMode } from './palette';
 import { PERSPECTIVES } from './perspective';
 import type { Bounds } from './projection';
@@ -59,8 +58,10 @@ export interface OfficeCanvasProps {
   /** What lies over the stage. Nothing that gets the focus ends up under it (WCAG 2.4.11). */
   covers?: () => Iterable<Element>;
   onPick: (agentId: string) => void;
+  /** Somebody is stuck: what is wrong? */
+  onAlert: (agentId: string) => void;
   onHire: (slotId: string) => void;
-  onHotspot: (hotspot: Hotspot) => void;
+  onHotspot: (spot: Spot) => void;
   /** The view has changed. */
   onView?: (camera: Camera) => void;
   /** The canvas started, lost its graphics context, got it back or failed. */
@@ -112,6 +113,8 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   });
   /** Somebody who is on their way. Where nothing is drawn nobody is: they would never arrive. */
   const walker = (agentId: string) => (drawing() ? floor()?.walker(agentId) : undefined);
+  /** How bright a beacon is. Without frames it is simply on. */
+  const beacon = (agentId: string) => (drawing() ? floor()?.beacon(agentId) : undefined) ?? 1;
 
   let seen = -1;
   const follow = () => {
@@ -269,8 +272,10 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
           model={shown()}
           camera={camera}
           walker={walker}
+          beacon={beacon}
           now={props.now}
           onPick={props.onPick}
+          onAlert={props.onAlert}
           onHire={props.onHire}
           onHotspot={props.onHotspot}
           ref={(handle) => (overlay = handle)}

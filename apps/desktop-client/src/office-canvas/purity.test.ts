@@ -14,6 +14,7 @@ const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' })
 
 /** Files that touch neither the DOM nor PixiJS. */
 const PURE = [
+  'boxes.ts',
   'camera.ts',
   'easing.ts',
   'fixtures.ts',
