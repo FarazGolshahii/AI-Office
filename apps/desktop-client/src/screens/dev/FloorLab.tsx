@@ -141,7 +141,7 @@ export default function FloorLab() {
       const to = able[(i + 5) % able.length];
       const trip = { from: from.at, to: to.at, startedAt, until: startedAt + WALK_MS };
       const [[what, handoffType], escalation] = [HANDOFFS[i % 2], i % 6 === 5];
-      return { ...trip, agentId: from.id, toAgentId: to.id, label: `${escalation ? 'Escalation' : what} · TSK-${i + 1}`, handoffType, escalation };
+      return { ...trip, agentId: from.id, toAgentId: escalation ? null : to.id, label: `${escalation ? 'Escalation' : what} · TSK-${i + 1}`, handoffType, escalation };
     });
     setWalks((all) => [...all, ...sent]);
   };
