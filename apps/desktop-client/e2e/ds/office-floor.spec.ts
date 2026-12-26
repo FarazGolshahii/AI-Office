@@ -337,18 +337,18 @@ test('an office without anybody offers to hire, and has nothing to zoom', async 
 
 // ---------------------------------------------------------------- When it cannot be drawn
 
-/** Until `window.graphics` is true the browser has no WebGL. */
-const withoutGraphics = (page: Page) =>
-  page.addInitScript(() => {
+/** Until `window.graphics` is true the browser has none of these. */
+const withoutGraphics = (page: Page, missing = ['webgl', 'webgl2']) =>
+  page.addInitScript((missing) => {
     for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
       const { getContext } = prototype as { getContext: (type: string, options?: unknown) => unknown };
       Object.assign(prototype, {
         getContext(this: HTMLCanvasElement, type: string, options?: unknown) {
-          return type.startsWith('webgl') && !('graphics' in window) ? null : getContext.call(this, type, options);
+          return missing.includes(type) && !('graphics' in window) ? null : getContext.call(this, type, options);
         },
       });
     }
-  });
+  }, missing);
 
 test('without graphics it says so, everything else works, and it can be tried again', async ({ page }) => {
   await withoutGraphics(page);
@@ -367,7 +367,24 @@ test('without graphics it says so, everything else works, and it can be tried ag
   await expect(again).not.toHaveAttribute('aria-busy', 'true');
   await expect(notice).toBeVisible();
   await page.evaluate(() => Object.assign(window, { graphics: true }));
-  await again.click();
+  await again.press('Enter');
+  await expect(notice).toHaveCount(0);
+  await expect(picture(page).locator('canvas')).toHaveCount(1);
+  // The button is gone. The keyboard goes on from the floor.
+  await expect(picture(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(named(page, /^Nora/)).toBeFocused();
+});
+
+// ADR-0028: "WebGL2 first". PixiJS alone would go on with less, and with jagged edges.
+test('the first WebGL is not enough', async ({ page }) => {
+  await withoutGraphics(page, ['webgl2']);
+  await open(page);
+  const notice = stageOf(page).getByRole('status');
+  await expect(notice).toContainText('The floor could not be drawn');
+  await expect(picture(page).locator('canvas')).toHaveCount(0);
+  await page.evaluate(() => Object.assign(window, { graphics: true }));
+  await notice.getByRole('button', { name: 'Try again' }).click();
   await expect(notice).toHaveCount(0);
   await expect(picture(page).locator('canvas')).toHaveCount(1);
 });

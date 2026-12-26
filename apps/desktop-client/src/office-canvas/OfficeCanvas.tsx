@@ -13,7 +13,7 @@ import { floorModel, type FloorModel, type FloorPerspective } from './floorModel
 import { watchGestures } from './gestures';
 import { diffLayout } from './growth';
 import { hitTest, targetsOf } from './hitTest';
-import type { FloorView, RendererState } from './index';
+import type { FloorOptions, FloorView, RendererState } from './index';
 import { OverlayLayer, type OverlayHandle } from './OverlayLayer';
 import { floorSummary } from './overlayModel';
 import type { FloorMode } from './palette';
@@ -46,6 +46,8 @@ export interface OfficeCanvasProps {
   selectedId: string | null;
   /** Where the floor is on the screen. Whoever keeps it finds the floor as they left it. */
   camera: Camera;
+  /** What draws the floor from the start: WebGL2, unless one wants to compare (ADR-0028). */
+  preference?: FloorOptions['preference'];
   /** What lies over the stage. Nothing that gets the focus ends up under it (WCAG 2.4.11). */
   covers?: () => Iterable<Element>;
   onPick: (agentId: string) => void;
@@ -133,7 +135,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   };
   /** Whatever the Tab key reaches comes into view. */
   const onFocusIn = ({ target }: FocusEvent) => {
-    if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return;
+    if (!(target instanceof HTMLElement) || target === picture || !target.matches(':focus-visible')) return;
     const { x, y, w, h } = boxOf(target);
     const covers = [...(props.covers?.() ?? []), ...(trouble() ? [notice] : [])].map(boxOf);
     const middle = camera.screenToWorld(x + w / 2, y + h / 2);
@@ -190,16 +192,23 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
     setFloor(undefined);
     open();
   };
+  /** The notice goes. If the focus was on it, it goes to what is there instead. */
+  const recovered = () => {
+    const focused = notice.contains(document.activeElement);
+    setTrouble(false);
+    if (focused) picture.focus({ preventScroll: true });
+  };
   const start = async () => {
     const { createFloor } = await import('./index');
     if (gone) return;
     const view = createFloor(picture, {
       camera,
+      preference: props.preference,
       onState: tell,
       onFrame: (view) => {
         setCanvas(view.model);
         setDrawn(view.model !== null && !view.pending);
-        if (drawn()) setTrouble(false);
+        if (drawn() && trouble()) recovered();
         follow();
         props.onFrame?.(view);
       },
@@ -237,7 +246,7 @@ export function OfficeCanvas(props: OfficeCanvasProps) {
   return (
     <>
       <div class="office-canvas" ref={stage} onFocusIn={onFocusIn}>
-        <div class="office-canvas__picture" role="img" aria-label={floorSummary(shown())} aria-busy={drawn() || trouble() ? undefined : 'true'} ref={picture} />
+        <div class="office-canvas__picture" role="img" aria-label={floorSummary(shown())} aria-busy={drawn() || trouble() ? undefined : 'true'} tabindex="-1" ref={picture} />
         <OverlayLayer
           data={props.data}
           model={shown()}

@@ -6,7 +6,8 @@ import type { Locator, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { PULSE_MS } from '../../src/office-canvas/signals';
 import { frames, goTo } from '../support/app';
-import { ANY_GRAPHICS, choose, FLOOR, onWhite, openFloor, settled, stageOf } from '../support/floor';
+import { differenceOf } from '../support/drawing';
+import { ANY_GRAPHICS, choose, FLOOR, onWhite, openFloor, settled, stageOf, StillOffice } from '../support/floor';
 import { countGpu, type GpuCounts } from '../support/gpu';
 import { expect, test } from '../support/test';
 
@@ -103,7 +104,28 @@ test('runs on WebGL2 under the content policy of the packaged app', async ({ pag
   await expect.poll(violations).toEqual(['script-src eval']);
 });
 
-// Plan P3.9: "Ticker sleeps (0 frames rendered) when the office is completely idle, and wakes
+// Issue #2: "with an optional `preference` override for WebGPU testing". The app never asks for it.
+test('draws the same office with WebGPU, and says so where there is none', async ({ page }) => {
+  const office = await StillOffice.of(page);
+  const stage = await openFloor(page);
+  await onWhite(stage);
+  await office.show('live', 'kai');
+  const picture = await stage.screenshot();
+  await page.getByRole('group', { name: 'Renderer' }).getByRole('button', { name: 'WebGPU' }).click();
+  if (!(await page.evaluate(() => navigator.gpu?.requestAdapter().then(Boolean)))) {
+    await expect(stage).toHaveAttribute('data-state', 'failed');
+    return;
+  }
+  await settled(page);
+  await office.show('live', 'kai');
+  expect(await stage.locator('canvas').evaluate((c: HTMLCanvasElement) => !!c.getContext('webgpu'))).toBe(true);
+  // It smooths some edges in another way.
+  const { wrong, mean } = await differenceOf(stage, picture, await stage.screenshot());
+  expect(wrong).toBeLessThan(70);
+  expect(mean).toBeLessThan(0.1);
+});
+
+// Issue #10: "Ticker sleeps (0 frames rendered) when the office is completely idle, and wakes
 // immediately on state changes."
 test('asks for no frame while nothing moves, and draws a change in the very next one', async ({ page }) => {
   const counts = await countGpu(page);

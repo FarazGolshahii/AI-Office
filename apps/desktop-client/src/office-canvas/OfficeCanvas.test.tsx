@@ -10,8 +10,8 @@ import type { OfficeData, WalkInfo } from '../data/state';
 import { Camera } from './camera';
 import { officeScene } from './fixtures';
 import type { FloorOptions, FloorView } from './floor';
-import type { FloorModel, FloorPerspective } from './floorModel';
-import { OfficeCanvas, type OfficeCanvasHandle } from './OfficeCanvas';
+import type { FloorModel } from './floorModel';
+import { OfficeCanvas, type OfficeCanvasHandle, type OfficeCanvasProps } from './OfficeCanvas';
 import type { Walker } from './pathfinding/walker';
 import { PLAN, planBounds } from './planView';
 import { floorBounds, ISOMETRIC, project, type Bounds, type Pt } from './projection';
@@ -107,7 +107,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(office: () => OfficeData = () => officeScene('live', 8, NOW), camera = new Camera(), covers?: () => Element[], first: FloorPerspective = 'iso') {
+type Rest = Partial<Pick<OfficeCanvasProps, 'covers' | 'perspective' | 'preference'>>;
+
+function show(office: () => OfficeData = () => officeScene('live', 8, NOW), camera = new Camera(), { covers, perspective: first = 'iso', preference }: Rest = {}) {
   const [perspective, turn] = createSignal(first);
   const [selected, select] = createSignal<string | null>(null);
   const asked: string[] = [];
@@ -123,6 +125,7 @@ function show(office: () => OfficeData = () => officeScene('live', 8, NOW), came
       selectedId={selected()}
       camera={camera}
       covers={covers}
+      preference={preference}
       onPick={(id) => asked.push(`pick ${id}`)}
       onHire={(desk) => asked.push(`hire ${desk}`)}
       onHotspot={(spot) => asked.push(`open ${spot.route}`)}
@@ -209,6 +212,16 @@ describe('before the canvas is there', () => {
 });
 
 describe('with the canvas', () => {
+  it('it is drawn with whatever one asks for', async () => {
+    const asked: unknown[] = [];
+    for (const preference of [undefined, 'webgl', 'webgpu'] as const) {
+      show(undefined, undefined, { preference });
+      asked.push((await start(asked.length + 1)).options.preference);
+      cleanup();
+    }
+    expect(asked).toEqual([undefined, 'webgl', 'webgpu']);
+  });
+
   it('both follow one camera, in the frame that draws it', async () => {
     const { stage, camera, look, together, states } = show();
     const floor = await start();
@@ -464,7 +477,7 @@ describe('the plan of the office', () => {
   });
 
   it('has whoever is on their way where they are, and a click finds them there', async () => {
-    const { camera, over, click, asked } = show(undefined, undefined, undefined, 'plan');
+    const { camera, over, click, asked } = show(undefined, undefined, { perspective: 'plan' });
     const floor = await start();
     floor.walkers.set('mia', { walk: officeScene('live', 8, NOW).walks[0], phase: 'out', x: 8.5, y: 11.5, away: 1 } as Walker);
     floor.frame(0);
@@ -476,7 +489,7 @@ describe('the plan of the office', () => {
   });
 
   it('is there at once where nothing is drawn, before the canvas has come and when it has gone', async () => {
-    const { stage, camera, turn, together, click, asked } = show(undefined, undefined, undefined, 'plan');
+    const { stage, camera, turn, together, click, asked } = show(undefined, undefined, { perspective: 'plan' });
     /** The middle of the floor is in the middle of the stage. */
     const centred = ({ x, y, w, h }: Bounds) => expect(camera.worldToScreen(x + w / 2, y + h / 2)).toEqual([467, 312].map((v) => expect.closeTo(v, 6)));
     const inThePlan = () => {
@@ -594,6 +607,25 @@ describe('what went wrong', () => {
     expect([floors.length, states]).toEqual([2, ['starting', 'ready', 'failed', 'starting', 'ready']]);
   });
 
+  it('leaves the focus on the floor when it is over, and the view where it was', async () => {
+    const { container, picture, look, camera } = show();
+    (await start()).become('failed');
+    look((c) => c.zoomTo(1.5));
+    const button = again(container);
+    button.focus();
+    button.click();
+    const [second, before] = [await start(2), camera.version];
+    second.frame(0);
+    expect([notice(container), document.activeElement === picture, camera.version]).toEqual([null, true, before]);
+    // Not when it was somewhere else.
+    second.become('failed');
+    const name = container.querySelector<HTMLButtonElement>('.floor-name')!;
+    name.focus();
+    again(container).click();
+    (await start(3)).frame(0);
+    expect([notice(container), document.activeElement === name]).toEqual([null, true]);
+  });
+
   it('is said again when another try fails, too', async () => {
     vi.spyOn(console, 'error').mockReturnValue();
     there = false;
@@ -707,7 +739,7 @@ describe('the focus', () => {
   // WCAG 2.4.11: the HUD, an alert or a notice must not hide it.
   it('brings it out from under what lies over the stage', async () => {
     const over = (x: number, y: number, w: number, h: number) => put(document.createElement('div'), x, y, w, h);
-    const { look, camera, button, container } = show(undefined, undefined, () => [over(760, 16, 158, 40), over(16, 560, 400, 48)]);
+    const { look, camera, button, container } = show(undefined, undefined, { covers: () => [over(760, 16, 158, 40), over(16, 560, 400, 48)] });
     look((c) => c.zoomTo(1.5));
     const before = [camera.x, camera.y];
     const moved = () => [camera.x - before[0], camera.y - before[1]].map((v) => +v.toFixed(6));

@@ -19,6 +19,12 @@
 .office-canvas__picture canvas {
   display: block;
 }
+/* It fills its stage, so the ring is inside of it, on the canvas. */
+.office-canvas__picture:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+  box-shadow: none;
+}
 /* The HUD is on the other side of the stage, and in a narrow one above it. */
 .office-canvas__notice {
   position: absolute;

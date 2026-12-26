@@ -105,6 +105,11 @@ export async function differenceFrom(stage: Locator, shapes: readonly DrawnShape
     el.querySelector('canvas')!.style.visibility = '';
     el.querySelector('svg')!.remove();
   });
+  return differenceOf(stage, canvas, drawing);
+}
+
+/** Compares two pictures of the stage. */
+export function differenceOf(stage: Locator, one: Buffer, other: Buffer): Promise<Difference> {
   return stage.evaluate(
     async (_, pictures) => {
       let [width, height] = [0, 0];
@@ -149,6 +154,6 @@ export async function differenceFrom(stage: Locator, shapes: readonly DrawnShape
       });
       return { wrong, mean: sum / all, seam: (Math.max(...alone) / height) * 100 };
     },
-    [canvas, drawing].map((png) => png.toString('base64')),
+    [one, other].map((png) => png.toString('base64')),
   );
 }

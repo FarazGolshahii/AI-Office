@@ -2,7 +2,7 @@
 // a daemon, in every state a real office can put it in. The browser suite takes its pictures and
 // does its measuring here.
 
-import { batch, createMemo, createSignal, For, onCleanup } from 'solid-js';
+import { batch, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { LogoMark } from '../../components/shell/LogoMark';
 import type { OfficeData, WalkInfo } from '../../data/state';
 import type { FloorView, RendererState } from '../../office-canvas';
@@ -48,6 +48,11 @@ const PLANS = [
   ['drawing', 'Drawing'],
 ] as const;
 const BUILDS = [0, 1, 2].map((n) => [n, String(n)] as const);
+/** What draws it. The app takes WebGL2; here one can see how WebGPU does (ADR-0028). */
+const RENDERERS = [
+  ['webgl', 'WebGL'],
+  ['webgpu', 'WebGPU'],
+] as const;
 /** Names, chips and questions, or the canvas alone. */
 const NAMES = [
   [true, 'Shown'],
@@ -96,6 +101,7 @@ export default function FloorLab() {
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');
   const [builds, setBuilds] = createSignal(0);
   const [names, setNames] = createSignal(true);
+  const [renderer, setRenderer] = createSignal<(typeof RENDERERS)[number][0]>('webgl');
   const [walks, setWalks] = createSignal<WalkInfo[]>([]);
   /** What the floor last asked its host for. */
   const [asked, setAsked] = createSignal('');
@@ -176,6 +182,7 @@ export default function FloorLab() {
           <Choice label="Floor plan" options={PLANS} value={plan()} onPick={setPlan} />
           <Choice label="Builds running" options={BUILDS} value={builds()} onPick={setBuilds} />
           <Choice label="Names" options={NAMES} value={names()} onPick={setNames} />
+          <Choice label="Renderer" options={RENDERERS} value={renderer()} onPick={setRenderer} />
           <div class="floor-lab__choice">
             <span aria-hidden="true">Send out</span>
             <div class="dsg-theme" role="group" aria-label="Send out">
@@ -201,20 +208,25 @@ export default function FloorLab() {
         </div>
       </header>
       <section class="floor-lab__stage" aria-label="Office floor" data-state={state()} data-names={names() ? 'shown' : 'hidden'} ref={stage}>
-        <OfficeCanvas
-          data={data()}
-          mode={theme()}
-          perspective={view()}
-          now={now()}
-          selectedId={selected()}
-          camera={camera}
-          onPick={setSelected}
-          onHire={(desk) => setAsked(`Hire for ${desk}`)}
-          onHotspot={(spot) => setAsked(`Open ${spot.route}`)}
-          onState={setState}
-          onFrame={tell}
-          ref={(handle) => (floor = handle)}
-        />
+        <Show when={renderer()} keyed>
+          {(preference) => (
+            <OfficeCanvas
+              data={data()}
+              mode={theme()}
+              perspective={view()}
+              now={now()}
+              selectedId={selected()}
+              camera={camera}
+              preference={preference}
+              onPick={setSelected}
+              onHire={(desk) => setAsked(`Hire for ${desk}`)}
+              onHotspot={(spot) => setAsked(`Open ${spot.route}`)}
+              onState={setState}
+              onFrame={tell}
+              ref={(handle) => (floor = handle)}
+            />
+          )}
+        </Show>
       </section>
       <p class="floor-lab__asked" role="status">
         {asked()}

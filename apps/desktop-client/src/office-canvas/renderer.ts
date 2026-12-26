@@ -59,18 +59,19 @@ export interface OfficeRenderer {
   dispose(): void;
 }
 
-/** Whether PixiJS has found WebGL on this page. */
+/** Whether PixiJS has found WebGL2 on this page. */
 let known = false;
 
 /**
  * PixiJS asks for WebGL once and takes the answer for the life of the page. If the browser's
  * graphics process is only slow to start, or starts again after a crash, no later try could succeed.
- * So we ask first, and PixiJS only when the answer is yes.
+ * And without WebGL2 it would quietly go on with the first WebGL, which has no smooth edges for baked
+ * pictures. So we ask first, and PixiJS only when the answer is yes.
  */
 function checkWebGL(): void {
   if (known) return;
-  const context = document.createElement('canvas').getContext('webgl', { stencil: true });
-  if (!context) throw new Error('the browser offers no WebGL');
+  const context = document.createElement('canvas').getContext('webgl2', { stencil: true });
+  if (!context) throw new Error('the browser offers no WebGL2');
   context.getExtension('WEBGL_lose_context')?.loseContext();
 }
 
