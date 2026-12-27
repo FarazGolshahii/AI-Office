@@ -54,6 +54,8 @@ export class StaticScene {
   /** How often the room was built: once for every change that needs it. */
   builds = 0;
   private wanted: Scene | null = null;
+  /** Whether something else is wanted than in the frame before. */
+  private fresh = false;
   private coming: Build | null = null;
   private shown: Build | null = null;
   private contexts = 0;
@@ -64,7 +66,9 @@ export class StaticScene {
 
   /** What to show from now on. Costs nothing when it looks the same as before. */
   setScene(layout: FloorLayout, mode: FloorMode, density: number): void {
-    this.wanted = { layout, mode, density, key: `${this.contexts} ${density} ${roomKey(layout, mode)}` };
+    const key = `${this.contexts} ${density} ${roomKey(layout, mode)}`;
+    this.fresh ||= key !== this.wanted?.key;
+    this.wanted = { layout, mode, density, key };
   }
 
   /** The graphics context was lost and is back: whatever was baked is blank now. */
@@ -102,14 +106,17 @@ export class StaticScene {
   /**
    * Bakes for about `budget` ms. What is shown stays until everything new is ready and the graphics
    * have lost nothing of it. The frame that swaps it bakes nothing: desks, people and their names are
-   * all drawn anew in it.
+   * all drawn anew in it. Neither does the frame in which something else is wanted: with a theme, the
+   * browser has the whole page to style and paint again.
    */
   step(renderer: Renderer, budget: number): void {
+    const { fresh } = this;
+    this.fresh = false;
     if (this.coming && this.coming.scene.key !== this.wanted?.key) {
       // The newest wish wins: what was half done for an older one is thrown away.
       this.giveUp();
     }
-    if (!this.wanted || !this.pending) return;
+    if (!this.wanted || !this.pending || (fresh && this.shown)) return;
     if (!this.coming) {
       this.coming = this.begin(renderer, this.wanted, 1);
     } else if (!this.coming.outcome) {

@@ -150,22 +150,42 @@ describe('the room', () => {
     expect(most).toBe(old + scene.bytes);
   });
 
-  // Desks, people and names are drawn anew in the same frame. Together with a bake that was the
-  // longest of all.
-  it('changes in a frame that bakes nothing, however much time a frame has', () => {
+  // For another theme the browser styles and paints the whole page again, and in the frame that shows
+  // the room desks, people and names are drawn anew. Together with a bake those were the longest of all.
+  it('has no work in the frame of a change, nor in the one that shows it, however much time they have', () => {
     const { scene, renderer } = open();
     scene.setScene(floorLayout(9), 'day', 1);
-    const frames: [builds: number, baked: boolean][] = [];
+    const frames: [builds: number, shadows: boolean, pages: boolean][] = [];
     while (scene.pending) {
-      const { length } = renderer.draws;
+      const [shadows, draws] = [soft.length, renderer.draws.length];
       scene.step(renderer.pixi, 10_000);
-      frames.push([scene.builds, renderer.draws.length > length]);
+      frames.push([scene.builds, soft.length > shadows, renderer.draws.length > draws]);
     }
     expect(frames).toEqual([
-      [1, false],
-      [1, true],
-      [2, false],
+      [1, false, false],
+      [1, true, false],
+      [1, true, true],
+      [2, false, false],
     ]);
+  });
+
+  it('is begun at once when there is nothing to see yet', () => {
+    const scene = new StaticScene();
+    scene.setScene(floorLayout(8), 'day', 1);
+    scene.step(new RecordingRenderer().pixi, 0);
+    expect(soft.length).toBeGreaterThan(0);
+  });
+
+  it('is ready as soon when the same is asked for again in every frame', () => {
+    const [once, often] = [open(), open()];
+    once.scene.setScene(floorLayout(8), 'night', 1);
+    const frames = settle(once.scene, once.renderer);
+    for (let i = 0; i < frames; i++) {
+      expect(often.scene.builds).toBe(1);
+      often.scene.setScene(floorLayout(8), 'night', 1);
+      often.scene.step(often.renderer.pixi, 0);
+    }
+    expect(often.scene.builds).toBe(2);
   });
 
   it('waits out of sight until the graphics are through with it, and bakes nothing meanwhile', () => {
@@ -173,7 +193,7 @@ describe('the room', () => {
     const before = page(scene);
     renderer.gl.late = 7;
     scene.setScene(floorLayout(8), 'night', 1);
-    for (const budget of [0, 10_000]) scene.step(renderer.pixi, budget);
+    for (const budget of [0, 0, 10_000]) scene.step(renderer.pixi, budget);
     const drawn = renderer.draws.length;
     for (let i = 0; i < 7; i++) {
       scene.step(renderer.pixi, 10_000);
@@ -231,8 +251,20 @@ describe('the room', () => {
    */
   const SO_FAR = [
     ['is half done', Array.from({ length: 30 }, () => 0)],
-    ['is all baked and not yet shown', [0, 10_000]],
+    ['is all baked and not yet shown', [0, 0, 10_000]],
   ] as const;
+
+  it.each(SO_FAR)('lets the frame of a change go by although an older one %s', (_, budgets) => {
+    const { scene, renderer } = open();
+    scene.setScene(floorLayout(8), 'night', 1);
+    for (const budget of budgets) scene.step(renderer.pixi, budget);
+    const [shadows, draws] = [soft.length, renderer.draws.length];
+    scene.setScene(floorLayout(9), 'night', 1);
+    scene.step(renderer.pixi, 10_000);
+    expect([soft.length, renderer.draws.length]).toEqual([shadows, draws]);
+    scene.step(renderer.pixi, 10_000);
+    expect(soft.length).toBeGreaterThan(shadows);
+  });
 
   it.each(SO_FAR)('follows the last wish: what %s for an older one is thrown away', (_, budgets) => {
     const { scene, renderer } = open();
