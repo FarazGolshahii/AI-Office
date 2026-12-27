@@ -240,6 +240,8 @@ export function CodeView(props: CodeViewProps) {
   // editor has caught up. One screen update draws only the lines that end up in view, where an
   // update per step would draw every line that streamed past.
   let pending: Transaction[] = [];
+  // The look up that goes before them, if they need one.
+  let before: Transaction | null = null;
   // What the screen shows; `held` runs ahead of it while steps are pending.
   let shownHeld = held;
   // The stream the last step went towards, and whether it left lines waiting.
@@ -255,17 +257,17 @@ export function CodeView(props: CodeViewProps) {
       shownHeld = held;
       return;
     }
-    const trs = pending;
+    const [trs, up] = [pending, before];
     pending = [];
-    const lookedUp = !trs[0].docChanged;
-    if (trs[0].startState !== view.state || (lookedUp && !following())) {
+    before = null;
+    if ((up ?? trs[0]).startState !== view.state || (up && !following())) {
       // The editor changed in between, or the reader went to look at something else: take the steps
       // again from what it shows.
       held = shownHeld;
       later();
       return;
     }
-    if (lookedUp) view.dispatch(trs.shift()!);
+    if (up) view.dispatch(up);
     shownHeld = held;
     firstNumber = (held?.first ?? 0) + 1;
     view.dispatch(following() ? [...trs, ...toEnd(trs[trs.length - 1].state)] : trs);
@@ -292,7 +294,7 @@ export function CodeView(props: CodeViewProps) {
       return;
     }
     const whole = stepLines === STREAM_STEP_LINES;
-    if (pending.filter((tr) => tr.docChanged).length < (whole ? STEPS_PER_UPDATE : 1)) {
+    if (pending.length < (whole ? STEPS_PER_UPDATE : 1)) {
       let base = pending.length ? pending[pending.length - 1].state : view.state;
       const next = streamStep(base.doc, held, src, stepLines);
       seen = src;
@@ -301,8 +303,8 @@ export function CodeView(props: CodeViewProps) {
         held = next.held;
         if (next.changes.length) {
           if (!pending.length && next.more && whole && following()) {
-            pending.push(lookUp(view));
-            base = pending[0].state;
+            before = lookUp(view);
+            base = before.state;
           }
           const tr = base.update({ changes: next.changes });
           void tr.state; // parse now, in this task

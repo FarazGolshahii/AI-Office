@@ -129,6 +129,22 @@ describe('CodeView', () => {
     expect(task().lines).toBe(5);
   });
 
+  // A file with a line break in it and nothing else, as `.gitkeep`, and the next one, not yet begun.
+  it.each(['at the end', 'further up'])('goes to a file without any text from one without any, for a reader %s', (place) => {
+    const { view, setSource, tasks } = show(0);
+    if (place === 'further up') {
+      layout.mockReturnValue(5000);
+      view.scrollDOM.dispatchEvent(new Event('wheel'));
+      view.scrollDOM.dispatchEvent(new Event('scroll'));
+    }
+    setSource({ epoch: 2, first: 0, lines: [''], partial: '' });
+    tasks();
+    setSource({ epoch: 3, first: 0, lines: [], partial: '' });
+    tasks();
+    setSource({ epoch: 3, first: 0, lines: lines(2), partial: '' });
+    expect(tasks().pop()).toBe(2);
+  });
+
   it('leaves the editor alone when a patch brings nothing new', () => {
     const { view, setSource, tasks } = show();
     const { state } = view;
