@@ -164,13 +164,13 @@ for (const view of ['Isometric', 'Plan'] as const) {
 
 /** How far from what it leads to the line of whoever waits ends, in px. */
 async function missedBy(page: Page, who: RegExp, goal: RegExp): Promise<number> {
-  const [x, y] = await named(page, who).evaluate((name) => {
+  // Both in one go: the whole stage moves when the notice of a lost connection comes or goes.
+  return named(page, who).evaluate((name, there) => {
     const path = name.closest('.floor-person')!.nextElementSibling!.querySelector('path')!;
-    const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!);
-    return [end.x, end.y];
-  });
-  const box = (await named(page, goal).boundingBox())!;
-  return Math.max(box.x - x, x - box.x - box.width, box.y - y, y - box.y - box.height, 0);
+    const { x, y } = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!);
+    const box = there!.getBoundingClientRect();
+    return Math.max(box.left - x, x - box.right, box.top - y, y - box.bottom, 0);
+  }, await named(page, goal).elementHandle());
 }
 
 // ADR-0004: "The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague,
