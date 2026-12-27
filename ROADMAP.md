@@ -11,19 +11,19 @@ This roadmap tracks the public milestones of **AI Office (`office-core`)** from 
 | **Phase 0** | Bootstrap, CI skeleton, 7 technical spikes, design export & tokens, 30 ADRs, golden scenario | Complete (Windows) | — |
 | **Phase 1** | Rust daemon, wire protocol v1, SQLite WAL, LLM adapters, Wasmtime WASI sandbox, Git safety, DAG engine, Scrum rules, exit harness | Complete (Windows) | — |
 | **Phase 2** | Tauri v2 desktop shell, SharedWorker data layer, all 22 screens, DS gallery, 101 Playwright + axe baselines, `TC-UI-01` | Complete (Windows) | — |
-| **Phase 3** | **2D Isometric Office Canvas (PixiJS v8)** | **Active — Open for Contributors** | [Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1) |
+| **Phase 3** | **2D Isometric Office Canvas (PixiJS v8)** | Built (Windows), last checks open | [Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1) |
 | **Phase 4** | **Scrum Intelligence, Vector Code Index & MCP** | Planned | [Phase 4 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/2) |
 | **Phase 5** | **Hardening, Stress Benchmarks, Installers & v0.1 Release** | Planned | [Phase 5 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/3) |
 
 ---
 
-## Phase 3 — 2D Isometric Office Canvas (Now Open!)
+## Phase 3 — 2D Isometric Office Canvas
 
 Phase 3 replaces the SVG placeholder floor of Phase 2 with a GPU-accelerated, locked **60 FPS** PixiJS v8 isometric engine matching the `Office-Iso` and `DS-Floor-Kit` design specs.
 
-- **P3.1** PixiJS v8 WebGL2 renderer bootstrap, resize & context-loss recovery (`good first issue`)
-- **P3.2** Isometric projection, camera (zoom/pan/fit) & polygon hit-testing (`good first issue`)
-- **P3.5** Day & night floor palettes ported verbatim from `Office-Iso` (`good first issue`)
+- **P3.1** PixiJS v8 WebGL2 renderer bootstrap, resize & context-loss recovery
+- **P3.2** Isometric projection, camera (zoom/pan/fit) & polygon hit-testing
+- **P3.5** Day & night floor palettes ported verbatim from `Office-Iso`
 - **P3.7** Client-side A* pathfinding with time-space reservation & walk animations (`TC-UI-02` core)
 - **P3.3** Static isometric scene builders & cached layer textures
 - **P3.4** Dynamic desks, procedural avatars, halos, depth sorting & pre-baked glows
@@ -35,7 +35,7 @@ Phase 3 replaces the SVG placeholder floor of Phase 2 with a GPU-accelerated, lo
 
 **Exit criteria:** Locked 60 FPS with 8 agents streaming + walking, zero A* path collisions (`TC-UI-02`), combined RAM ≤ 180 MB (stretch < 150 MB), and zero WCAG A/AA violations.
 
-Find open Phase 3 tasks in the **[Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1)** or filter by [`phase:3-canvas`](https://github.com/FarazGolshahii/AI-Office/issues?q=is%3Aopen+label%3A%22phase%3A3-canvas%22).
+Still open: combined memory in the packaged app, new baselines of the `e2e/screens` pictures that show the floor, and every measurement on macOS. Find open tasks in the **[Phase 3 Milestone](https://github.com/FarazGolshahii/AI-Office/milestone/1)** or filter by [`phase:3-canvas`](https://github.com/FarazGolshahii/AI-Office/issues?q=is%3Aopen+label%3A%22phase%3A3-canvas%22).
 
 ---
 

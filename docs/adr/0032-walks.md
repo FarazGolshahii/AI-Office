@@ -18,14 +18,15 @@ ADR-0009 puts A* with a time-space reservation table in the client. The usual fo
 2. **A step holds both of its tiles while it lasts.** Intervals on a tile never overlap, so nobody shares a tile or changes places with anybody, at any moment.
 3. **One search plans the whole trip:** out, the handoff beside the colleague, and home. It is reserved as a whole, or not at all, and never changes afterwards.
 4. **The estimate is the exact time the rest takes on an empty floor**, from two floods around the desks. It is never too high, so the first trip found is the shortest one that is still free.
-5. **The order is total** (arrival, then the longer way behind, then x, then y). The same office gives the same routes on every machine.
-6. **At most one trip is planned in a frame.** Those who leave together set out a frame apart.
-7. **When the floor changes under a walk** (a desk or a wing is put up, the person is dismissed or stuck), the reservations are given back and the person fades home. Nobody walks through furniture.
+5. **The order is total** (arrival, then the longer way behind, then x, then y). The same floor and the same requests give the same routes on every machine.
+6. **One trip is planned in a frame**, which keeps frames short. Those who leave together set out a frame apart. Where frames keep taking longer than 1/60 s, as without a graphics card, up to four are planned in each: nobody sets out much later there than on a fast computer. A single late frame changes nothing, or the next one would be late as well.
+7. **When the floor changes under a walk** (a desk or a wing is put up, the person is dismissed or stuck), the reservations are given back and the person fades home. Whoever was dismissed fades where they are; in the plan view, where nobody is on the canvas, their token goes at once. Nobody walks through furniture.
+8. **News that comes late puts nobody behind.** A trip that could have begun more than a second ago is planned from that moment on and around those who were on their way then, so that the walker is where they would be by now (ADR-0031, point 3). One that is more than 30 s old is dropped.
 
 ## Consequences
 
 - Walkers on the grid stay at least one tile apart, proved for the lattice and checked by an auditor that shares no code with the planner (`pathfinding/testing.ts`). While somebody sits down or gets up it can be 0.8 tiles; a body is 0.43 wide.
 - A trip is always found: reservations end, and a person can wait at their own desk, whose tiles nobody else may enter. Somebody who is walled in fades to their colleague and back.
-- For V tiles and R reservations a trip costs O((V + R) log (V + R)) time. Measured: half of them take under 0.25 ms, 99 % under 1.1 ms.
+- For V tiles and R reservations a trip costs O((V + R) log (V + R)) time. Measured with 12 people on 32 × 24 tiles: half of them take about 0.25 ms, 99 % about 1 ms.
 - Trips are the shortest in the order they are asked for, not all together. In an office where all 24 people walk at once, the last one waited 5.9 s before leaving.
 - With reduced motion people fade to the colleague and back, and reserve the place there all the same.

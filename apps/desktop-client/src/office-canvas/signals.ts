@@ -3,7 +3,8 @@
 // packet that lands. How they look follows from the office's clock alone, and so does the next
 // moment one of them looks different. Until then no frame is drawn; in an idle office that is for
 // good. What goes on for as long as somebody works, or a build runs, changes in steps too small to
-// be seen, so that it leaves most frames to the rest of the page (TC-UI-01). All times are in ms.
+// be seen, and leaves the frames between them to the rest of the page (TC-UI-01). All times are in
+// ms.
 
 import { bezierTime, cubicBezier, EASE_EXIT, EASE_STANDARD, STANDARD_TIME, type Easing } from './easing';
 import type { FloorModel } from './floorModel';

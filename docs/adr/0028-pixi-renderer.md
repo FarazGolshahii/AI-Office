@@ -6,7 +6,7 @@
 
 ## Decision
 
-The office floor initialises PixiJS v8 with `preference: 'webgl'` (WebGL2).
+The office floor initialises PixiJS v8 with `preference: 'webgl'` (WebGL2). As a list, `['webgl']`: ADR-0031 has the reason.
 
 - WebGPU stays available behind a setting.
 - The floor renders on demand, not on a ticker, so an idle office does not repaint.

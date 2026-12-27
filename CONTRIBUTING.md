@@ -25,7 +25,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm dev                                      # web client at http://localhost:1420
-pnpm --filter desktop-client test:ui --project ds   # Design System gallery + axe a11y checks
+pnpm --filter desktop-client test:ui --project ds   # Design System gallery, office floor + axe a11y checks
 ```
 
 ### Path B: Full Stack (Rust Daemon + WASI Sandbox + Desktop App)

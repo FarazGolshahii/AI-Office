@@ -162,7 +162,7 @@ cargo xtask gen-ts                                                              
 | **0 · Foundations** | Spikes, 30 ADRs, design tokens, golden scenario | Done |
 | **1 · Core daemon** | DAG engine, WASI sandbox, git worktrees, LLM router, Scrum | Done |
 | **2 · Desktop client** | Tauri shell, SharedWorker, 22 screens, 101 visual baselines | Done |
-| **3 · 2D office canvas** | PixiJS v8 isometric floor, A* pathfinding, 60 FPS | **Open** |
+| **3 · 2D office canvas** | PixiJS v8 isometric floor and plan view, A* pathfinding, 60 FPS | Built, last checks open |
 | **4 · Index, containers & MCP** | `sqlite-vec` code index, Docker/Podman tier, `office-mcp` | **Open** |
 | **5 · Hardening & release** | 16-agent stress & soak suites, CI SLA gates, installers | Planned |
 
@@ -171,7 +171,7 @@ Pick a desk to see exact entry points:
 <details>
 <summary><strong>PixiJS v8 / WebGL</strong> — live isometric floor &amp; A* pathfinding (Phase 3)</summary>
 <br>
-<a href="design/Office-Iso.dc.html"><code>Office-Iso.dc.html</code></a> in PixiJS <code>Graphics</code>, baked once and drawn on demand, with tile-reserved A* at 60 FPS.<br>
+<a href="design/Office-Iso.dc.html"><code>Office-Iso.dc.html</code></a> in PixiJS <code>Graphics</code>, baked once and drawn on demand, with tile-reserved A* at 60 FPS. Open: frame times and memory on macOS (WKWebView), and WebGPU measured there.<br>
 <strong>Entry:</strong> <a href="apps/desktop-client/src/office-canvas/"><code>office-canvas/</code></a> · <a href="ARCHITECTURE.md#the-office-floor-srcoffice-canvas">Architecture</a> · <a href="docs/adr/0007-isometric-floor.md">ADR-0007</a> · <a href="docs/adr/0031-canvas-runtime.md">ADR-0031</a> · <a href="docs/adr/0032-walks.md">ADR-0032</a> · <a href="https://github.com/FarazGolshahii/AI-Office/issues/new?template=feature_request.yml">Claim desk →</a>
 </details>
 

@@ -14,4 +14,4 @@ The prompts spec puts a consulting agent in `WAITING_FOR_PEER`, and the security
 
 ## Consequences
 
-The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague, a slot or you).
+The floor draws a dotted link from a waiting agent to whatever it waits on (a colleague, a slot or you). Stream slots have no place of their own on the floor, so whoever waits for one is linked to the sandbox racks. A question to a colleague is on its link, so there is no second one beside it.

@@ -10,7 +10,7 @@ One record per decision in `docs/implementation_plan.md` §2, plus the stack bas
 | [0004](0004-agent-waiting-states.md) | Agent waiting states (D3) | Accepted |
 | [0005](0005-open-handoff-types.md) | Open handoff types (D4) | Accepted |
 | [0006](0006-free-role-keys.md) | Free-form role keys (D5) | Accepted |
-| [0007](0007-isometric-floor.md) | Isometric floor on a top-down tile grid (D6) | Proposed |
+| [0007](0007-isometric-floor.md) | Isometric floor on a top-down tile grid (D6) | Accepted |
 | [0008](0008-office-growth.md) | Office growth capacity (D7) | Proposed |
 | [0009](0009-client-side-pathfinding.md) | A* runs in the client (D8) | Accepted |
 | [0010](0010-git-integration-worktree.md) | Integration worktree for parallel agents, all git work in gix (D9) | Accepted (spike S5) |

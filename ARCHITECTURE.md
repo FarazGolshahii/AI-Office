@@ -1,8 +1,8 @@
 # Architecture Overview
 
-This guide gives contributors a clear map of **AI Office (`office-core`)** — how the daemon, sandbox, database, wire protocol, and desktop client fit together, and exactly where to plug in for **Phase 3 (2D Isometric Office Canvas)**.
+This guide gives contributors a clear map of **AI Office (`office-core`)** — how the daemon, sandbox, database, wire protocol, and desktop client fit together, and how the **office floor** (Phase 3) is built.
 
-For authoritative specifications and decisions, see [`docs/technical_prd.md`](docs/technical_prd.md), [`docs/implementation_plan.md`](docs/implementation_plan.md), and the 30 ADRs in [`docs/adr/`](docs/adr/README.md).
+For authoritative specifications and decisions, see [`docs/technical_prd.md`](docs/technical_prd.md), [`docs/implementation_plan.md`](docs/implementation_plan.md), and the 32 ADRs in [`docs/adr/`](docs/adr/README.md).
 
 ---
 
@@ -136,7 +136,7 @@ What the canvas shows goes in as one plain `FloorModel`; what moves between two 
 ### Core rules for `office-canvas/`
 
 - **Stay outside Solid's reactive render loop:** Mount the PixiJS `<canvas>` in an isolated container and push state diffs imperatively so Solid never re-renders on frame ticks.
-- **WebGL2 first ([ADR-0028](docs/adr/0028-pixi-renderer.md)):** Initialize with `preference: 'webgl'` (64 ms vs 575 ms for WebGPU in WebView2). Keep WebGPU optional.
+- **WebGL2 first ([ADR-0028](docs/adr/0028-pixi-renderer.md)):** Initialize with `preference: ['webgl']` (64 ms vs 575 ms for WebGPU in WebView2). It has to be a list: given a plain string, PixiJS falls back to other renderers without a word ([ADR-0031](docs/adr/0031-canvas-runtime.md)). Keep WebGPU optional.
 - **Render on demand:** Do not spin an idle 60 FPS ticker when nothing is moving or pulsing.
 - **Pre-baked textures, no per-frame blurs:** Cache static scene layers (rebuild only on layout or theme change) and use pre-baked radial textures for monitor/lamp glows.
 - **Deterministic A* in the client ([ADR-0009](docs/adr/0009-client-side-pathfinding.md)):** Run pathfinding on `FloorLayout.walkable` with a time-space reservation table so two walkers never occupy the same tile (`TC-UI-02`).
