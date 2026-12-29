@@ -19,6 +19,7 @@ const Delivered = lazy(() => import('./screens/delivered/Delivered'));
 // Dev-only screens: the design-system gallery and the Phase 0 spike probes.
 const Foundations = lazy(() => import('./screens/dev/Foundations').then((m) => ({ default: m.Foundations })));
 const DsGallery = lazy(() => import('./screens/dev/DsGallery'));
+const FloorLab = lazy(() => import('./screens/dev/FloorLab'));
 const PixiProbe = lazy(() => import('./screens/dev/PixiProbe'));
 const TransportProbe = lazy(() => import('./screens/dev/TransportProbe'));
 
@@ -41,6 +42,7 @@ export default function App() {
         <>
           <Route path="/__ds" component={DsGallery} />
           <Route path="/__ds/foundations" component={Foundations} />
+          <Route path="/__ds/floor" component={FloorLab} />
           <Route path="/dev/pixi" component={PixiProbe} />
           <Route path="/dev/transport" component={TransportProbe} />
         </>
