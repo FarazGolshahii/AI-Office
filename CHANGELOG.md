@@ -14,6 +14,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Upgraded `ci.yml`: added `wasm-tools` format & clippy checks, Playwright DS/axe accessibility suite, `TC-UI-01` telemetry reporting, and a unified `CI Gate` check.
 - Structured GitHub labels, milestones (Phases 3–5), RFC/ADR issue template, release notes categorization (`.github/release.yml`), and Phase 3 contributor issues.
 
+### Added — Phase 3 (2D Office Canvas)
+- The live office floor on the Office screen: a PixiJS v8 canvas in the look of the `Office-Iso` artboard, by day and at night, drawn from baked pictures and only when something changes ([ADR-0031](docs/adr/0031-canvas-runtime.md)).
+- People who sit, work, wait and walk: handoffs, approvals and escalations are walks to a colleague or to your desk, planned around desks and each other so that no two ever share a tile ([ADR-0032](docs/adr/0032-walks.md)).
+- Names, places, "+ Hire" chips, questions and dotted waiting links as real HTML over the canvas: keyboard, screen readers and reduced motion work with them, and names and places work without WebGL, too.
+- Zoom, pan and fit with mouse, trackpad, touch and buttons; new desks and wings that open while people walk on.
+- A plan of the office from above (the `Floor` artboard), one button away; the choice is kept for the next start.
+- `/__ds/floor`, a page of development builds that shows the floor on its own, and the `TC-UI-02` benchmark (frame rate, collisions, leaks) as `pnpm --filter desktop-client test:tc-ui-02` and as a step of `ci.yml`.
+
+### Changed — Phase 3
+- The SVG placeholder of the floor (`FloorStage`) is gone.
+- The code view follows the newest line in the update that brings it, draws only the lines around it, and has them laid out before the frame that shows them. Whoever has scrolled up keeps their place.
+
 ### Added — Phase 2 (Thin Client & Scrum HUD)
 - Tauri v2 desktop shell with detached sidecar daemon spawn/attach, system tray, notification relay ([ADR-0020](docs/adr/0020-window-close-tray.md)), and strict CSP ([ADR-0027](docs/adr/0027-client-csp.md)).
 - SharedWorker data layer with dedicated-Worker/in-page fallbacks, MessagePack decoding, reconnect with backoff, 5,000-line rings per agent/stream, and 30 Hz flushing.

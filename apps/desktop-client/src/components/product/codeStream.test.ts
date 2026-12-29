@@ -4,7 +4,7 @@
 
 import { EditorState, type Text } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { heldAll, streamEdit, streamStep, streamText, type HeldStream, type StreamEdit, type StreamSource } from './codeStream';
+import { heldAll, streamEdit, streamStep, streamText, type HeldStream, type StreamEdit, type StreamSource, type StreamStep } from './codeStream';
 
 const docOf = (text: string) => EditorState.create({ doc: text }).doc;
 const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}`);
@@ -90,18 +90,24 @@ class Follower {
     this.held = heldAll(start);
   }
 
+  take(step: StreamStep): void {
+    this.doc = EditorState.create({ doc: this.doc }).update({ changes: step.changes }).state.doc;
+    this.held = step.held;
+  }
+
   /** Takes every step towards `src`; returns the number of steps taken. */
   follow(src: StreamSource, maxLines?: number): number {
     let taken = 0;
     for (;;) {
       const step = streamStep(this.doc, this.held, src, maxLines);
       if (!step) return taken;
-      this.doc = EditorState.create({ doc: this.doc }).update({ changes: step.changes }).state.doc;
-      this.held = step.held;
+      this.take(step);
       taken++;
-      // What the editor holds is always a run of the stream's own lines.
-      const rows = src.lines.slice(0, this.held.count).map((l) => l.replace(/\r$/, ''));
-      expect(this.doc.toString()).toBe((this.held.partial ? [...rows, this.held.partial] : rows).join('\n'));
+      // What the editor holds is always a run of the stream's own lines, though the first of them
+      // may have left the buffer.
+      const gone = src.first - this.held.first;
+      const rows = src.lines.slice(0, this.held.count - gone).map((l) => l.replace(/\r$/, ''));
+      expect(this.doc.toString().split('\n').slice(gone).join('\n')).toBe((this.held.partial ? [...rows, this.held.partial] : rows).join('\n'));
       if (!step.more) {
         expect(streamStep(this.doc, this.held, src, maxLines)).toBeNull();
         return taken;
@@ -151,6 +157,21 @@ describe('streamStep', () => {
     const later = source({ first: 4, lines: [...lines(4, 6), 'partial', 'line 7'], partial: 'li' });
     expect(f.follow(later)).toBe(1);
     expect(f.doc.toString()).toBe(streamText(later));
+  });
+
+  it('keeps its length while lines wait, however many have left the buffer', () => {
+    // The buffer holds 100 lines and moved on by 90.
+    const start = source({ lines: lines(0, 100) });
+    const src = source({ first: 90, lines: lines(90, 190), partial: 'tail' });
+    const f = new Follower(start);
+    for (const [first, last] of [[40, 'line 139'], [80, 'line 179'], [90, 'tail']] as const) {
+      f.take(streamStep(f.doc, f.held, src, 40)!);
+      expect(f.held.first).toBe(first);
+      expect(f.doc.line(1).text).toBe(`line ${first}`);
+      expect(f.doc.line(f.doc.lines).text).toBe(last);
+    }
+    // The same, with every line looked at after each step.
+    expect(new Follower(start).follow(src, 40)).toBe(3);
   });
 
   it('starts from an empty editor', () => {

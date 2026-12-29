@@ -91,10 +91,10 @@ export function heldAll(src: StreamSource): HeldStream {
 }
 
 /**
- * The next edit that brings the editor (holding `held` as `doc`) closer to `src`: drop the
- * lines that left the buffer, then add at most `maxLines` new lines, finishing the line that was
- * being written. A stream that started over, or text that does not follow on from what the
- * editor holds, replaces the document. Returns null when the editor is up to date.
+ * The next edit that brings the editor (holding `held` as `doc`) closer to `src`: drop lines that
+ * left the buffer, then add at most `maxLines` new lines, finishing the line that was being
+ * written. A stream that started over, or text that does not follow on from what the editor holds,
+ * replaces the document. Returns null when the editor is up to date.
  */
 export function streamStep(doc: Text, held: HeldStream | null, src: StreamSource, maxLines = STREAM_STEP_LINES): StreamStep | null {
   const replace = (): StreamStep => ({ changes: [{ from: 0, to: doc.length, insert: streamText(src) }], held: heldAll(src), more: false });
@@ -118,10 +118,13 @@ export function streamStep(doc: Text, held: HeldStream | null, src: StreamSource
   if (held.partial) insert = insert.slice(held.partial.length);
   else if (insert && kept > 0) insert = `\n${insert}`;
 
+  // While lines wait, no more leave than come: a full document keeps its length, and what the
+  // reader sees of it stays where it is.
+  const drop = more ? Math.min(dropped, take) : dropped;
   const changes: ChangeSpec[] = [];
-  if (dropped > 0) changes.push({ from: 0, to: doc.line(dropped + 1).from });
+  if (drop > 0) changes.push({ from: 0, to: doc.line(drop + 1).from });
   if (insert) changes.push({ from: doc.length, insert });
-  const now: HeldStream = { epoch: src.epoch, first: src.first, count: kept + take, partial: more ? '' : clean(src.partial) };
+  const now: HeldStream = { epoch: src.epoch, first: held.first + drop, count: held.count - drop + take, partial: more ? '' : clean(src.partial) };
   if (!changes.length && now.count === held.count && now.first === held.first && now.partial === held.partial) return null;
   return { changes, held: now, more };
 }

@@ -25,7 +25,7 @@ pnpm install
 pnpm typecheck
 pnpm test
 pnpm dev                                      # web client at http://localhost:1420
-pnpm --filter desktop-client test:ui --project ds   # Design System gallery + axe a11y checks
+pnpm --filter desktop-client test:ui --project ds   # Design System gallery, office floor + axe a11y checks
 ```
 
 ### Path B: Full Stack (Rust Daemon + WASI Sandbox + Desktop App)
@@ -91,7 +91,7 @@ Every pull request is checked automatically by four workflows:
 | :--- | :--- |
 | **`pr-validation.yml`** | Conventional Commit PR title, non-empty PR description, read-only `design/` protection (requires `design-export` label), LF line endings, and helpful warnings (issue link, `ADR-0001` version bump check, canvas test check) |
 | **`pr-triage.yml`** | Automatic area labels from touched files (`.github/labeler.yml`), PR size labels (`size/XS`–`size/XL`), and first-time contributor welcome message |
-| **`ci.yml`** | **Rust** (`macos-15-intel` + `windows-latest`): fmt & clippy on root + `wasm-tools`, WASI build, workspace tests, both Phase 1 exit harnesses, TS protocol parity, icon sync · **Web** (`ubuntu-latest` + `windows-latest`): typecheck, Vitest unit tests, production build · **UI & A11y** (`windows-latest`): Playwright Design System + `axe` + `TC-UI-01` telemetry · Unified **`CI Gate`** |
+| **`ci.yml`** | **Rust** (`macos-15-intel` + `windows-latest`): fmt & clippy on root + `wasm-tools`, WASI build, workspace tests, both Phase 1 exit harnesses, TS protocol parity, icon sync · **Web** (`ubuntu-latest` + `windows-latest`): typecheck, Vitest unit tests, production build · **UI & A11y** (`windows-latest`): Playwright Design System and office floor + `axe` + `TC-UI-01` and `TC-UI-02` telemetry · Unified **`CI Gate`** |
 | **`security.yml` & `codeql.yml`** | Gitleaks secret scanning, `cargo-deny` (RustSec advisories, licenses, bans, sources), `pnpm audit`, and CodeQL static analysis (JS/TS) |
 
 ---

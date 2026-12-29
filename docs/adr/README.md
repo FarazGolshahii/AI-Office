@@ -1,6 +1,6 @@
 # Architecture decision records
 
-One record per decision in `docs/implementation_plan.md` §2, plus the stack baseline, the Windows toolchain finding, the Phase 0 spikes (0023–0028; measurements in `docs/spikes.md`) and the Phase 1 build decisions (0029–0030). **Proposed** records apply their default until the owner answers the open question in plan §8 or the named spike finishes.
+One record per decision in `docs/implementation_plan.md` §2, plus the stack baseline, the Windows toolchain finding, the Phase 0 spikes (0023–0028; measurements in `docs/spikes.md`), the Phase 1 build decisions (0029–0030) and the Phase 3 office floor (0031–0032). **Proposed** records apply their default until the owner answers the open question in plan §8 or the named spike finishes.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -10,7 +10,7 @@ One record per decision in `docs/implementation_plan.md` §2, plus the stack bas
 | [0004](0004-agent-waiting-states.md) | Agent waiting states (D3) | Accepted |
 | [0005](0005-open-handoff-types.md) | Open handoff types (D4) | Accepted |
 | [0006](0006-free-role-keys.md) | Free-form role keys (D5) | Accepted |
-| [0007](0007-isometric-floor.md) | Isometric floor on a top-down tile grid (D6) | Proposed |
+| [0007](0007-isometric-floor.md) | Isometric floor on a top-down tile grid (D6) | Accepted |
 | [0008](0008-office-growth.md) | Office growth capacity (D7) | Proposed |
 | [0009](0009-client-side-pathfinding.md) | A* runs in the client (D8) | Accepted |
 | [0010](0010-git-integration-worktree.md) | Integration worktree for parallel agents, all git work in gix (D9) | Accepted (spike S5) |
@@ -34,3 +34,5 @@ One record per decision in `docs/implementation_plan.md` §2, plus the stack bas
 | [0028](0028-pixi-renderer.md) | PixiJS renderer preference: WebGL (S1) | Accepted for Windows |
 | [0029](0029-shell-subset-parser.md) | Our own fail-closed shell-subset parser for the command policy (P1.5) | Accepted |
 | [0030](0030-scenario-director-office-clock.md) | The golden scenario is directed, on an office clock (P0.6, P1.10) | Accepted |
+| [0031](0031-canvas-runtime.md) | The office floor draws on demand, from baked pictures (P3.1, P3.3, P3.9) | Accepted for Windows |
+| [0032](0032-walks.md) | A walk is planned as a whole and holds both tiles of every step (P3.7) | Accepted |

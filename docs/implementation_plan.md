@@ -49,7 +49,7 @@ Phase 2, as of 2026-12-08. Built on Windows and checked in the browser against r
 | P2.5 Onboarding | Done: provider cards with Test connection (`TestProvider`); folder checks (`CheckWorkspace`, "Initialize Git here" sends `InitGitRepo`); team templates (`GetTemplates`); sandbox detection; ask-me switches; default budget | `src/screens/onboarding/` |
 | P2.6 TopBar and Kickoff | Done: top bar with the six-state budget gauge, alerts bell, briefing and hire; Kickoff at `/desk` with projects, budget presets and caps, gate switches, crew, Save draft / Start project | `src/components/shell/TopBar.tsx`, `src/screens/desk/` |
 | P2.7 Approval gate | Done: deliverable tabs (Markdown with micromark + GFM, CSS-token swatches, images), Sam's pre-check, what unlocks, decision note, approve / send back (`GetGateReview`, `ApproveGate`) | `src/screens/gate/` |
-| P2.8 Office floor page | Done, with the placeholder stage: pipeline strip, HUD, critical toast, legend; side panel Inspector (per kind) / Team / Activity | `src/screens/office/` (`Office.tsx`, `FloorStage.tsx`, `SidePanel.tsx`) |
+| P2.8 Office floor page | Done: pipeline strip, HUD, critical toast, legend; side panel Inspector (per kind) / Team / Activity. Its placeholder stage made way for the canvas in P3.10 | `src/screens/office/` (`Office.tsx`, `SidePanel.tsx`) |
 | P2.9 Desk inspector | Done: CodeMirror 6 live view in stream mode, Reasoning, Prompt & config with roll back (`RollbackAgentRevision`), History (summaries from `GetTaskHistory`), footer Tap / Reassign / Bench / Undo last turn. TC-UI-01 passes (below) | `src/screens/office/InspectorDrawer.tsx`, `history.ts`, `src/components/product/CodeView.tsx`, `codeStream.ts` |
 | P2.10 Tap on the shoulder | Done, with question mode for `ask_ceo`. Checked on the golden run: the tap stopped Omar mid-task ("Paused · waiting for you") | `src/screens/office/TapDrawer.tsx` |
 | P2.11 Alerts drawer | Done: All / Needs you / Security, every card type, the "Always allow" standing permission, the empty state | `src/screens/alerts/`, `src/components/product/AlertCard.tsx` |
@@ -119,11 +119,10 @@ Open for Phase 2:
 
 - After a short reconnect the daemon replays the missed events (fewer than 500), but not the token chunks sent in the gap; only a snapshot carries stream tails.
 - Sam's gate pre-check comes from rules and does not yet raise "needs your call" items such as a status-name mismatch (P4.2).
-- The browser suites are not in CI: they need the daemon build and a baseline set per platform (macOS has none yet).
+- The `screens` browser suite is not in CI: it needs the daemon build. Both suites have baselines for Windows only.
 - The sandbox opens the network for an approved install command as a whole, not per host, so the install card names "the package registry" rather than a host.
 - macOS: the desktop shell, SharedWorker in WKWebView (the S2 fallback), the launch check.
 - `pnpm tauri:bundle` (`cargo xtask sidecar` copies the daemon in as the `externalBin` sidecar, then `tauri build`) has not been run, and no installer has been checked.
-- TC-UI-01 is not in CI.
 - The client measures durations with its own clock. Under scenario playback the office clock is shifted (`Office::set_clock`), so durations against new events read long there: an agent hired seconds earlier shows "idle 569 min". In normal use both clocks are the machine's. A server time in the snapshot would remove the difference.
 
 Phase 1 behaviour seen during Phase 2 (not changed):
@@ -131,6 +130,58 @@ Phase 1 behaviour seen during Phase 2 (not changed):
 - `OfficeSnapshot.running` requires an active, running, unfrozen project with disk to spare, but `OfficeRunState` is only emitted on pause and resume. The flag can go stale between snapshots.
 - The control pipe's name is a hash of the home path exactly as spelled, so `ctl` with forward slashes misses a daemon started with backslashes.
 - `sec_fs_04_fuel_exhaustion` asserts a 100 ms bound. It failed once while a heavy scan ran in parallel, and passes alone and in four full runs.
+
+Phase 3, as of 2026-12-27. Built on Windows and checked in the browser: the floor on a page of its own (`/__ds/floor`), and the real Office screen against a stand-in service, on integrated graphics and without a graphics card. Not run yet: the packaged app, the golden scenario on a real daemon, and macOS.
+
+| Step | State | Where |
+|---|---|---|
+| P3.1 Renderer bootstrap | Done: PixiJS v8 on WebGL2 in a chunk of its own, loaded with the floor and outside Solid's render path. One loop for everything, and no frame while nothing changes. Sharp screens, resizing without a blank picture, a lost graphics context given back, nothing left behind after leaving. No generated code and no workers, so the ADR-0027 policy stays as it is. Starts in 35–59 ms on a visit, and in 0.3–0.7 s the first time in a browser that has only just started (headless Edge). Three tries within a second when the browser has nothing to draw with, as just after a crash of its graphics process. A part of the page that needs a whole frame can claim one: what only decorates leaves it out. Without WebGL a notice offers to try again, and names, desks and places go on working | `apps/desktop-client/src/office-canvas/` (`renderer.ts`, `frameGate.ts`), `src/lib/frames.ts`, ADR-0031 |
+| P3.2 World and camera | Done: the projection of Office-Iso, bit for bit; 1 / 1.12 / 1.25 on the buttons, 0.5 to 1.5 about the pointer with wheel, trackpad and two fingers; drag to pan; the whole floor in view with any number of wings; hit tests for people, screens and open desks | `projection.ts`, `camera.ts`, `gestures.ts`, `hitTest.ts` |
+| P3.3 Static scene | Done: every shape, colour and opacity of the Office-Iso room, checked against the artboard's own script by day and at night; the board shows the live columns, the rack lights the sandbox. Baked in steps (after 6 ms a frame begins no further one), and again only for another theme, wing or screen density, or after a lost context | `scene/` (`room.ts`, `boardWall.ts`, `racks.ts`, `bake.ts`, `staticScene.ts`) |
+| P3.4 Desks and people | Done: screens, papers, mugs, beacons and the dim of a paused desk; people seated, standing and walking, with looks of their own; halos and the ring around the selected person. One depth key for everything agrees with the exact rule wherever a walker can stand | `scene/` (`desks.ts`, `avatars.ts`, `depthSort.ts`, `dynamicScene.ts`) |
+| P3.5 Day and night | Done: both palettes equal the artboard's tables, checked by machine; a switch bakes the room once and changes it in one frame | `palette.ts` |
+| P3.6 DOM overlay layer | Done: names, places, "+ Hire" chips and questions are HTML buttons in one container; dotted lines lead from whoever waits to what they wait for (ADR-0004). The container follows the camera, at one style write a frame; tokens below 75 %, dots below 50 %; desks in reading order; no text under 11 px and no target under 24 px. axe finds nothing in any state or zoom level | `OverlayLayer.tsx`, `overlayModel.ts`, `office-canvas.css` |
+| P3.7 Movement | Done: one search plans a whole trip and holds both tiles of every step. TC-UI-02: 12 walkers at once on 32 × 24 tiles, 0 collisions, always a tile apart (0.8 while somebody sits down or gets up), down to a frame every 5 seconds. 138,410 trips on 5,491 random floors: 0 collisions, 99 % planned in 0.25 ms or less, and in about 1 ms with 12 people on 32 × 24 tiles. With reduced motion people fade instead | `pathfinding/`, ADR-0032 |
+| P3.8 Growth | Done: a new colleague comes in with desk and name in 220 ms; a wing is baked out of sight, opens in one frame and comes into view in 360 ms, while people walk on | `growth.ts`, `floor.ts` |
+| P3.9 Signals | Done: the working pulse, the beacon with its three blinks, the rack lights and the sleep between them come from one place, which sets the one timer there is. A pulse changes in steps too small to see, so that it takes 30 frames and not 68. Everything holds still with reduced motion | `signals.ts`, `scene/pulses.ts` |
+| P3.10 Performance and telemetry | Done but for the combined memory (below): the canvas is the stage of the Office screen, and `FloorStage` is gone; frame times, dropped frames, walks, collisions and picture memory are counted in diagnostic builds; the TC-UI-02 benchmark is a step of `ci.yml`, which has not run yet. Travellers and their routes are used again: after the first round of walks nothing new is made | `telemetry.ts`, `scripts/tc-ui-02.mjs`, `e2e/support/stress.ts`, `src/screens/office/Office.tsx` |
+| P3.11 Plan view | Done: a button over the floor shows the plan of it, and the choice is kept for the next start. It is the `Floor` artboard by day, and at night, which the artboard does not have, a mix of Office-Iso's night colours: 32 px grid, zones, desks of 128 × 64 px and people of 46 px, from the same layout, walks, camera and buttons as the room. The change takes one frame, in the middle of a walk, too, and keeps the selection and the keyboard's focus. In the plan nothing pulses but the sign over a desk that needs you, and the canvas rests while people walk. axe finds nothing in any state or zoom level | `planView.ts`, `perspective.ts`, `PlanPieces.tsx`, `plan-view.css`, `scene/` (`planRoom.ts`, `planScene.ts`), `src/stores/ui.ts` |
+
+Tests and checks:
+
+- `pnpm --filter desktop-client test`: 1,284 tests in 74 files pass; 4 more (`hub.e2e.test.ts`) need a debug daemon and skip themselves without one. `tsc` is clean for both configs.
+- `pnpm --filter desktop-client test:ui --project ds`: 206 tests, 141 of them about the floor: its pictures by day, at night and in every zoom level, the plan of it, the real Office screen, hiring, new wings, the keyboard, touch, a lost graphics context, a crash of the browser's graphics process, and a machine without WebGL. axe finds nothing in any of these states. The last run of the whole suite, on 2026-12-27, had 204 tests, and all of them passed. The live code view and the moment a bake begins have changed since: the three tests of the code view pass with that, the whole suite has not been run again.
+- **TC-UI-02** (`pnpm --filter desktop-client test:tc-ui-02`): the production build with its counters on (`VITE_OFFICE_DIAGNOSTICS=1`), the real worker, store and Office screen, against a stand-in daemon. Measured on 2026-12-27 with `--strict` in headless Edge 159, on the integrated graphics (Intel UHD) of an i5-1035G1 laptop:
+
+  | Scene | Frames a second | 99 % within | Dropped | Script in a frame, p99 | Longest task with JavaScript | Baked pictures | Collisions |
+  |---|---|---|---|---|---|---|---|
+  | 8 people walking and streaming, 50 tokens a second each | 60.06 | 16.8 ms | 0 of 720 | 2.8 ms | 8.4 ms | 8.5 MB | 0 |
+  | 12 people walking at once on 32 × 24 tiles while desks are put up | 60.06 | 16.8 ms | 0 of 900 | 2.2 ms | 8.4 ms | 16.1 MB | 0 |
+  | 16 people walking over three wings, 8 of them streaming, and night falls | 59.99 | 16.8 ms | 1 of 900 | 6.7 ms | 14.7 ms | 16.5 MB | 0 |
+  | The 8 people of the first scene in the plan view | 60.06 | 16.8 ms | 0 of 719 | 1.8 ms | 9.2 ms | 8.5 MB | 0 |
+
+  An office with nothing to do draws no frame. After six visits to the floor there is one graphics context, away from it none.
+- Without a graphics card, which is how CI runs, the same scenes make 1.7 to 4.6 frames a second (measured here with software graphics). There a collision, a walk that never ends, a frame in an idle office, a leak or an uncaught exception fails the build, and frame rates are only reported. `--strict` makes them count; a strict run during which something else kept the processor busy decides nothing (exit code 2).
+- **The soak run:** ten minutes of streaming, walks, changes of light, view, window and team, and visits to another page. One graphics context, 7 textures and 102 listeners at the end as at the beginning, the heap about 1 MB larger, and no frame while nothing happens. Whoever comes back to the office while a live file of thousands of lines is open sees two pauses of about 80 ms in the first half second: the editor parses the file.
+- **TC-UI-01** passes 10 runs out of 10 with the floor on the screen: longest main-thread task 7.3–13.9 ms, p99 5.2–7.0 ms. Phase 2 passes 7 out of 10 on the same laptop, in turns with these runs: 13.9–20.9 ms, p99 8.0–10.1 ms.
+- What it took to keep the main thread free:
+  - the browser lays new lines of the code view out in a task of their own, before the frame that shows them;
+  - the view goes to the newest line in the update that brings it, and draws only the lines around it: of a hundred new lines it drew every one before, though 18 are in view;
+  - what a file holds when it is opened is parsed a few milliseconds at a time, and the first updates are short, because the browser compiles that code just then;
+  - whoever leaves the browser a frame's worth of work claims that frame (`src/lib/frames.ts`), and the floor leaves it out if only a pulse or a light would change;
+  - the floor begins to bake a new room one frame after the change: for another theme the browser has the whole page to style again in that one;
+  - pulses and rack lights change in steps too small to see: 30 frames a pulse instead of 68;
+  - names of people on their way are moved by the compositor;
+  - what one walk needed the next one uses again;
+  - what the browser needs time for when it draws it for the first time is drawn before somebody gets up: the font that has the arrow of "Mia → Ravi" is looked for when the floor opens, and an empty seat and a card are drawn once, unseen, when the plan opens.
+
+Open for Phase 3:
+
+- **Combined memory** (8 agents and the canvas, daemon and client process, ≤ 180 MB) and the start of the packaged app: both need a release build with the daemon.
+- **The `screens` baselines** that show the floor (kickoff, gate, live, tap, warning, frozen, done) still show the placeholder of Phase 2. They have to be taken again with a daemon, and reviewed.
+- **CI:** the TC-UI-02 step and the browser tests of the floor have run on a laptop only. Their first run in CI shows how long they take there.
+- **macOS:** the canvas in WKWebView, its frame rate, and the trackpad's pinch, which could only be played here.
+- **The plan at night:** the `Floor` artboard has no colours for it. Whoever does the design should look at the mix of Office-Iso's night colours that it has.
 
 Local Windows builds currently use the GNU toolchain with a space-free `CARGO_TARGET_DIR`. Installing the MSVC C++ workload is recommended (ADR-0022).
 
@@ -191,7 +242,7 @@ Local Windows builds currently use the GNU toolchain with a space-free `CARGO_TA
 | DS-Components | Buttons, fields, selection controls, navigation, feedback, dialog, table, empty state | `src/components/ui/*` |
 | DS-Product | AgentRow, TaskCard, BudgetGauge, PipelineStrip, ScrumAlert, HandoffPacket, DefectReport, LiveStream, ShoulderTap / Consult, StatTile | `src/components/product/*` |
 | DS-Floor-Kit | Tiles, walls, zones, desks, people, signals, growth rules, draw order, level of detail | `src/office-canvas/*` |
-| Floor | Top-down floor-plan component (not used by any screen) | optional plan view (P3.11) |
+| Floor | Top-down floor-plan component (not used by any screen) | Plan view of the floor, `src/office-canvas/` (`planView.ts`, `scene/planRoom.ts`; P3.11) |
 | TopBar | Top bar with 6 budget states, day / night, alert badge, run toggle | `src/components/shell/TopBar.tsx` |
 | Office-Iso | Isometric office scene (procedural vector art), 5 scenes, day / night | `src/office-canvas/` (Phase 3) |
 
@@ -239,7 +290,7 @@ flowchart LR
   TM <--> WF
 ```
 
-Floor hotspots: "Your desk" goes to `/desk`, "Sprint board" to `/board`, "Library" to `/library`, "Sandbox · n of 2 busy" to `/settings#sandbox`, and "+ Hire" or an open desk opens the hire wizard. Clicking an agent's name tag selects that agent in the side-panel inspector.
+Floor hotspots: "Your desk" goes to `/desk`, "Sprint board" to `/board`, "Library" to `/library`, "Sandbox · n of 2 busy" (or "idle") to `/settings#sandbox`, and "+ Hire" or an open desk opens the hire wizard. Clicking an agent's name tag selects that agent in the side-panel inspector.
 
 ### 1.5 The office floor scene (Office-Iso → PixiJS v8)
 
@@ -298,7 +349,7 @@ Each row becomes an ADR in `docs/adr/` during P0.5. Rows marked **Ask** are in �
 | D3 | Waiting agent states | `WAITING_FOR_PEER` (prompts doc), `WAITING_SLOT` (security spec); missing from `agents.state` | "Waiting" covers three engine states | Add `WAITING_FOR_PEER`, `WAITING_SLOT` and `PAUSED_HITL` to `agents.state` |
 | D4 | Handoff types | SQL `CHECK` has 5 fixed types; prompts doc adds `SECURITY_SIGNED_OFF`, `REWORK_REQUESTED` and user-defined types | Custom handoff types ("Sent as …") | `handoff_type` becomes open `TEXT`; full packet stored as JSON |
 | D5 | Roles | SQL comment lists 7 roles; prompts doc says "zero hardcoded role lock-in" | Free role keys (`SECURITY_AUDITOR`, `TECH_WRITER`, …) | `agents.role` holds a free-form `role_key`; starter roles are templates |
-| D6 | Floor projection | Top-down 32 px tile engine (tech PRD §8.3, floor kit) | Main uses the **isometric** Office-Iso; a top-down Floor component exists but is unused | Logical top-down tile grid (for A*, desks and wings) rendered **isometrically**. Plan view is optional (P3.11). **Ask** |
+| D6 | Floor projection | Top-down 32 px tile engine (tech PRD §8.3, floor kit) | Main uses the **isometric** Office-Iso; a top-down Floor component exists but is unused | Logical top-down tile grid (for A*, desks and wings) rendered **isometrically**. The plan view (P3.11) shows the same grid from above. **Ask** |
 | D7 | Office growth | "Wings past 6, 12, 18" (tech PRD, floor kit); "past 12" (Hire step 1) | Office-Iso draws 8 desks in the base room plus 2 east-wing slots | Capacity per wing is a constant in the layout generator. Default: follow the drawing (8 base desks, then wings). **Ask** |
 | D8 | Who runs A* | Tech PRD repo layout and §8.3 put pathfinding in the client; `AgentWalkTriggered` carries `path_nodes` | — | A* runs in the client (`office-canvas/pathfinding`); `path_nodes` stays as an optional daemon hint for future mobile clients |
 | D9 | Git model for parallel agents | One branch per task **and** shared-file advisory leases with co-working (TC-LOCK-01, `CO_WORK_SYNC`) | Onboarding: "They work on `ai-office/task-saas` and one short branch per task" | One **integration worktree** (a `git worktree` on `ai-office/<slug>`, outside your own checkout) shared by all agents, so leases work as specified. Task branches `ai-office/task-<n>` are written by the engine from each task's file set; snapshots use a temporary index. Settled by spike S5 |
@@ -1097,7 +1148,7 @@ Added for the design: visual regression of each Appendix D checkpoint at 1440 ×
 
 Each has a recommended default, so work can start without waiting.
 
-1. **Floor view (D6):** isometric only, as designed (recommended), or also the top-down plan view?
+1. **Floor view (D6):** isometric only, as designed (recommended), or also the top-down plan view? P3.11 has built it: the floor opens isometric, and a button shows the plan.
 2. **Office growth (D7):** 8 desks in the base room, as drawn (recommended), or 6 as the specs say?
 3. **Closing the window (D19):** keep a tiny tray process for notifications (recommended), or exit the client completely?
 4. **Embeddings:** answered 2026-11-30. A configured provider embeddings endpoint first; the local model as an option in a helper process (ADR-0024). Spike S4: a local model needs about 320 MB of RAM while indexing and about 6 minutes for a 50k-line repository on a 6-core laptop CPU.

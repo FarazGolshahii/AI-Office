@@ -11,12 +11,13 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { rust } from '@codemirror/lang-rust';
-import { HighlightStyle, syntaxHighlighting, type LanguageSupport } from '@codemirror/language';
-import { Compartment, EditorState, type Extension, type Text, type Transaction } from '@codemirror/state';
+import { ensureSyntaxTree, HighlightStyle, language, syntaxHighlighting, syntaxTreeAvailable, type LanguageSupport } from '@codemirror/language';
+import { Compartment, EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { createEffect, on, onCleanup, onMount } from 'solid-js';
-import { streamEdit, streamStep, streamText, heldAll, type HeldStream, type StreamSource } from './codeStream';
+import { createEffect, createMemo, on, onCleanup, onMount } from 'solid-js';
+import { claimFrame } from '../../lib/frames';
+import { STREAM_STEP_LINES, streamEdit, streamStep, streamText, heldAll, type HeldStream, type StreamSource } from './codeStream';
 
 /** Language support from a file name. */
 export function languageFor(path: string | null | undefined): LanguageSupport | null {
@@ -115,6 +116,16 @@ const USER_SCROLL_MS = 600;
 const STEPS_PER_UPDATE = 4;
 
 /**
+ * Lines in the first screen update. Each update then takes twice as many until a step is a whole
+ * one: the browser has yet to compile what parses and draws them, and until then every line costs
+ * several times what it will.
+ */
+const FIRST_LINES = 10;
+
+/** How long one task goes on with what the editor has not parsed yet. */
+const PARSE_MS = 4;
+
+/**
  * The editor reads the page's selection after every redraw. When the page has no selection at
  * all, Chromium lays the page out again to answer, so a view that redraws 30 times a second
  * would force 30 layouts a second. A collapsed selection at the top of the page, where reading
@@ -123,6 +134,27 @@ const STEPS_PER_UPDATE = 4;
 function keepSelection(doc: Document): void {
   const selection = doc.getSelection();
   if (selection && selection.rangeCount === 0 && doc.body) selection.collapse(doc.body, 0);
+}
+
+/**
+ * Whether the editor has parsed all it holds. If it has not, it goes on for a while: whatever is
+ * left would be parsed together with the next new lines, in one go.
+ */
+function parsed(state: EditorState): boolean {
+  if (!state.facet(language) || syntaxTreeAvailable(state, state.doc.length)) return true;
+  ensureSyntaxTree(state, state.doc.length, PARSE_MS);
+  return false;
+}
+
+/**
+ * Has the editor look at a place just above what it shows. While the end of the document is among
+ * the lines it draws, new ones are drawn with it, up to a hundred, though the reader sees only the
+ * last of them. After this it draws only those. To be followed by the update with the new lines in
+ * the same task, so nobody sees it.
+ */
+function lookUp({ state, viewport }: EditorView): Transaction {
+  const above = Math.max(1, state.doc.lineAt(viewport.from).number - 2);
+  return state.update({ effects: EditorView.scrollIntoView(state.doc.line(above).from, { y: 'start' }) });
 }
 
 export function CodeView(props: CodeViewProps) {
@@ -141,9 +173,17 @@ export function CodeView(props: CodeViewProps) {
   // Line numbers read the offset when they are drawn; every edit that moves it also changes the
   // document, which redraws them.
   const numbers = (): Extension => lineNumbers({ formatNumber: (n) => `${props.added ? '+' : ''}${n + firstNumber - 1}` });
+  const following = () => !!props.follow && stuckToBottom;
   // Following keeps the newest line in view from its start, so a long line (one still being
-  // written, or the one a page opening mid-turn finds) does not pull the others sideways.
-  const toEnd = (doc: Text) => EditorView.scrollIntoView(props.wrap === false ? doc.lineAt(doc.length).from : doc.length, { y: 'end' });
+  // written, or the one a page opening mid-turn finds) does not pull the others sideways. This goes
+  // at the end of an update. The editor cuts a place to scroll to off at the length the text had
+  // before it, but not the place of the selection, which goes to the end and back: the reader keeps
+  // what they selected, as only what an update comes to in the end is drawn.
+  const toEnd = (state: EditorState): Transaction[] => {
+    const { doc, selection } = state;
+    const end = state.update({ selection: EditorSelection.cursor(props.wrap === false ? doc.lineAt(doc.length).from : doc.length), scrollIntoView: true });
+    return [end, end.state.update({ selection })];
+  };
 
   onMount(() => {
     view = new EditorView({
@@ -191,10 +231,8 @@ export function CodeView(props: CodeViewProps) {
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
     });
-    if (props.follow) {
-      keepSelection(host.ownerDocument);
-      view.dispatch({ effects: toEnd(view.state.doc) });
-    }
+    if (props.follow) keepSelection(host.ownerDocument);
+    if (following()) view.dispatch(toEnd(view.state));
   });
 
   // Stream mode. Each step is parsed in a task of its own (building a transaction's state is
@@ -202,44 +240,72 @@ export function CodeView(props: CodeViewProps) {
   // editor has caught up. One screen update draws only the lines that end up in view, where an
   // update per step would draw every line that streamed past.
   let pending: Transaction[] = [];
+  // The look up that goes before them, if they need one.
+  let before: Transaction | null = null;
   // What the screen shows; `held` runs ahead of it while steps are pending.
   let shownHeld = held;
   // The stream the last step went towards, and whether it left lines waiting.
   let seen = props.stream;
   let behind = false;
+  // Whether the browser has yet to lay out what `show` changed.
+  let fresh = false;
+  // How many new lines a step takes.
+  let stepLines = FIRST_LINES;
   const show = () => {
     if (!view) return;
     if (!pending.length) {
       shownHeld = held;
       return;
     }
-    const trs = pending;
+    const [trs, up] = [pending, before];
     pending = [];
-    if (trs[0].startState !== view.state) {
-      // The editor changed in between: take the steps again from what it shows.
+    before = null;
+    if ((up ?? trs[0]).startState !== view.state || (up && !following())) {
+      // The editor changed in between, or the reader went to look at something else: take the steps
+      // again from what it shows.
       held = shownHeld;
       later();
       return;
     }
-    const last = trs[trs.length - 1].state;
-    // Scrolling is part of the same update, measured with it instead of in a frame of its own.
-    if (props.follow && stuckToBottom) trs.push(last.update({ effects: toEnd(last.doc) }));
+    if (up) view.dispatch(up);
     shownHeld = held;
     firstNumber = (held?.first ?? 0) + 1;
-    view.dispatch(trs);
+    view.dispatch(following() ? [...trs, ...toEnd(trs[trs.length - 1].state)] : trs);
+    stepLines = Math.min(2 * stepLines, STREAM_STEP_LINES);
+    // To lay out new lines, measure and paint them takes about as long as there is in a frame.
+    fresh = true;
+    claimFrame();
   };
   const work = () => {
     timer = undefined;
     const src = props.stream;
     if (!view || !src) return;
-    if (pending.length < STEPS_PER_UPDATE) {
-      const base = pending.length ? pending[pending.length - 1].state : view.state;
-      const next = streamStep(base.doc, held, src);
+    if (fresh) {
+      // Whoever asks the editor for a height has it measure itself: the browser lays the page out and
+      // the editor scrolls. Here, in a task of its own, unless the frame has come first.
+      fresh = false;
+      view.lineBlockAtHeight(0);
+      if (behind || src !== seen) later();
+      return;
+    }
+    // A stream that started over replaces all there is, parsed or not.
+    if (!pending.length && held?.epoch === src.epoch && !parsed(view.state)) {
+      later();
+      return;
+    }
+    const whole = stepLines === STREAM_STEP_LINES;
+    if (pending.length < (whole ? STEPS_PER_UPDATE : 1)) {
+      let base = pending.length ? pending[pending.length - 1].state : view.state;
+      const next = streamStep(base.doc, held, src, stepLines);
       seen = src;
       behind = next?.more ?? false;
       if (next) {
         held = next.held;
         if (next.changes.length) {
+          if (!pending.length && next.more && whole && following()) {
+            before = lookUp(view);
+            base = before.state;
+          }
           const tr = base.update({ changes: next.changes });
           void tr.state; // parse now, in this task
           pending.push(tr);
@@ -250,7 +316,7 @@ export function CodeView(props: CodeViewProps) {
     }
     // Caught up, or enough steps for one screen update.
     show();
-    if (behind || props.stream !== seen) later();
+    if (fresh || behind || props.stream !== seen) later();
   };
   const later = () => {
     if (timer === undefined) timer = setTimeout(work, 0);
@@ -282,7 +348,7 @@ export function CodeView(props: CodeViewProps) {
         firstNumber = first;
         if (edit) {
           const tr = view.state.update({ changes: edit.changes });
-          view.dispatch(props.follow && stuckToBottom ? [tr, tr.state.update({ effects: toEnd(tr.state.doc) })] : [tr]);
+          view.dispatch(following() ? [tr, ...toEnd(tr.state)] : [tr]);
         } else if (renumber) {
           view.dispatch({ effects: gutter.reconfigure(numbers()) });
         }
@@ -291,9 +357,11 @@ export function CodeView(props: CodeViewProps) {
     ),
   );
   // Other changes go after the pending steps, so those still start from what the editor holds.
+  // Whoever shows a stream may well work its path out again with every patch, though it rarely
+  // changes.
   createEffect(
     on(
-      () => props.path,
+      createMemo(() => props.path),
       (p) => {
         show();
         view?.dispatch({ effects: lang.reconfigure(languageFor(p) ?? []) });
