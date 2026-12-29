@@ -1,8 +1,9 @@
-// Browser suites (plan P2.4 and §6): screenshots and axe checks of the design-system gallery,
-// and of every screen at the Appendix D checkpoints against real scratch daemons.
+// Browser suites (plan P2.4, P3 and §6): screenshots and axe checks of the design-system gallery
+// and of the office floor, and of every screen at the Appendix D checkpoints against real scratch
+// daemons.
 //
 //   pnpm test:ui                      both suites, compared with the approved baselines
-//   pnpm test:ui --project ds         the gallery only (no daemon needed)
+//   pnpm test:ui --project ds         the gallery and the floor only (no daemon needed)
 //   pnpm test:ui --update-snapshots   write new baselines (then review them before committing)
 //
 // The browser is the installed Google Chrome (PW_CHANNEL picks another channel, such as

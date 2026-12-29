@@ -8,11 +8,11 @@ Every quantitative budget from the QA SLA table (`comprehensive_qa_stress_testin
 |---|---|---|---|---|---|
 | Daemon idle RSS | ≤ 22 MB | 25 MB | > 30 MB | **18.9–19.1 MB** working set (6.3–6.4 MB private) on a fresh home; **20.1 MB** (6.8 MB private) with a delivered project loaded. Size-optimised release build (`opt-level = "s"`, 2026-12-01), Windows x64, WASI tools loaded, measured 4–16 s after start. The `opt-level = 3` build measured 19.6 / 21.2 MB in the same session (P1.10: 20.0 / 21.0 MB). Parts from the spikes: SQLite + sqlite-vec process 8.4 MB; Wasmtime host after 211 tool calls 7.0 MB | P1.10; S3, S4 |
 | Client idle RSS (client process, ADR-0015) | ≤ 50 MB | 60 MB | > 75 MB | **28.6–29.0 MB** working set, release build, Windows | S1 |
-| Combined peak (8 agents + canvas; daemon + client process) | ≤ 180 MB | 210 MB | > 250 MB | — | P3.10 |
+| Combined peak (8 agents + canvas; daemon + client process) | ≤ 180 MB | 210 MB | > 250 MB | — (needs the packaged app with its daemon) | P3.10 |
 | 8-hour soak heap growth | < 2 MB | 5 MB | > 10 MB | — | P5.1 |
 | Cold launch to interactive (process start → `app-mounted`) | ≤ 650 ms | 900 ms | > 1,200 ms | Bimodal: 0.50–0.71 s (17 of 24 launches, median 0.56 s); 2.27–2.46 s (7 of 24) | S1 |
-| Canvas FPS (8 walking + streaming) | 60 | 55 | < 50 | — | P3.10 |
-| Main-thread long task during bursts | ≤ 8 ms | 14 ms | > 16 ms | — | P2.9 |
+| Canvas FPS (8 walking + streaming) | 60 | 55 | < 50 | **60.06** with no frame dropped of 721, 99 % of them within 16.8 ms. 12 people walking at once on 32 × 24 tiles (TC-UI-02) and 16 people over three wings: 60.06 as well, 0 collisions. Production build in headless Edge 159, on the integrated graphics (Intel UHD) of an i5-1035G1 laptop, 2026-12-25; still to be measured in the packaged app and on macOS | P3.10 |
+| Main-thread long task during bursts | ≤ 8 ms | 14 ms | > 16 ms | **10.2–13.1 ms** (TC-UI-01, 5 runs; p99 5.0–6.1 ms) with the floor on the screen, same laptop, 2026-12-25. Phase 2 on that laptop, in turns with these runs: 15.4–18.3 ms (6 runs, 3 of them over the limit; p99 8.3–9.7 ms). With 8 people walking as well, at 50 tokens a second each (TC-UI-02): 5.6 ms | P2.9, P3.10 |
 | Tap-on-shoulder interrupt | ≤ 25 ms | 50 ms | > 100 ms | **0.1–0.8 ms** in the engine, command to worker stopped with its file lease released (5 runs, debug build, Windows; `office-engine` tap test). Release build: 0.10–0.13 ms with `opt-level = "s"` (one run 0.59 ms), 0.07–0.11 ms with `opt-level = 3` (5 alternating runs each, 2026-12-01). Cancelling a streaming model call: under 25 ms (`office-llm` contract test). Transport: 0.2 ms p50 / 0.4 ms p95 round trip page ↔ daemon (S2). End to end from the client is measured in P2 | P1.7; S2 |
 | SQLite WAL write p99 | ≤ 1.5 ms | 3.0 ms | > 5.0 ms | **0.76–0.80 ms** with the size-optimised release profile (SQLite's C code stays at -O3), against 0.78–0.80 ms for `opt-level = 3`: three alternating runs each, p50 0.10–0.12 ms for both (2026-12-01). 1.46 ms when first measured in P1.2. 5,000 ledger + spend + event commits through the writer thread, `cargo bench -p office-db`, Windows | P1.2 |
 | Vector top-10 query (50k LOC) | ≤ 18 ms | 35 ms | > 60 ms | **3.7 ms p50 / 5.4 ms p95** (sqlite-vec, 2,500 vectors) | S4 |
@@ -29,6 +29,7 @@ Release profile (fat LTO, one codegen unit, stripped), Windows x64, GNU toolchai
 | Component | Raw | Compressed | Notes |
 |---|---|---|---|
 | Desktop client exe, web assets embedded | 6.38 MB | 2.27 MB | Phase 0 screens plus the spike probes, at `opt-level = 3`. The client shares the workspace release profile, so its next build is size-optimised as well (not re-measured yet). Web assets 1.2 MB / 0.57 MB, of which about 0.6 MB raw is Pixi (lazy) |
+| Web assets with the office floor (P3.10, 2026-12-25; without the woff files below) | 3.70 MB | 1.05 MB | MB as 2^20 bytes. Phase 3 adds 0.08 / 0.02 MB: PixiJS was in them since Phase 0. The largest are the workflow graph's ELK (1.40 MB) and the code view (0.59 MB). The floor is a chunk of its own (0.05 MB, PixiJS's parts 0.27 MB) that only the Office screen loads |
 | Fonts (in the web assets) | about 220 KB | — | Fontsource also emits woff files (about 270 KB) that a system webview never requests; drop them before release |
 | Empty tokio binary (baseline for the deltas below) | 0.26 MB | 0.11 MB | |
 | + Wasmtime runtime-only + WASI P2 | +2.99 MB | +0.90 MB | Cranelift would add a further +10.2 MB / +2.4 MB (S3) |

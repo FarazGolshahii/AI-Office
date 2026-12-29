@@ -19,7 +19,7 @@ This roadmap tracks the public milestones of **AI Office (`office-core`)** from 
 
 ## Phase 3 — 2D Isometric Office Canvas (Now Open!)
 
-Phase 3 replaces the SVG placeholder floor (`FloorStage.tsx`) with a GPU-accelerated, locked **60 FPS** PixiJS v8 isometric engine matching the `Office-Iso` and `DS-Floor-Kit` design specs.
+Phase 3 replaces the SVG placeholder floor of Phase 2 with a GPU-accelerated, locked **60 FPS** PixiJS v8 isometric engine matching the `Office-Iso` and `DS-Floor-Kit` design specs.
 
 - **P3.1** PixiJS v8 WebGL2 renderer bootstrap, resize & context-loss recovery (`good first issue`)
 - **P3.2** Isometric projection, camera (zoom/pan/fit) & polygon hit-testing (`good first issue`)
@@ -30,7 +30,7 @@ Phase 3 replaces the SVG placeholder floor (`FloorStage.tsx`) with a GPU-acceler
 - **P3.6** World-space accessible DOM overlay layer & zoom LOD
 - **P3.8** Dynamic office growth, desk spawn & wing expansion animations
 - **P3.9** Unified signal ticker (working pulse, error beacon, rack LEDs) & idle sleep
-- **P3.10** Telemetry, object pooling, 16-agent stress scene, `FloorStage` swap & `TC-UI-02` CI gate
+- **P3.10** Telemetry, object pooling, 16-agent stress scene, swap into the Office screen & `TC-UI-02` CI gate
 - **P3.11** *(Optional)* Top-down 2D plan view / low-power toggle
 
 **Exit criteria:** Locked 60 FPS with 8 agents streaming + walking, zero A* path collisions (`TC-UI-02`), combined RAM ≤ 180 MB (stretch < 150 MB), and zero WCAG A/AA violations.

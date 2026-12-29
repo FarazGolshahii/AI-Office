@@ -1,12 +1,14 @@
-// Page-only UI state (plan P2.3): theme, toasts and motion preference.
+// Page-only UI state (plan P2.3): theme, the view of the floor (P3.11), toasts and motion preference.
 
 import { createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
+import type { FloorPerspective } from '../office-canvas/floorModel';
 
 export type ThemeChoice = 'system' | 'day' | 'night';
 export type Theme = 'day' | 'night';
 
 const THEME_KEY = 'office.theme';
+const FLOOR_VIEW_KEY = 'office.floor-view';
 
 function readThemeChoice(): ThemeChoice {
   try {
@@ -16,6 +18,16 @@ function readThemeChoice(): ThemeChoice {
     /* storage blocked */
   }
   return 'system';
+}
+
+function readFloorView(): FloorPerspective {
+  try {
+    const v = localStorage.getItem(FLOOR_VIEW_KEY);
+    if (v === 'iso' || v === 'plan') return v;
+  } catch {
+    /* storage blocked */
+  }
+  return 'iso';
 }
 
 export interface ToastItem {
@@ -38,6 +50,7 @@ export interface ToastInput {
 
 const ui = createRoot(() => {
   const [themeChoice, setThemeChoiceSignal] = createSignal<ThemeChoice>(readThemeChoice());
+  const [floorView, setFloorViewSignal] = createSignal<FloorPerspective>(readFloorView());
   const media = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const [systemDark, setSystemDark] = createSignal(media?.matches ?? false);
   media?.addEventListener('change', (e) => setSystemDark(e.matches));
@@ -46,10 +59,12 @@ const ui = createRoot(() => {
   const [reducedMotion, setReducedMotion] = createSignal(motionMedia?.matches ?? false);
   motionMedia?.addEventListener('change', (e) => setReducedMotion(e.matches));
   const [toasts, setToasts] = createStore<ToastItem[]>([]);
-  return { themeChoice, setThemeChoiceSignal, systemDark, reducedMotion, toasts, setToasts };
+  return { themeChoice, setThemeChoiceSignal, floorView, setFloorViewSignal, systemDark, reducedMotion, toasts, setToasts };
 });
 
 export const themeChoice = ui.themeChoice;
+/** The office floor as a room, or the plan of it. */
+export const floorView = ui.floorView;
 export const reducedMotion = ui.reducedMotion;
 export const toasts = ui.toasts;
 
@@ -72,6 +87,16 @@ export function setThemeChoice(c: ThemeChoice): void {
   ui.setThemeChoiceSignal(c);
   try {
     localStorage.setItem(THEME_KEY, c);
+  } catch {
+    /* storage blocked */
+  }
+}
+
+/** Sets how the office floor is shown, on this computer. */
+export function setFloorView(v: FloorPerspective): void {
+  ui.setFloorViewSignal(v);
+  try {
+    localStorage.setItem(FLOOR_VIEW_KEY, v);
   } catch {
     /* storage blocked */
   }

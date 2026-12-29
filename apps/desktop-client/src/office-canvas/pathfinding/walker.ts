@@ -1,0 +1,254 @@
+// Walks on the floor (plan P3.7): `AgentWalkTriggered` becomes a person who gets up, walks to a
+// colleague with a packet, hands it over in a 400 ms burst, pauses and walks home. Trips are
+// planned one per frame and in the order the walks came in, each around all the ones before it.
+// Whoever has to stop (dismissed, moved, paused, stuck, a new snapshot, a desk in the way) fades
+// home and gives the rest of their tiles back. All times are ms on the office's clock, the one
+// events are stamped with.
+
+import type { WalkInfo } from '../../data/state';
+import type { FloorLayout, FloorPoint } from '../../protocol';
+import { holdTrip, planTrip, planVisit, type Trip, type TripRequest } from './astar';
+import { dockAt, walkGrid, type Dock, type WalkGrid } from './grid';
+import { ReservationTable } from './reservations';
+
+/** `--walk-ms-per-tile`, unless the caller read another value from the tokens. */
+export const WALK_MS_PER_TILE = 280;
+/** The handoff burst (DS-Floor-Kit), and the pause after it (the daemon's `handoff_pause_ms`). */
+export const BURST_MS = 400;
+export const PAUSE_MS = 400;
+/** Reduced motion: fading over to the colleague and back (`--motion-instant`). */
+export const VISIT_FADE_MS = 80;
+/** Stopping a walk: fading home (`--motion-fast`). */
+export const STOP_FADE_MS = 140;
+/** A walk that could not start for this long is old news. */
+export const STALE_MS = 30_000;
+
+export type WalkPhase = 'waiting' | 'out' | 'burst' | 'pause' | 'home' | 'stopped';
+
+/** Somebody on their way, as they are to be drawn now. */
+export interface Walker {
+  readonly walk: WalkInfo;
+  readonly trip: Trip;
+  phase: WalkPhase;
+  /** How long the phase has lasted, in ms. */
+  since: number;
+  /** Where on the floor, in tiles. */
+  x: number;
+  y: number;
+  /** How much of them is there, 0 … 1. The rest is at their own place: people fade, not only walk. */
+  away: number;
+  /** Stops behind them plus the share of the step they are on. */
+  walked: number;
+  /** A visit without walking: with reduced motion, or for somebody who is walled in. */
+  readonly fade: boolean;
+  /** Until when they look just as they do now. That is now while they move. */
+  due: number;
+}
+
+interface Active extends Walker {
+  /** Set when the walk had to stop: since when, and how much of them was away then. */
+  stop: { at: number; away: number } | null;
+}
+
+const BUG_REPORTS: readonly (string | null)[] = ['QA_REJECT', 'REWORK_REQUESTED'];
+
+/** What is in a packet, by the names of its colours: bad news, something to decide, or work. */
+export type PacketTone = 'error' | 'decision' | 'action';
+type Packet = Pick<WalkInfo, 'handoffType' | 'escalation'>;
+const PACKETS: Readonly<Record<PacketTone, string>> = { error: '#E5484D', decision: '#7445D6', action: '#2F55D4' };
+
+/** A bug report is red, an escalation violet, the rest blue. */
+export function packetTone({ handoffType, escalation }: Packet): PacketTone {
+  if (escalation) return 'decision';
+  return BUG_REPORTS.includes(handoffType) ? 'error' : 'action';
+}
+export const packetColour = (packet: Packet): string => PACKETS[packetTone(packet)];
+
+export class WalkController {
+  private layout: FloorLayout | null = null;
+  private grid: WalkGrid | null = null;
+  private docks = new Map<string, Dock>();
+  private readonly table = new ReservationTable();
+  private queue: WalkInfo[] = [];
+  private readonly active = new Map<string, Active>();
+  private reduced = false;
+
+  constructor(private readonly stepMs = WALK_MS_PER_TILE) {}
+
+  /** Everyone who is not simply at their own place, first come first. */
+  get walkers(): Iterable<Walker> {
+    return this.active.values();
+  }
+
+  walker(agentId: string): Walker | undefined {
+    return this.active.get(agentId);
+  }
+
+  /** Tile holds on the books: none once everybody is home. */
+  get holds(): number {
+    return this.table.size;
+  }
+
+  /** The floor and where each person's own place on it is. A layout that changed is a new object. */
+  setFloor(layout: FloorLayout, places: ReadonlyMap<string, FloorPoint>, now: number): void {
+    const before = this.grid;
+    if (layout !== this.layout || !this.grid) this.grid = walkGrid(layout);
+    const grid = this.grid;
+    this.layout = layout;
+    this.docks = new Map(Array.from(places, ([id, at]) => [id, dockAt(grid, at)]));
+    // Tiles are numbered by the room's depth. It never changes in one office, but another may differ.
+    const renumbered = before !== null && before.h !== grid.h;
+    for (const [id, w] of this.active) {
+      const dock = this.docks.get(id);
+      const own = w.trip.stops[0];
+      const open = this.openFor(id, grid, layout);
+      const clear = w.trip.stops.every((s, i) => i < Math.floor(w.walked) || s.tile < 0 || open[s.tile] === 1);
+      if (renumbered || !dock || dock.x !== own.x || dock.y !== own.y || !clear) this.stop(id, now);
+    }
+    if (renumbered) this.table.clear();
+  }
+
+  /** Reduced motion turned on or off. Whoever is walking when it goes on fades home. */
+  setReducedMotion(reduced: boolean, now: number): void {
+    if (reduced === this.reduced) return;
+    this.reduced = reduced;
+    if (reduced) for (const id of [...this.active.keys()]) this.stop(id, now);
+  }
+
+  /** A walk to make. Several for one person are made one after the other. */
+  add(walk: WalkInfo): void {
+    this.queue.push(walk);
+  }
+
+  /** Somebody has to stop: they were paused or got stuck. Their other walks are off, too. */
+  interrupt(agentId: string, now: number): void {
+    this.queue = this.queue.filter((w) => w.agentId !== agentId);
+    this.stop(agentId, now);
+  }
+
+  /** A fresh snapshot: nobody is walking. */
+  reset(now: number): void {
+    this.queue = [];
+    for (const id of [...this.active.keys()]) this.stop(id, now);
+  }
+
+  /**
+   * Moves everyone to where they are at `now` and lets the next person start. Gives when somebody
+   * looks different next: `now` while anyone moves, `Infinity` once nobody is on their way.
+   */
+  update(now: number): number {
+    for (const w of this.active.values()) if (!advance(w, now)) this.active.delete(w.walk.agentId);
+    if (!this.active.size) this.table.clear();
+    this.startNext(now);
+    // One trip is planned at a time. Whoever could set out as well has their turn in the next frame.
+    if (this.grid && this.queue.some((w) => !this.active.has(w.agentId))) return now;
+    let due = Infinity;
+    for (const w of this.active.values()) due = Math.min(due, w.due);
+    return due;
+  }
+
+  /** Plans the first walk in the queue whose walker is free, if it is still worth making. */
+  private startNext(now: number): void {
+    const { grid, layout } = this;
+    const next = this.queue.findIndex((w) => !this.active.has(w.agentId));
+    if (!grid || !layout || next < 0) return;
+    const [walk] = this.queue.splice(next, 1);
+    const from = this.docks.get(walk.agentId);
+    const to = this.goalOf(walk, grid, layout);
+    if (!from || !to || (from.x === to.x && from.y === to.y) || now - walk.startedAt > STALE_MS) return;
+
+    this.table.prune(now);
+    const request: TripRequest = {
+      grid,
+      open: this.openFor(walk.agentId, grid, layout),
+      table: this.table,
+      from,
+      to,
+      at: Math.ceil(now),
+      dwell: BURST_MS + PAUSE_MS,
+      stepMs: this.stepMs,
+    };
+    const walked = this.reduced ? null : planTrip(request);
+    const trip = walked ?? planVisit({ ...request, stepMs: VISIT_FADE_MS });
+    if (!trip) return;
+    holdTrip(this.table, trip, walk.agentId);
+    const w: Active = { walk, trip, phase: 'waiting', since: 0, x: from.x, y: from.y, away: 0, walked: 0, fade: !walked, due: now, stop: null };
+    this.active.set(walk.agentId, w);
+    advance(w, now);
+  }
+
+  /**
+   * Escalations go to the CEO's desk, handoffs to the colleague's place. Nobody visits someone who
+   * left.
+   */
+  private goalOf(walk: WalkInfo, grid: WalkGrid, layout: FloorLayout): Dock | undefined {
+    if (walk.escalation) return dockAt(grid, layout.ceo_desk);
+    return walk.toAgentId === null ? dockAt(grid, walk.to) : this.docks.get(walk.toAgentId);
+  }
+
+  /**
+   * The tiles somebody may walk on: everything but furniture, other people's places and the CEO's
+   * chair.
+   */
+  private openFor(agentId: string, grid: WalkGrid, layout: FloorLayout): Uint8Array {
+    const open = grid.open.slice();
+    for (const t of dockAt(grid, layout.ceo_desk).tiles) open[t] = 0;
+    for (const [id, dock] of this.docks) if (id !== agentId) for (const t of dock.tiles) open[t] = 0;
+    return open;
+  }
+
+  /** Ends a walk where it is. The tile under the walker stays theirs until they have faded away. */
+  private stop(agentId: string, now: number): void {
+    const w = this.active.get(agentId);
+    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is
+    // there again.
+    if (!w || (w.stop && w.stop.at <= now)) return;
+    const away = advance(w, now) && w.away > 0;
+    // Whoever is fading home already is there sooner than a stop would take them.
+    if (away && w.fade && w.phase === 'home') return;
+    if (away) {
+      w.stop = { at: now, away: w.away };
+      w.phase = 'stopped';
+      w.since = 0;
+      this.table.release(agentId, Math.ceil(now) + STOP_FADE_MS);
+    } else {
+      this.active.delete(agentId);
+      this.table.release(agentId);
+    }
+  }
+}
+
+/** Puts a walker where they are at `now`. False once they are home. */
+function advance(w: Active, now: number): boolean {
+  w.due = now;
+  if (w.stop) {
+    w.since = Math.max(0, now - w.stop.at);
+    w.away = w.stop.away * Math.max(0, 1 - w.since / STOP_FADE_MS);
+    return w.away > 0;
+  }
+  const { stops, goal } = w.trip;
+  if (now >= stops[stops.length - 1].arrive) return false;
+
+  let i = Math.floor(w.walked);
+  while (now >= stops[i + 1].arrive) i++;
+  const [a, b] = [stops[i], stops[i + 1]];
+  const step = now <= a.leave ? 0 : (now - a.leave) / (b.arrive - a.leave);
+  w.walked = i + step;
+  if (w.fade) {
+    ({ x: w.x, y: w.y } = stops[goal]);
+    w.away = i < goal ? step : 1 - step;
+  } else {
+    w.x = a.x + (b.x - a.x) * step;
+    w.y = a.y + (b.y - a.y) * step;
+    w.away = now > stops[0].leave ? 1 : 0;
+  }
+
+  const at = stops[goal];
+  const [phase, began]: [WalkPhase, number] =
+    now <= stops[0].leave ? ['waiting', stops[0].arrive] : now < at.arrive ? ['out', stops[0].leave] : now < at.arrive + BURST_MS ? ['burst', at.arrive] : now <= at.leave ? ['pause', at.arrive + BURST_MS] : ['home', at.leave];
+  w.phase = phase;
+  w.since = Math.max(0, now - began);
+  // They stand still until they leave the place they are at, but the burst has specks that fly.
+  if (now < a.leave && (phase !== 'burst' || w.fade)) w.due = a.leave;
+  return true;
+}

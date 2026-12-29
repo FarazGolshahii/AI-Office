@@ -1,16 +1,17 @@
 import { useNavigate } from '@solidjs/router';
-import { createMemo, For, Show } from 'solid-js';
+import { batch, createMemo, createSignal, For, Show } from 'solid-js';
 import { ROUTES, useOverlays } from '../../components/shell/nav';
 import { WaitForOffice } from '../../components/shell/Wait';
 import { PipelineStrip } from '../../components/product/Pipeline';
 import { EmptyState } from '../../components/ui/Feedback';
 import { Icon } from '../../design/Icon';
+import type { Camera } from '../../office-canvas/camera';
+import { OfficeCanvas, type OfficeCanvasHandle } from '../../office-canvas/OfficeCanvas';
 import type { Alert, Hotspot } from '../../protocol';
 import { now, office } from '../../stores/office';
 import { agentName, floorStatusLine, officeFrozen, pipeline, topAlert } from '../../stores/selectors';
-import { setThemeChoice, theme } from '../../stores/ui';
-import { selectAgent, zoom, zoomBy, ZOOM_STEPS } from '../../stores/view';
-import { FloorStage } from './FloorStage';
+import { floorView, setFloorView, setThemeChoice, theme } from '../../stores/ui';
+import { floorCamera, selectAgent } from '../../stores/view';
 import { inspectedAgent, SidePanel } from './SidePanel';
 import './office.css';
 
@@ -22,7 +23,7 @@ const LEGEND = [
   { label: 'Paused', color: '#8B9099' },
 ];
 
-/** The office floor (Main / Main-Night artboards, plan P2.8). */
+/** The office floor (Main / Main-Night artboards, plan P2.8 and P3.10). */
 export default function Office() {
   return (
     <WaitForOffice needProject>
@@ -37,6 +38,18 @@ function OfficeFloor() {
   const steps = createMemo(() => pipeline(office));
   const frozen = () => officeFrozen(office);
   const alert = createMemo(() => topAlert(office));
+  const staffed = () => Object.keys(office.agents).length > 0;
+
+  let stage!: HTMLElement;
+  let floor!: OfficeCanvasHandle;
+  const [canZoomOut, setCanZoomOut] = createSignal(false);
+  const [canZoomIn, setCanZoomIn] = createSignal(false);
+  const onView = (camera: Camera) =>
+    batch(() => {
+      setCanZoomOut(camera.canStep(-1));
+      setCanZoomIn(camera.canStep(1));
+    });
+  const zoomBy = (dir: 1 | -1) => staffed() && floor.look((camera) => camera.step(dir));
 
   const onHotspot = (h: Hotspot) => {
     if (h.kind === 'HIRE') overlays.openDialog('hire', { step: '1' });
@@ -45,12 +58,10 @@ function OfficeFloor() {
 
   return (
     <div class="office">
-      <section class="office__main" aria-labelledby="office-title">
+      <div class="office__main">
         <header class="office__head">
           <div style={{ 'min-width': 0 }}>
-            <h1 id="office-title" class="page__title">
-              Office floor
-            </h1>
+            <h1 class="page__title">Office floor</h1>
             <p class="office__status" aria-live="polite">
               {floorStatusLine(office, now())}
             </p>
@@ -58,30 +69,45 @@ function OfficeFloor() {
           <PipelineStrip steps={steps()} frozen={frozen()} onGate={(taskId) => navigate(ROUTES.gate(taskId))} />
         </header>
 
-        <section class="stage" aria-label="Office floor">
+        <section class="stage" aria-label="Office floor" ref={stage}>
           <Show
-            when={Object.keys(office.agents).length > 0}
+            when={staffed()}
             fallback={
               <EmptyState icon="hire" title="The floor is empty" action={<button type="button" class="btn btn--primary" onClick={() => overlays.openDialog('hire', { step: '1' })}>Hire agent</button>}>
                 Hire your first agent, or seat a team from your desk.
               </EmptyState>
             }
           >
-            <div class="stage__zoom" style={{ transform: `scale(${zoom()})` }}>
-              <FloorStage
-                data={office}
-                night={theme() === 'night'}
-                now={now()}
-                zoom={zoom()}
-                selectedId={inspectedAgent()?.id ?? null}
-                onPick={(id) => selectAgent(id)}
-                onHire={(slot) => overlays.openDialog('hire', { step: '1', slot })}
-                onHotspot={onHotspot}
-              />
-            </div>
+            <div class="stage__room" />
+            <OfficeCanvas
+              data={office}
+              mode={theme()}
+              perspective={floorView()}
+              now={now()}
+              selectedId={inspectedAgent()?.id ?? null}
+              camera={floorCamera}
+              covers={() => stage.querySelectorAll('.stage__hud, .stage__alert')}
+              onPick={(id) => selectAgent(id)}
+              onHire={(slot) => overlays.openDialog('hire', { step: '1', slot })}
+              onHotspot={onHotspot}
+              onView={onView}
+              ref={(handle) => (floor = handle)}
+            />
           </Show>
 
           <div class="stage__hud">
+            <div class="hud-group" role="group" aria-label="Floor view">
+              <button type="button" aria-pressed={floorView() === 'iso'} aria-label="Isometric view" title="Isometric view" onClick={() => setFloorView('iso')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3.5 20 8v8l-8 4.5L4 16V8zM4 8l8 4.5L20 8M12 12.5v8" />
+                </svg>
+              </button>
+              <button type="button" aria-pressed={floorView() === 'plan'} aria-label="Plan view" title="Plan view" onClick={() => setFloorView('plan')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 4.5h16v15H4zM11 4.5v6H4M11 15v4.5M15 13h5" />
+                </svg>
+              </button>
+            </div>
             <div class="hud-group" role="group" aria-label="Office lighting">
               <button type="button" aria-pressed={theme() === 'day'} aria-label="Day lighting" title="Day lighting" onClick={() => setThemeChoice('day')}>
                 <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
@@ -99,7 +125,7 @@ function OfficeFloor() {
                 type="button"
                 aria-label="Zoom out"
                 title="Zoom out"
-                aria-disabled={zoom() <= ZOOM_STEPS[0] ? 'true' : 'false'}
+                aria-disabled={staffed() && canZoomOut() ? 'false' : 'true'}
                 onClick={() => zoomBy(-1)}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
@@ -110,7 +136,7 @@ function OfficeFloor() {
                 type="button"
                 aria-label="Zoom in"
                 title="Zoom in"
-                aria-disabled={zoom() >= ZOOM_STEPS[ZOOM_STEPS.length - 1] ? 'true' : 'false'}
+                aria-disabled={staffed() && canZoomIn() ? 'false' : 'true'}
                 onClick={() => zoomBy(1)}
               >
                 <Icon name="zoom-in" size={16} />
@@ -131,7 +157,7 @@ function OfficeFloor() {
             )}
           </For>
         </div>
-      </section>
+      </div>
 
       <SidePanel />
     </div>

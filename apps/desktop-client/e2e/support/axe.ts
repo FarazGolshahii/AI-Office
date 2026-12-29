@@ -16,22 +16,35 @@ export interface A11yOptions {
   exclude?: readonly string[];
   /** Names the attachment when a test checks more than one state. */
   name?: string;
+  /** Moderate and minor violations fail the test as well. */
+  strict?: boolean;
 }
 
 type Violation = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'][number];
 
+/**
+ * Waits until whatever fades or slides has come to its end: halfway from day to night no text has the
+ * colour it is going to have. What goes on for good does not count.
+ */
+const faded = (page: Page) =>
+  page.evaluate(async () => {
+    const ending = document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(ending.map((a) => a.finished));
+  });
+
 export async function checkA11y(page: Page, opts: A11yOptions = {}): Promise<void> {
+  await faded(page);
   let builder = new AxeBuilder({ page }).withTags(TAGS);
   if (opts.include) builder = builder.include(opts.include);
   for (const selector of opts.exclude ?? []) builder = builder.exclude(selector);
   const { violations } = await builder.analyze();
   const label = opts.name ? `axe-${opts.name}` : 'axe';
   await test.info().attach(`${label}.json`, { body: JSON.stringify(violations, null, 2), contentType: 'application/json' });
-  const blocking = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  const blocking = violations.filter((v) => opts.strict || v.impact === 'serious' || v.impact === 'critical');
   for (const v of violations) {
     if (!blocking.includes(v)) test.info().annotations.push({ type: `axe ${v.impact ?? 'minor'}`, description: describe(v) });
   }
-  expect(blocking.map(describe), `serious or critical axe violations (${label})`).toEqual([]);
+  expect(blocking.map(describe), `${opts.strict ? '' : 'serious or critical '}axe violations (${label})`).toEqual([]);
 }
 
 function describe(v: Violation): string {
