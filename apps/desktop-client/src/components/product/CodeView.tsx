@@ -16,6 +16,7 @@ import { Compartment, EditorState, type Extension, type Text, type Transaction }
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { createEffect, on, onCleanup, onMount } from 'solid-js';
+import { claimFrame } from '../../lib/frames';
 import { streamEdit, streamStep, streamText, heldAll, type HeldStream, type StreamSource } from './codeStream';
 
 /** Language support from a file name. */
@@ -207,6 +208,8 @@ export function CodeView(props: CodeViewProps) {
   // The stream the last step went towards, and whether it left lines waiting.
   let seen = props.stream;
   let behind = false;
+  // Whether the browser has yet to lay out what `show` changed.
+  let fresh = false;
   const show = () => {
     if (!view) return;
     if (!pending.length) {
@@ -227,11 +230,22 @@ export function CodeView(props: CodeViewProps) {
     shownHeld = held;
     firstNumber = (held?.first ?? 0) + 1;
     view.dispatch(trs);
+    // To lay out new lines, measure and paint them takes about as long as there is in a frame.
+    fresh = true;
+    claimFrame();
   };
   const work = () => {
     timer = undefined;
     const src = props.stream;
     if (!view || !src) return;
+    if (fresh) {
+      // Whoever asks for a size has the browser lay the page out: here, in a task of its own, unless
+      // the frame has come first.
+      fresh = false;
+      void view.scrollDOM.scrollHeight;
+      if (behind || src !== seen) later();
+      return;
+    }
     if (pending.length < STEPS_PER_UPDATE) {
       const base = pending.length ? pending[pending.length - 1].state : view.state;
       const next = streamStep(base.doc, held, src);
@@ -250,7 +264,7 @@ export function CodeView(props: CodeViewProps) {
     }
     // Caught up, or enough steps for one screen update.
     show();
-    if (behind || props.stream !== seen) later();
+    if (fresh || behind || props.stream !== seen) later();
   };
   const later = () => {
     if (timer === undefined) timer = setTimeout(work, 0);

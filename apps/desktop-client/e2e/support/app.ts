@@ -11,7 +11,7 @@ export type Route = string;
  * `ready` and for every loading state to clear. The daemon and token ride in the page URL
  * (`src/data/endpoint.ts`), ahead of the hash.
  */
-export async function openApp(page: Page, office: Office, route: Route, ready?: (page: Page) => Locator): Promise<void> {
+export async function openApp(page: Page, office: Pick<Office, 'url' | 'token' | 'clock'>, route: Route, ready?: (page: Page) => Locator): Promise<void> {
   await page.clock.setFixedTime(office.clock);
   const query = new URLSearchParams({ daemon: office.url, token: office.token });
   await page.goto(`/?${query}#${route}`);

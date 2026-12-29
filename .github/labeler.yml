@@ -5,7 +5,6 @@ area:canvas:
   - changed-files:
       - any-glob-to-any-file:
           - apps/desktop-client/src/office-canvas/**
-          - apps/desktop-client/src/screens/office/FloorStage.tsx
 
 area:client:
   - changed-files:

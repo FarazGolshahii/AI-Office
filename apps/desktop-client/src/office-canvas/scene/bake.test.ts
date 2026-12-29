@@ -1,0 +1,148 @@
+// @vitest-environment node
+// The bake of plan P3.3: short steps, everything on one page, and nothing left behind, whenever it
+// ends. What it looks like is checked in a browser, in e2e/ds/floor.spec.ts.
+
+import { Container, type Graphics } from 'pixi.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Bake, type Picture } from './bake';
+import { drawing, fill } from './isoBox';
+import { BORDER } from './pagePlan';
+import { RecordingRenderer } from './testing';
+
+/** A filled rectangle in world px. */
+const box = (x: number, y: number, w: number, h: number) => (): Graphics => {
+  const g = drawing();
+  fill(g, [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]], '#FFFFFF');
+  return g;
+};
+const PICTURES: readonly Picture[] = [
+  { id: 'wall', parts: [box(0, 0, 300, 80), box(20, 20, 40, 40), box(90, 20, 40, 40)] },
+  { id: 'glass', parts: [box(400, 100, 108, 60)], cuts: [436, 472] },
+  { id: 'plant', parts: [box(10, 200, 30, 44)] },
+];
+
+/** Bakes to the end, a step at a time. Gives how many there were. */
+function finish(bake: Bake): number {
+  let steps = 1;
+  while (!bake.step(0)) steps++;
+  return steps;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('a bake', () => {
+  it('prepares every part in a step of its own before it draws the first piece', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    for (let i = 1; i <= 5; i++) {
+      expect(bake.step(0)).toBe(false);
+      const last = renderer.draws[renderer.draws.length - 1];
+      expect(renderer.draws).toHaveLength(i);
+      expect([last.children, last.width, last.height]).toEqual([1, 1, 1]);
+    }
+  });
+
+  it('works until its time is up, and always at least one step', () => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const renderer = new RecordingRenderer();
+    renderer.onDraw = () => (clock += 2.5);
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    bake.step(6);
+    expect(renderer.draws).toHaveLength(3);
+    bake.step(0);
+    expect(renderer.draws).toHaveLength(4);
+  });
+
+  it('puts every picture on one page, at full size and at half, and knows where it belongs', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    finish(bake);
+    expect([...bake.baked].map(([id, pieces]) => [id, pieces.length])).toEqual([['wall', 1], ['glass', 3], ['plant', 1]]);
+    const all = [...bake.baked.values()].flat();
+    const [page, half] = [all[0].full.source, all[0].half.source];
+    expect([half.width, half.height]).toEqual([page.width / 2, page.height / 2]);
+    for (const { full, half: small, bounds, scale } of all) {
+      expect([full.source, small.source]).toEqual([page, half]);
+      expect([small.frame.x, small.frame.y, small.frame.width, small.frame.height]).toEqual([full.frame.x / 2, full.frame.y / 2, full.frame.width / 2, full.frame.height / 2]);
+      expect(bounds.w * scale).toBeCloseTo(full.frame.width, 6);
+      expect(bounds.h * scale).toBeCloseTo(full.frame.height, 6);
+    }
+    const plant = bake.baked.get('plant')![0].bounds;
+    expect(plant.x).toBeLessThanOrEqual(10);
+    expect(plant.y).toBeLessThanOrEqual(200);
+    expect(plant.x + plant.w).toBeGreaterThanOrEqual(40);
+    expect(plant.y + plant.h).toBeGreaterThanOrEqual(244);
+    // Pieces of one picture meet without a gap: a gap would show as a line.
+    const glass = bake.baked.get('glass')!;
+    glass.slice(1).forEach(({ bounds }, i) => expect(bounds.x).toBeCloseTo(glass[i].bounds.x + glass[i].bounds.w, 9));
+  });
+
+  it('draws each piece into the tile with its border, then prints it in its place on the page', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    finish(bake);
+    const pieces = [...bake.baked.values()].flat();
+    // After the parts: two draws for each piece, and one for the copy at half size.
+    const work = renderer.draws.slice(5);
+    expect(work).toHaveLength(2 * pieces.length + 1);
+    pieces.forEach(({ bounds, full, scale }, i) => {
+      const [draw, print] = [work[2 * i], work[2 * i + 1]];
+      const [x, y] = [bounds.x * scale, bounds.y * scale];
+      expect([draw.transform!.a, draw.transform!.d, draw.transform!.tx, draw.transform!.ty]).toEqual([scale, scale, expect.closeTo(BORDER - x, 6), expect.closeTo(BORDER - y, 6)]);
+      expect(print.at).toEqual([full.frame.x - BORDER, full.frame.y - BORDER]);
+      expect([draw.clear, print.clear]).toEqual([true, false]);
+      expect([draw.antialias, print.antialias]).toEqual([true, false]);
+      expect(draw.width).toBeGreaterThanOrEqual(full.frame.width + 2 * BORDER);
+      expect(draw.height).toBeGreaterThanOrEqual(full.frame.height + 2 * BORDER);
+      expect(print.target.source).toBe(full.source);
+    });
+  });
+
+  it('keeps nothing but the page and its copy', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    finish(bake);
+    const { targets, containers } = renderer.used;
+    const kept = targets.filter((t) => !t.destroyed);
+    expect(kept.map((t) => t.source)).toEqual([bake.baked.get('wall')![0].full.source, bake.baked.get('wall')![0].half.source]);
+    expect(containers.every((c) => c.destroyed)).toBe(true);
+    bake.destroy();
+    expect(kept.every((t) => t.destroyed)).toBe(true);
+    expect(bake.baked.size).toBe(0);
+  });
+
+  it('can be given up after any step, and then leaves nothing', () => {
+    const steps = finish(new Bake(new RecordingRenderer().pixi, PICTURES, 1));
+    expect(steps).toBeGreaterThan(8);
+    for (let n = 0; n <= steps; n++) {
+      const renderer = new RecordingRenderer();
+      const made: Container[] = [];
+      const pictures = PICTURES.map((p) => ({ ...p, parts: p.parts.map((part) => () => made[made.push(part()) - 1]) }));
+      const bake = new Bake(renderer.pixi, pictures, 1);
+      for (let i = 0; i < n; i++) bake.step(0);
+      bake.destroy();
+      bake.destroy();
+      expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
+      expect([...renderer.used.containers, ...made].filter((c) => !c.destroyed)).toEqual([]);
+      // Nothing more is drawn, even if somebody still asks.
+      const drawn = renderer.draws.length;
+      bake.step(0);
+      expect(renderer.draws).toHaveLength(drawn);
+    }
+  });
+
+  it('frees what it made when the graphics card refuses to draw', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    renderer.onDraw = () => {
+      // The second piece, when the tile and the page have been drawn into.
+      if (renderer.draws.length === 7) throw new Error('no memory');
+    };
+    expect(() => finish(bake)).toThrow('no memory');
+    expect(renderer.used.targets).toHaveLength(3);
+    bake.destroy();
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
+    expect(renderer.used.containers.filter((c) => !c.destroyed)).toEqual([]);
+  });
+});
