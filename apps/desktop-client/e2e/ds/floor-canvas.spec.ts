@@ -194,29 +194,40 @@ test('comes back as it was after the graphics context was lost', async ({ page }
   // Chrome does not paint the gradient behind the canvas in quite the same colours every time.
   await stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
   const keepDrawing = page.getByRole('button', { name: 'Keep drawing' });
-  await keepDrawing.click();
   await frames(page);
   const before = await stage.screenshot();
   const beforeCounts = await counts();
   expect(beforeCounts.webgl1Contexts).toBe(0);
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
   for (let i = 1; i <= 5; i++) {
+    // Only animate on the first and last cycles so SwiftShader isn't blasted at 60 FPS during screenshots.
+    const animating = i === 1 || i === 5;
+    if (animating) {
+      await keepDrawing.click();
+      await frames(page);
+    }
     await context.evaluate((c) => c.loseContext());
     await expect(stage).toHaveAttribute('data-state', 'lost');
-    const pausedDraws = (await counts()).draws;
-    await page.waitForTimeout(150);
-    expect((await counts()).draws).toBe(pausedDraws);
+    if (animating) {
+      const pausedDraws = (await counts()).draws;
+      await page.waitForTimeout(150);
+      expect((await counts()).draws).toBe(pausedDraws);
+    }
     await context.evaluate((c) => c.restoreContext());
     await settled(page);
     expect(await builds(stage)).toBe(1 + i);
+    if (animating) {
+      const afterRestore = (await counts()).draws;
+      await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
+      await keepDrawing.click();
+      await frames(page);
+    }
     expect((await stage.screenshot()).equals(before)).toBe(true);
-    const afterRestore = (await counts()).draws;
-    await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
     const now = await counts();
+    expect(now.webgl1Contexts).toBe(0);
     expect(now.objects).toBeLessThanOrEqual(beforeCounts.objects);
     expect(now.memory).toBe(beforeCounts.memory);
   }
-  await keepDrawing.click();
 });
 
 test('recovers cleanly when the graphics context is lost mid-bake', async ({ page }) => {
