@@ -125,7 +125,7 @@ jobs:
           prefix-key: v1-rust
           workspaces: |
             . -> target
-            wasm-tools -> wasm-tools/target
+            wasm-tools -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Agents' test commands (`node --test`) run in the engine and harness suites.
@@ -159,13 +159,6 @@ jobs:
           if command -v cygpath >/dev/null; then sdk="$(cygpath -m "$sdk")"; fi
           echo "WASI_SDK_PATH=$sdk" >> "$GITHUB_ENV"
 
-      - name: Cache precompiled WASI tools (.cwasm)
-        id: cwasm-cache
-        uses: actions/cache@v6
-        with:
-          path: target/tools
-          key: cwasm-v1-${{ runner.os }}-${{ runner.arch }}-wasi${{ env.WASI_SDK_VERSION }}-${{ hashFiles('wasm-tools/**', 'crates/office-sandbox/**', 'xtask/**', 'Cargo.lock', 'rust-toolchain.toml') }}
-
       - name: Format (root workspace)
         run: cargo fmt --all --check
 
@@ -179,19 +172,12 @@ jobs:
         run: cargo clippy --manifest-path wasm-tools/Cargo.toml --target wasm32-wasip2 -p tool-fs -p tool-git -p tool-ast --locked -- -D warnings
 
       # The sandbox, engine and harness tests load the precompiled tools from target/tools.
+      # Precompile locally on the runner CPU so Wasmtime .cwasm CPU features always match.
       - name: WASI tools (wasm32-wasip2, precompiled)
         shell: bash
-        env:
-          CWASM_CACHE_HIT: ${{ steps.cwasm-cache.outputs.cache-hit }}
         run: |
-          if [[ "$CWASM_CACHE_HIT" == "true" ]] && \
-             [[ -f target/tools/tool-fs.cwasm && -f target/tools/tool-git.cwasm && -f target/tools/tool-ast.cwasm ]]; then
-            echo "Restored precompiled WASI tools from cache:"
-            ls -lh target/tools/*.cwasm
-          else
-            cargo build --workspace --bin xtask --locked
-            ./target/debug/xtask build-wasm
-          fi
+          cargo build --workspace --bin xtask --locked
+          ./target/debug/xtask build-wasm
 
       # --no-fail-fast runs every suite, so a failing run reports all of its failures.
       - name: Test (core, security penetration, engine TC-*, wire TC-WIRE-*, harness)
