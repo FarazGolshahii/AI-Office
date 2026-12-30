@@ -135,6 +135,25 @@ function crosses(a: FloorPoint, b: FloorPoint, r: Furniture): boolean {
   return Math.abs(mx) <= hx + Math.abs(dx) && Math.abs(my) <= hy + Math.abs(dy) && Math.abs(mx * dy - my * dx) <= hx * Math.abs(dy) + hy * Math.abs(dx) + 1e-12;
 }
 
+/** Whether the open segment between `a` and `b` enters the strict interior of tile `(tx, ty)`. */
+function entersTile(a: FloorPoint, b: FloorPoint, tx: number, ty: number): boolean {
+  let from = 0;
+  let to = 1;
+  for (const [start, way, lo, hi] of [
+    [a.x, b.x - a.x, tx, tx + 1],
+    [a.y, b.y - a.y, ty, ty + 1],
+  ]) {
+    if (way === 0) {
+      if (start <= lo + 1e-9 || start >= hi - 1e-9) return false;
+      continue;
+    }
+    const [t0, t1] = [(lo - start) / way, (hi - start) / way];
+    from = Math.max(from, Math.min(t0, t1));
+    to = Math.min(to, Math.max(t0, t1));
+  }
+  return from < to - 1e-9;
+}
+
 /** Checks trips that share a floor. `stepMs` is the walking speed they were planned for. */
 export function audit({ layout, places }: TestFloor, trips: readonly Walked[], stepMs = 280): Findings {
   const found: Findings = { problems: [], vertexCollisions: 0, edgeSwaps: 0, closestOnGrid: Infinity, closest: Infinity };
@@ -151,6 +170,17 @@ export function audit({ layout, places }: TestFloor, trips: readonly Walked[], s
       if (panes.some((r) => crosses(m.a, m.b, r))) found.problems.push(`${w.id} walks through glass at ${m.from}`);
       const steps = Math.abs(m.b.x - m.a.x) + Math.abs(m.b.y - m.a.y);
       if (m.onGrid && steps !== 0 && steps !== 1) found.problems.push(`${w.id} does not step to the next tile at ${m.from}`);
+      const x0 = Math.max(0, Math.floor(Math.min(m.a.x, m.b.x)));
+      const x1 = Math.min(layout.tiles_w - 1, Math.floor(Math.max(m.a.x, m.b.x)));
+      const y0 = Math.max(0, Math.floor(Math.min(m.a.y, m.b.y)));
+      const y1 = Math.min(layout.tiles_h - 1, Math.floor(Math.max(m.a.y, m.b.y)));
+      for (let tx = x0; tx <= x1; tx++) {
+        for (let ty = y0; ty <= y1; ty++) {
+          if (layout.walkable[ty * layout.tiles_w + tx]) continue;
+          const ownTile = tx === Math.floor(w.home.x) && ty === Math.floor(w.home.y);
+          if (!ownTile && entersTile(m.a, m.b, tx, ty)) found.problems.push(`${w.id} crosses blocked tile (${tx},${ty}) at ${m.from}`);
+        }
+      }
     }
     for (const s of w.trip.stops.slice(1, -1)) {
       if (!layout.walkable[Math.floor(s.y) * layout.tiles_w + Math.floor(s.x)]) found.problems.push(`${w.id} stands on a blocked tile at ${s.arrive}`);

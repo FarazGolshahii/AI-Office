@@ -49,9 +49,47 @@ function glassBetween(glass: readonly Furniture[], a: FloorPoint, b: FloorPoint)
   });
 }
 
+/** Whether the open segment between `a` and `b` enters the strict interior of tile `(tx, ty)`. */
+function segmentEntersTile(a: FloorPoint, b: FloorPoint, tx: number, ty: number): boolean {
+  let from = 0;
+  let to = 1;
+  for (const [start, way, lo, hi] of [
+    [a.x, b.x - a.x, tx, tx + 1],
+    [a.y, b.y - a.y, ty, ty + 1],
+  ]) {
+    if (way === 0) {
+      if (start <= lo + 1e-9 || start >= hi - 1e-9) return false;
+      continue;
+    }
+    const [t0, t1] = [(lo - start) / way, (hi - start) / way];
+    from = Math.max(from, Math.min(t0, t1));
+    to = Math.min(to, Math.max(t0, t1));
+  }
+  return from < to - 1e-9;
+}
+
+/** Whether the straight line from `a` to `b` enters any closed tile outside `allowed`. */
+function blockedBetween(grid: WalkGrid, a: FloorPoint, b: FloorPoint, open: Uint8Array, allowed: ReadonlySet<number>): boolean {
+  const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x)));
+  const x1 = Math.min(grid.w - 1, Math.floor(Math.max(a.x, b.x)));
+  const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y)));
+  const y1 = Math.min(grid.h - 1, Math.floor(Math.max(a.y, b.y)));
+  for (let tx = x0; tx <= x1; tx++) {
+    for (let ty = y0; ty <= y1; ty++) {
+      const tile = tx * grid.h + ty;
+      if (open[tile] === 1 || allowed.has(tile)) continue;
+      if (segmentEntersTile(a, b, tx, ty)) return true;
+    }
+  }
+  return false;
+}
+
 export function walkGrid(layout: Pick<FloorLayout, 'tiles_w' | 'tiles_h' | 'walkable' | 'furniture'>): WalkGrid {
   const { tiles_w: w, tiles_h: h, walkable, furniture } = layout;
   const glass = furniture.filter((f) => f.kind === 'GLASS_WALL');
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+    return { w: 0, h: 0, open: new Uint8Array(0), next: [], glass };
+  }
   const open = new Uint8Array(w * h);
   const next: number[][] = Array.from(open, () => []);
   const link = (a: number, b: number) => {
@@ -87,9 +125,15 @@ export function dockAt(grid: WalkGrid, at: FloorPoint): Dock {
   return { x: at.x, y: at.y, tiles: walkable.length ? walkable : covered };
 }
 
-/** Where one can stand beside a place: the open tiles one step from it, with no glass in between. */
+/** Where one can stand beside a place: the open tiles one step from it, with no glass or obstacle in between. */
 export function beside(grid: WalkGrid, dock: Dock, open: Uint8Array): number[] {
   const found = new Set<number>();
   for (const tile of dock.tiles) for (const n of grid.next[tile]) if (open[n]) found.add(n);
-  return [...found].filter((n) => !glassBetween(grid.glass, dock, tileCentre(grid, n))).sort((a, b) => a - b);
+  const allowed = new Set(dock.tiles);
+  return [...found]
+    .filter((n) => {
+      const centre = tileCentre(grid, n);
+      return !glassBetween(grid.glass, dock, centre) && !blockedBetween(grid, dock, centre, open, allowed);
+    })
+    .sort((a, b) => a - b);
 }

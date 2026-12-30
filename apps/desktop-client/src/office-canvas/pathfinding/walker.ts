@@ -43,8 +43,12 @@ export interface Walker {
 interface Active extends Walker {
   /** A visit without walking. */
   readonly fade: boolean;
-  /** Set when the walk had to stop: since when, and how much of them was away then. */
-  stop: { at: number; away: number } | null;
+  /** The target colleague's seat when this walk began, or null for escalations / raw coordinates. */
+  readonly target: FloorPoint | null;
+  /** Highest timestamp seen by this walker so backwards clock ticks never desync phase and position. */
+  lastNow: number;
+  /** Set when the walk had to stop: since when, how much of them was away, and clamped fade length. */
+  stop: { at: number; away: number; duration: number } | null;
 }
 
 const BUG_REPORTS: readonly (string | null)[] = ['QA_REJECT', 'REWORK_REQUESTED'];
@@ -64,7 +68,11 @@ export class WalkController {
   private readonly active = new Map<string, Active>();
   private reduced = false;
 
-  constructor(private readonly stepMs = WALK_MS_PER_TILE) {}
+  constructor(private readonly stepMs = WALK_MS_PER_TILE) {
+    if (!Number.isFinite(stepMs) || stepMs <= 0) {
+      throw new RangeError(`stepMs must be a positive finite number, got ${stepMs}`);
+    }
+  }
 
   /** Everyone who is not simply at their own place, first come first. */
   get walkers(): Iterable<Walker> {
@@ -82,6 +90,7 @@ export class WalkController {
 
   /** The floor and where each person's own place on it is. A layout that changed is a new object. */
   setFloor(layout: FloorLayout, places: ReadonlyMap<string, FloorPoint>, now: number): void {
+    if (!Number.isFinite(now)) return;
     const before = this.grid;
     if (layout !== this.layout || !this.grid) this.grid = walkGrid(layout);
     const grid = this.grid;
@@ -94,14 +103,16 @@ export class WalkController {
       const own = w.trip.stops[0];
       const open = this.openFor(id, grid, layout);
       const clear = w.trip.stops.every((s, i) => i < Math.floor(w.walked) || s.tile < 0 || open[s.tile] === 1);
-      if (renumbered || !dock || dock.x !== own.x || dock.y !== own.y || !clear) this.stop(id, now);
+      const targetDock = w.walk.toAgentId !== null && !w.walk.escalation ? this.docks.get(w.walk.toAgentId) : undefined;
+      const targetGone = w.target !== null && (!targetDock || targetDock.x !== w.target.x || targetDock.y !== w.target.y);
+      if (renumbered || !dock || dock.x !== own.x || dock.y !== own.y || targetGone || !clear) this.stop(id, now);
     }
     if (renumbered) this.table.clear();
   }
 
   /** Reduced motion turned on or off. Whoever is walking when it goes on fades home. */
   setReducedMotion(reduced: boolean, now: number): void {
-    if (reduced === this.reduced) return;
+    if (!Number.isFinite(now) || reduced === this.reduced) return;
     this.reduced = reduced;
     if (reduced) for (const id of [...this.active.keys()]) this.stop(id, now);
   }
@@ -113,52 +124,73 @@ export class WalkController {
 
   /** Somebody has to stop: they were paused or got stuck. Their other walks are off, too. */
   interrupt(agentId: string, now: number): void {
+    if (!Number.isFinite(now)) return;
     this.queue = this.queue.filter((w) => w.agentId !== agentId);
     this.stop(agentId, now);
   }
 
   /** A fresh snapshot: nobody is walking. */
   reset(now: number): void {
+    if (!Number.isFinite(now)) return;
     this.queue = [];
     for (const id of [...this.active.keys()]) this.stop(id, now);
   }
 
   /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
   update(now: number): boolean {
+    if (!Number.isFinite(now)) return this.active.size > 0 || this.queue.length > 0;
     for (const [id, w] of this.active) if (!advance(w, now)) this.active.delete(id);
     if (!this.active.size) this.table.clear();
     this.startNext(now);
     return this.active.size > 0 || this.queue.length > 0;
   }
 
-  /** Plans the first walk in the queue whose walker is free, if it is still worth making. */
+  /** Plans the first valid walk in the queue whose walker is free, discarding stale/unresolvable ones. */
   private startNext(now: number): void {
     const { grid, layout } = this;
-    const next = this.queue.findIndex((w) => !this.active.has(w.agentId));
-    if (!grid || !layout || next < 0) return;
-    const [walk] = this.queue.splice(next, 1);
-    const from = this.docks.get(walk.agentId);
-    const to = this.goalOf(walk, grid, layout);
-    if (!from || !to || (from.x === to.x && from.y === to.y) || now - walk.startedAt > STALE_MS) return;
+    if (!grid || !layout) return;
+    while (true) {
+      const next = this.queue.findIndex((w) => !this.active.has(w.agentId));
+      if (next < 0) return;
+      const [walk] = this.queue.splice(next, 1);
+      const from = this.docks.get(walk.agentId);
+      const to = this.goalOf(walk, grid, layout);
+      if (!from || !to || (from.x === to.x && from.y === to.y) || now - walk.startedAt > STALE_MS) continue;
 
-    this.table.prune(now);
-    const request: TripRequest = {
-      grid,
-      open: this.openFor(walk.agentId, grid, layout),
-      table: this.table,
-      from,
-      to,
-      at: Math.ceil(now),
-      dwell: BURST_MS + PAUSE_MS,
-      stepMs: this.stepMs,
-    };
-    const walked = this.reduced ? null : planTrip(request);
-    const trip = walked ?? planVisit({ ...request, stepMs: VISIT_FADE_MS });
-    if (!trip) return;
-    holdTrip(this.table, trip, walk.agentId);
-    const w: Active = { walk, trip, phase: 'waiting', since: 0, x: from.x, y: from.y, away: 0, walked: 0, fade: !walked, stop: null };
-    this.active.set(walk.agentId, w);
-    advance(w, now);
+      this.table.prune(now);
+      const request: TripRequest = {
+        grid,
+        open: this.openFor(walk.agentId, grid, layout),
+        table: this.table,
+        from,
+        to,
+        at: Math.ceil(now),
+        dwell: BURST_MS + PAUSE_MS,
+        stepMs: this.stepMs,
+      };
+      const walked = this.reduced ? null : planTrip(request);
+      const trip = walked ?? planVisit({ ...request, stepMs: VISIT_FADE_MS });
+      if (!trip) continue;
+      holdTrip(this.table, trip, walk.agentId);
+      const target = !walk.escalation && walk.toAgentId !== null ? { x: to.x, y: to.y } : null;
+      const w: Active = {
+        walk,
+        trip,
+        phase: 'waiting',
+        since: 0,
+        x: from.x,
+        y: from.y,
+        away: 0,
+        walked: 0,
+        fade: !walked,
+        target,
+        lastNow: -Infinity,
+        stop: null,
+      };
+      this.active.set(walk.agentId, w);
+      advance(w, now);
+      return;
+    }
   }
 
   /** Escalations go to the CEO's desk, handoffs to the colleague's place. Nobody visits someone who left. */
@@ -175,18 +207,21 @@ export class WalkController {
     return open;
   }
 
-  /** Ends a walk where it is. The tile under the walker stays theirs until they have faded away. */
+  /** Ends a walk where it is. The fade never outlives the reservation on the tile under the walker. */
   private stop(agentId: string, now: number): void {
     const w = this.active.get(agentId);
     if (!w || w.stop) return;
     const away = advance(w, now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.
     if (away && w.fade && w.phase === 'home') return;
-    if (away) {
-      w.stop = { at: now, away: w.away };
+    const t = w.lastNow;
+    const heldUntil = away ? occupiedHoldEnd(w) : t;
+    const duration = Math.min(STOP_FADE_MS, Math.max(0, heldUntil - t));
+    if (away && duration > 0) {
+      w.stop = { at: t, away: w.away, duration };
       w.phase = 'stopped';
       w.since = 0;
-      this.table.release(agentId, Math.ceil(now) + STOP_FADE_MS);
+      this.table.release(agentId, Math.min(heldUntil, Math.ceil(t + duration)));
     } else {
       this.active.delete(agentId);
       this.table.release(agentId);
@@ -194,20 +229,33 @@ export class WalkController {
   }
 }
 
+/** When the walker's reservation on the tile they currently occupy expires. */
+function occupiedHoldEnd(w: Active): number {
+  const { stops, goal } = w.trip;
+  if (w.fade) return stops[goal + 1].arrive;
+  const i = Math.floor(w.walked);
+  const step = w.walked - i;
+  if (i === 0) return stops[Math.min(2, stops.length - 1)].arrive;
+  if (i + 1 === stops.length - 1 || step <= 0.5) return stops[i + 1].arrive;
+  return stops[Math.min(i + 2, stops.length - 1)].arrive;
+}
+
 /** Puts a walker where they are at `now`. False once they are home. */
 function advance(w: Active, now: number): boolean {
+  const t = Math.max(w.lastNow, now);
+  w.lastNow = t;
   if (w.stop) {
-    w.since = Math.max(0, now - w.stop.at);
-    w.away = w.stop.away * Math.max(0, 1 - w.since / STOP_FADE_MS);
+    w.since = Math.max(0, t - w.stop.at);
+    w.away = w.stop.away * Math.max(0, 1 - w.since / w.stop.duration);
     return w.away > 0;
   }
   const { stops, goal } = w.trip;
-  if (now >= stops[stops.length - 1].arrive) return false;
+  if (t >= stops[stops.length - 1].arrive) return false;
 
   let i = Math.floor(w.walked);
-  while (now >= stops[i + 1].arrive) i++;
+  while (t >= stops[i + 1].arrive) i++;
   const [a, b] = [stops[i], stops[i + 1]];
-  const step = now <= a.leave ? 0 : (now - a.leave) / (b.arrive - a.leave);
+  const step = t <= a.leave ? 0 : (t - a.leave) / (b.arrive - a.leave);
   w.walked = i + step;
   if (w.fade) {
     ({ x: w.x, y: w.y } = stops[goal]);
@@ -215,13 +263,13 @@ function advance(w: Active, now: number): boolean {
   } else {
     w.x = a.x + (b.x - a.x) * step;
     w.y = a.y + (b.y - a.y) * step;
-    w.away = now > stops[0].leave ? 1 : 0;
+    w.away = t > stops[0].leave ? 1 : 0;
   }
 
   const at = stops[goal];
   const [phase, began]: [WalkPhase, number] =
-    now <= stops[0].leave ? ['waiting', stops[0].arrive] : now < at.arrive ? ['out', stops[0].leave] : now < at.arrive + BURST_MS ? ['burst', at.arrive] : now <= at.leave ? ['pause', at.arrive + BURST_MS] : ['home', at.leave];
+    t <= stops[0].leave ? ['waiting', stops[0].arrive] : t < at.arrive ? ['out', stops[0].leave] : t < at.arrive + BURST_MS ? ['burst', at.arrive] : t <= at.leave ? ['pause', at.arrive + BURST_MS] : ['home', at.leave];
   w.phase = phase;
-  w.since = Math.max(0, now - began);
+  w.since = Math.max(0, t - began);
   return true;
 }

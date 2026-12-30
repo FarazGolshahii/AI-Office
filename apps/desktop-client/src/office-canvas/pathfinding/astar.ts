@@ -100,11 +100,16 @@ function closest(grid: WalkGrid, tiles: Iterable<number>, to: FloorPoint): numbe
   return best < 0 ? [] : [best];
 }
 
+/** Hard cap on A* state expansions so extreme doorway contention stays well inside a 16 ms frame. */
+const MAX_EXPANSIONS = 12_000;
+
 /** How long it takes from each tile to the end, by the best of several tiles to end at, if nobody were in the way. */
 function timesToEnd(grid: WalkGrid, open: Uint8Array, ends: Iterable<[tile: number, ms: number]>, stepMs: number): Float64Array {
   const times = new Float64Array(open.length).fill(Infinity);
+  if (!Number.isFinite(stepMs) || stepMs <= 0) return times;
   const queue: number[] = [];
   for (const [tile, ms] of ends) {
+    if (!Number.isFinite(ms)) continue;
     times[tile] = ms;
     queue.push(tile);
   }
@@ -126,6 +131,7 @@ function timesToEnd(grid: WalkGrid, open: Uint8Array, ends: Iterable<[tile: numb
  * tile around them is closed.
  */
 export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: TripRequest): Trip | null {
+  if (!Number.isFinite(at) || !Number.isFinite(stepMs) || stepMs <= 0 || !Number.isFinite(dwell) || dwell < 0) return null;
   // Between their own place and a tile beside it people walk no faster than anywhere else.
   const exits = new Map<number, number>();
   for (const t of beside(grid, from, open)) {
@@ -135,20 +141,22 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
   const homeRest = timesToEnd(grid, open, exits, stepMs);
   const inReach = (tile: number) => homeRest[tile] < Infinity;
 
-  // Where to walk to: beside the colleague, or as close to them as one can get.
+  // Where to walk to: beside the colleague, or as close to them as one can get (never own dock).
+  const own = new Set(from.tiles);
   let goals = beside(grid, to, open).filter(inReach);
-  if (!goals.length) goals = closest(grid, Array.from(homeRest.keys()).filter(inReach), to);
+  if (!goals.length) goals = closest(grid, Array.from(homeRest.keys()).filter((t) => inReach(t) && !own.has(t)), to);
   if (!goals.length) return null;
   const outRest = timesToEnd(grid, open, goals.map((t) => [t, dwell + homeRest[t]]), stepMs);
 
-  // The free spans of every tile in reach; those of tile t are spans[first[t]] … spans[first[t + 1] - 1].
+  // The free spans of every tile in reach from `at` onward; skip past holds and zero-width gaps.
   const spans: { tile: number; from: number; to: number }[] = [];
   const first = new Int32Array(open.length + 1);
   for (let tile = 0; tile < open.length; tile++) {
     if (inReach(tile)) {
-      let since = -Infinity;
+      let since = at;
       for (const h of table.holds(tile)) {
-        spans.push({ tile, from: since, to: h.from });
+        if (h.to <= since) continue;
+        if (h.from > since) spans.push({ tile, from: since, to: h.from });
         since = h.to;
       }
       spans.push({ tile, from: since, to: Infinity });
@@ -159,45 +167,53 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
   // State 2s is span s on the way out, 2s + 1 on the way home; the last one is being home again.
   const HOME = 2 * spans.length;
   const reached = new Float64Array(HOME + 1).fill(Infinity);
+  // Exact departure time from the previous state, avoiding floating-point subtraction drift.
+  const departed = new Float64Array(HOME + 1).fill(Infinity);
   const previous = new Int32Array(HOME + 1).fill(-1);
   const settled = new Uint8Array(HOME + 1);
   const heap: Candidate[] = [];
-  const offer = (state: number, tile: number, time: number, rest: number, via: number) => {
+  const offer = (state: number, tile: number, time: number, depart: number, rest: number, via: number) => {
     if (settled[state] || time >= reached[state]) return;
     reached[state] = time;
+    departed[state] = depart;
     previous[state] = via;
     push(heap, { total: time + rest, time, tile, state });
   };
 
   for (const [tile, ms] of exits) {
     for (let s = first[tile]; s < first[tile + 1]; s++) {
-      const time = Math.max(at, spans[s].from) + ms;
-      if (time <= spans[s].to) offer(2 * s, tile, time, outRest[tile], -1);
+      const depart = Math.max(at, spans[s].from);
+      const time = depart + ms;
+      if (time > depart && time <= spans[s].to) offer(2 * s, tile, time, depart, outRest[tile], -1);
     }
   }
+  let expansions = 0;
   for (let c = pop(heap); c; c = pop(heap)) {
     const { state, tile, time } = c;
     if (settled[state]) continue;
     settled[state] = 1;
     if (state === HOME) break;
+    if (++expansions > MAX_EXPANSIONS) return null;
     const { to: until } = spans[state >> 1];
     const homeward = state & 1;
-    if (!homeward && goals.includes(tile) && time + dwell <= until) offer(state + 1, tile, time + dwell, homeRest[tile], state);
+    if (!homeward && goals.includes(tile) && time + dwell <= until) offer(state + 1, tile, time + dwell, time, homeRest[tile], state);
     const exit = exits.get(tile);
-    if (homeward && exit !== undefined && time + exit <= until) offer(HOME, -1, time + exit, 0, state);
+    if (homeward && exit !== undefined && time + exit > time && time + exit <= until) offer(HOME, -1, time + exit, time, 0, state);
     for (const n of grid.next[tile]) {
       for (let s = first[n]; s < first[n + 1]; s++) {
         // The next tile is held from the start of the step, this one until its end.
-        const arrive = Math.max(time, spans[s].from) + stepMs;
+        const depart = Math.max(time, spans[s].from);
+        const arrive = depart + stepMs;
         if (arrive > until) break;
-        if (arrive <= spans[s].to) offer(2 * s + homeward, n, arrive, homeward ? homeRest[n] : outRest[n], state);
+        if (arrive > depart && arrive <= spans[s].to) offer(2 * s + homeward, n, arrive, depart, homeward ? homeRest[n] : outRest[n], state);
       }
     }
   }
   if (!settled[HOME]) return null;
 
-  const visits: { tile: number; arrive: number }[] = [];
+  const visits: { tile: number; arrive: number; leave: number }[] = [];
   let goal = 0;
+  let nextLeave = departed[HOME];
   for (let state = previous[HOME]; state !== -1; state = previous[state]) {
     const { tile } = spans[state >> 1];
     // The turn-round is two states on one tile: the stop starts with the first of them.
@@ -205,20 +221,19 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
       visits[0].arrive = reached[state];
       goal = visits.length;
     } else {
-      visits.unshift({ tile, arrive: reached[state] });
+      visits.unshift({ tile, arrive: reached[state], leave: nextLeave });
     }
+    nextLeave = departed[state];
   }
-  const last = visits.length - 1;
-  const stops: Stop[] = visits.map(({ tile, arrive }, i) => ({
+  const stops: Stop[] = visits.map(({ tile, arrive, leave }) => ({
     tile,
     ...tileCentre(grid, tile),
     arrive,
-    leave: i === last ? reached[HOME] - (exits.get(tile) ?? 0) : visits[i + 1].arrive - stepMs,
+    leave,
   }));
-  const start = stops[0].arrive - (exits.get(stops[0].tile) ?? 0);
   const home = { tile: -1, x: from.x, y: from.y };
-  // `goal` was counted from the end.
-  return { stops: [{ ...home, arrive: at, leave: start }, ...stops, { ...home, arrive: reached[HOME], leave: reached[HOME] }], goal: stops.length + 1 - goal };
+  // `goal` was counted from the end; `nextLeave` is the exact departure from home.
+  return { stops: [{ ...home, arrive: at, leave: nextLeave }, ...stops, { ...home, arrive: reached[HOME], leave: reached[HOME] }], goal: stops.length + 1 - goal };
 }
 
 /**
@@ -227,14 +242,17 @@ export function planTrip({ grid, open, table, from, to, at, dwell, stepMs }: Tri
  * without an open tile.
  */
 export function planVisit({ grid, open, table, from, to, at, dwell, stepMs }: TripRequest): Trip | null {
+  if (!Number.isFinite(at) || !Number.isFinite(stepMs) || stepMs <= 0 || !Number.isFinite(dwell) || dwell < 0) return null;
   let goals = beside(grid, to, open);
   if (!goals.length) goals = closest(grid, Array.from(open.keys()).filter((t) => open[t]), to);
   if (!goals.length) return null;
   const free = goals.map((tile) => ({ tile, at: table.firstFree(tile, at, dwell + 2 * stepMs) }));
   const start = Math.min(...free.map((f) => f.at));
+  if (!Number.isFinite(start)) return null;
   const [tile] = closest(grid, free.filter((f) => f.at === start).map((f) => f.tile), to);
   const home = { tile: -1, x: from.x, y: from.y };
   const end = start + dwell + 2 * stepMs;
+  if (!(end > start)) return null;
   return {
     stops: [
       { ...home, arrive: at, leave: start },

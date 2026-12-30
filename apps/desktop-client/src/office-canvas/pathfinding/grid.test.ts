@@ -85,6 +85,22 @@ describe('walkGrid', () => {
     const grid = walkGrid({ ...floorLayout(0), tiles_w: 4, tiles_h: 3, walkable: [1, 1], furniture: [] });
     expect(Array.from(grid.open)).toEqual([1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
+
+  it('returns an empty grid for zero, negative or non-integer dimensions', () => {
+    for (const [tiles_w, tiles_h] of [
+      [0, 0],
+      [0, 5],
+      [5, 0],
+      [-3, 4],
+      [4, -2],
+      [2.5, 3],
+      [NaN, 3],
+    ]) {
+      const g = walkGrid({ ...floorLayout(0), tiles_w, tiles_h, walkable: [], furniture: [] });
+      expect([g.w, g.h, g.open.length, g.next.length]).toEqual([0, 0, 0, 0]);
+      expect(dockAt(g, { x: 0.5, y: 0.5 }).tiles).toEqual([]);
+    }
+  });
 });
 
 describe('places', () => {
@@ -150,6 +166,17 @@ describe('places', () => {
     expect(g.next[1 * 3 + 1]).toContain(2 * 3 + 1);
     expect(tilesOf(g, beside(g, dock, g.open))).not.toContainEqual([2, 1]);
     expect(tilesOf(g, beside(g, dock, g.open))).toContainEqual([1, 2]);
+  });
+
+  it('rejects exit tiles whose straight path from a multi-tile dock cuts through a blocked tile', () => {
+    const walkable = new Array<number>(16).fill(1);
+    walkable[1 * 4 + 2] = 0; // block tile (2, 1)
+    const g = walkGrid({ ...floorLayout(0), tiles_w: 4, tiles_h: 4, walkable, furniture: [] });
+    const dock = dockAt(g, { x: 2.34, y: 2.16 });
+    const around = tilesOf(g, beside(g, dock, g.open));
+    expect(around).not.toContainEqual([1, 0]);
+    expect(around).toContainEqual([1, 2]);
+    expect(around).toContainEqual([2, 3]);
   });
 
   it('stay inside the room at its edges', () => {

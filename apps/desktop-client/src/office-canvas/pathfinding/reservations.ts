@@ -25,8 +25,11 @@ export class ReservationTable {
     return n;
   }
 
-  /** Holds a tile. Throws when somebody already has it in that time: whoever planned that is wrong. */
+  /** Holds a tile. Throws when the span is invalid or somebody already has it in that time. */
   hold(tile: number, from: number, to: number, owner: string): void {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !(from < to)) {
+      throw new RangeError(`invalid hold span [${from}, ${to}) on tile ${tile}`);
+    }
     const list = this.tiles.get(tile) ?? [];
     let i = list.length;
     while (i > 0 && list[i - 1].from >= to) i--;
@@ -37,6 +40,7 @@ export class ReservationTable {
 
   /** The first time from `at` on when nobody holds the tile for `ms`. */
   firstFree(tile: number, at: number, ms: number): number {
+    if (!Number.isFinite(at) || !Number.isFinite(ms) || ms < 0) return Infinity;
     let time = at;
     for (const h of this.holds(tile)) {
       if (h.from >= time + ms) break;
@@ -47,11 +51,13 @@ export class ReservationTable {
 
   /** Gives back everything `owner` holds after `time`. */
   release(owner: string, time = -Infinity): void {
+    if (Number.isNaN(time)) return;
     this.replace((h) => (h.owner !== owner || h.to <= time ? h : h.from < time ? { ...h, to: time } : null));
   }
 
   /** Forgets what is over. */
   prune(now: number): void {
+    if (Number.isNaN(now)) return;
     this.replace((h) => (h.to > now ? h : null));
   }
 

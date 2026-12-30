@@ -72,6 +72,29 @@ describe('ReservationTable', () => {
     expect(t.size).toBe(0);
   });
 
+  it('rejects inverted, zero-width and non-finite hold spans without corrupting the table', () => {
+    const t = new ReservationTable();
+    t.hold(7, 100, 200, 'mia');
+    for (const [from, to] of [
+      [250, 150],
+      [200, 200],
+      [100, 100],
+      [NaN, 200],
+      [100, NaN],
+      [NaN, NaN],
+      [-Infinity, 100],
+      [200, Infinity],
+    ]) {
+      expect(() => t.hold(7, from, to, 'kai')).toThrow(RangeError);
+    }
+    expect(t.holds(7)).toEqual([{ from: 100, to: 200, owner: 'mia' }]);
+    expect(t.firstFree(7, NaN, 50)).toBe(Infinity);
+    expect(t.firstFree(7, 0, -10)).toBe(Infinity);
+    t.release('mia', NaN);
+    t.prune(NaN);
+    expect(t.size).toBe(1);
+  });
+
   it('agrees with a plain calendar, millisecond by millisecond', () => {
     const rnd = random(17);
     const wrong: unknown[] = [];

@@ -84,6 +84,89 @@ describe('planTrip', () => {
     expect([near?.x, near?.y]).toEqual([3.5, 0.5]);
   });
 
+  it('never picks the walker’s own dock tile as an unreachable-goal fallback', () => {
+    const floor = drawn(['.a#b']);
+    const r = request(floor, 'a', 'b');
+    const trip = planTrip(r);
+    expect(trip).not.toBeNull();
+    const goal = trip?.stops[trip.goal];
+    expect(goal?.tile).not.toBe(r.from.tiles[0]);
+    expect([goal?.x, goal?.y]).toEqual([0.5, 0.5]);
+  });
+
+  it('never cuts across a corner obstacle when stepping out of a multi-tile dock', () => {
+    const walkable = new Array<number>(16).fill(1);
+    walkable[1 * 4 + 2] = 0; // block (2, 1)
+    const floor: TestFloor = {
+      layout: { ...office(0).layout, tiles_w: 4, tiles_h: 4, walkable, furniture: [], desk_slots: [], ceo_desk: { x: -5, y: -5 } },
+      places: new Map([
+        ['a', { x: 2.34, y: 2.16 }],
+        ['b', { x: 0.5, y: 0.5 }],
+      ]),
+    };
+    const trip = planTrip(request(floor, 'a', 'b'));
+    expect(trip).not.toBeNull();
+    expect(audit(floor, [{ id: 'a', trip: trip! }])).toMatchObject({ problems: [], vertexCollisions: 0, edgeSwaps: 0 });
+  });
+
+  it('rejects hostile numeric inputs without hanging or throwing', () => {
+    const floor = drawn(['a....b', '......']);
+    for (const bad of [
+      { at: NaN },
+      { at: Infinity },
+      { at: -Infinity },
+      { stepMs: 0 },
+      { stepMs: -10 },
+      { stepMs: NaN },
+      { stepMs: Infinity },
+      { dwell: -1 },
+      { dwell: NaN },
+      { dwell: Infinity },
+    ]) {
+      expect(planTrip(request(floor, 'a', 'b', bad))).toBeNull();
+      expect(planVisit(request(floor, 'a', 'b', bad))).toBeNull();
+    }
+  });
+
+  it('books trips cleanly under fractional stepMs and fractional timestamps without float drift', () => {
+    const floor = drawn(['a....b', '......']);
+    for (const stepMs of [1000 / 3, 280.1, 280.3333333333333]) {
+      const table = new ReservationTable();
+      const t1 = planTrip(request(floor, 'a', 'b', { table, at: 16.666666666666668, stepMs }));
+      expect(t1).not.toBeNull();
+      expect(() => holdTrip(table, t1!, 'a')).not.toThrow();
+      const t2 = planTrip(request(floor, 'b', 'a', { table, at: 16.666666666666668, stepMs }));
+      expect(t2).not.toBeNull();
+      expect(() => holdTrip(table, t2!, 'b')).not.toThrow();
+    }
+  });
+
+  it('prunes past and touching holds from search spans and stays fast under stacked doorway contention', () => {
+    const floor = office(16);
+    const grid = walkGrid(floor.layout);
+    const table = new ReservationTable();
+    // Populate many past holds and touching future holds on the 1-tile CEO doorway (13, 3).
+    const door = 13 * grid.h + 3;
+    for (let k = 0; k < 200; k++) table.hold(door, k * 280, (k + 1) * 280, `old-${k}`);
+    const at = 200 * 280;
+    for (let k = 0; k < 30; k++) table.hold(door, at + k * 280, at + (k + 1) * 280, `busy-${k}`);
+    const open = grid.open.slice();
+    for (const t of dockAt(grid, floor.layout.ceo_desk).tiles) open[t] = 0;
+    for (const [id, p] of floor.places) if (id !== 'A1') for (const t of dockAt(grid, p).tiles) open[t] = 0;
+    const trip = planTrip({
+      grid,
+      open,
+      table,
+      from: dockAt(grid, floor.places.get('A1')!),
+      to: dockAt(grid, floor.layout.ceo_desk),
+      at,
+      dwell: 800,
+      stepMs: STEP,
+    });
+    expect(trip).not.toBeNull();
+    expect(() => holdTrip(table, trip!, 'A1')).not.toThrow();
+  });
+
   it('starts from a blocked tile, but not from between four walls', () => {
     const floor = drawn(['....b', '.#...', '.....']);
     floor.places.set('a', { x: 1.5, y: 1.5 });

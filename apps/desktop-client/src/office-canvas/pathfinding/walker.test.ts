@@ -79,10 +79,64 @@ describe('WalkController', () => {
     expect(at(2060)).toEqual({ x: 4, y: 0.5, away: 1 });
   });
 
-  it('takes the speed it is given', () => {
+  it('takes the speed it is given, including fractional stepMs, and rejects non-positive or non-finite speeds', () => {
     const c = controller(line(), 100);
     c.add(walkTo('a', 'b', 0));
     expect(run(c, 0, undefined, 1)).toBe(800 + BURST_MS + PAUSE_MS);
+
+    for (const bad of [0, -1, -280, NaN, Infinity, -Infinity]) {
+      expect(() => new WalkController(bad)).toThrow(RangeError);
+    }
+
+    // Fractional stepMs (1000 / 3) runs multi-agent handoffs without floating-point reservation crashes.
+    const floor = office(8);
+    const cf = controller(floor, 1000 / 3);
+    const ids = [...floor.places.keys()];
+    for (let i = 0; i < ids.length; i++) cf.add(walkTo(ids[i], ids[(i + 3) % ids.length], 0));
+    run(cf, 0, undefined, 1000 / 60);
+    expect(cf.holds).toBe(0);
+  });
+
+  it('ignores hostile non-finite clocks and stays monotonic when the clock steps backwards', () => {
+    const c = controller(line());
+    c.add(walkTo('a', 'b', 0));
+    c.update(0);
+    c.update(1200);
+    const atBurst = { ...walkerOf(c, 'a') };
+    expect(atBurst).toMatchObject({ phase: 'burst', x: 4.5, walked: 4, away: 1 });
+
+    // Backwards tick must not desynchronize phase from position.
+    c.update(100);
+    expect(walkerOf(c, 'a')).toMatchObject({ phase: 'burst', x: 4.5, walked: 4, away: 1 });
+
+    // NaN and ±Infinity ticks must not poison coordinates or crash subsequent valid ticks.
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(c.update(bad)).toBe(true);
+      expect(Number.isFinite(walkerOf(c, 'a').x)).toBe(true);
+      expect(Number.isFinite(walkerOf(c, 'a').walked)).toBe(true);
+    }
+    c.setFloor(line().layout, line().places, NaN);
+    c.setReducedMotion(true, NaN);
+    c.interrupt('a', NaN);
+    c.reset(NaN);
+    expect(c.update(1300)).toBe(true);
+    expect(walkerOf(c, 'a')).toMatchObject({ phase: 'burst', x: 4.5 });
+
+    // After reset, a fresh walk at t = 0 starts cleanly (monotonicity is per-walker).
+    c.reset(1300);
+    run(c, 1300);
+    c.add(walkTo('a', 'b', 0));
+    c.update(0);
+    expect(walkerOf(c, 'a').phase).toBe('waiting');
+  });
+
+  it('drains stale and unresolvable walks in the same frame so fresh walks are not delayed', () => {
+    const c = controller(line());
+    for (let i = 0; i < 10; i++) c.add(walkTo('a', 'b', 0));
+    c.add(walkTo('a', 'nobody', 50_000));
+    c.add(walkTo('a', 'b', 50_000));
+    c.update(50_000);
+    expect(walkerOf(c, 'a').walk.startedAt).toBe(50_000);
   });
 
   it('jumps to where everybody is after the computer slept', () => {
@@ -212,6 +266,101 @@ describe('stopping', () => {
     c.add(walkTo('d', 'b', 700));
     c.update(710);
     expect(walkerOf(c, 'd').trip.stops[0].leave).toBe(700 + STOP_FADE_MS);
+  });
+
+  it('clamps interrupt fade duration to the occupied tile’s remaining hold across fade visits, exit steps and custom speeds', () => {
+    // 1. Reduced-motion interrupt during 'pause' (VISIT_FADE_MS 80 < STOP_FADE_MS 140) never overlaps the next visitor.
+    const narrow: TestFloor = {
+      layout: { ...floorLayout(0), tiles_w: 3, tiles_h: 3, walkable: [0, 1, 0, 0, 1, 0, 0, 1, 0], furniture: [], desk_slots: [], ceo_desk: { x: -5, y: -5 } },
+      places: new Map([
+        ['a', { x: 1.5, y: 0.5 }],
+        ['b', { x: 1.5, y: 2.5 }],
+        ['c', { x: 0.5, y: 1.5 }],
+      ]),
+    };
+    const c1 = controller(narrow);
+    c1.setReducedMotion(true, 0);
+    c1.add(walkTo('a', 'b', 0));
+    c1.add(walkTo('c', 'b', 0));
+    c1.update(0);
+    c1.update(16);
+    c1.interrupt('a', 870);
+    for (let t = 870; t <= 1050; t += 5) {
+      c1.update(t);
+      const wa = c1.walker('a');
+      const wc = c1.walker('c');
+      expect(Boolean(wa && wc && wa.away > 0 && wc.away > 0)).toBe(false);
+    }
+
+    // 2. Default stepMs=280 walker with exit < 280 ms interrupted near end of final step never overlaps a queued fade visitor.
+    const exitFloor: TestFloor = {
+      layout: { ...floorLayout(0), tiles_w: 4, tiles_h: 3, walkable: [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1], furniture: [], desk_slots: [], ceo_desk: { x: -5, y: -5 } },
+      places: new Map([
+        ['a', { x: 0.64, y: 0.5 }],
+        ['b', { x: 2.5, y: 0.5 }],
+        ['c', { x: 3.5, y: 2.5 }],
+      ]),
+    };
+    const c2 = controller(exitFloor, 280);
+    c2.add(walkTo('a', 'b', 0));
+    c2.add(walkTo('c', 'b', 0));
+    c2.update(0);
+    c2.update(16);
+    const aLeave = walkerOf(c2, 'a').trip.stops[1].leave;
+    const aEnd = walkerOf(c2, 'a').trip.stops[2].arrive;
+    c2.update(aLeave + 110);
+    c2.interrupt('a', aLeave + 110);
+    for (let t = aEnd; t <= aEnd + 60; t += 2) {
+      c2.update(t);
+      const wa = c2.walker('a');
+      const wc = c2.walker('c');
+      expect(Boolean(wa && wc && wa.away > 0 && wc.away > 0)).toBe(false);
+    }
+
+    // 3. Configured stepMs=100 mid-step and exit-step interrupts (including 0.49 and 0.51 boundaries) never overlap the next walker.
+    const corridor: TestFloor = {
+      layout: { ...floorLayout(0), tiles_w: 4, tiles_h: 2, walkable: [1, 1, 1, 1, 0, 1, 0, 0], furniture: [], desk_slots: [], ceo_desk: { x: -5, y: -5 } },
+      places: new Map([
+        ['a', { x: 0.5, y: 0.5 }],
+        ['b', { x: 3.5, y: 0.5 }],
+        ['c', { x: 1.5, y: 1.5 }],
+      ]),
+    };
+    for (const stopAt of [1130, 149, 151]) {
+      const c3 = controller(corridor, 100);
+      c3.add(walkTo('a', 'b', 0));
+      c3.add(walkTo('c', 'b', 0));
+      c3.update(0);
+      c3.update(16);
+      c3.update(stopAt);
+      c3.interrupt('a', stopAt);
+      for (let t = stopAt; t <= 1400; t += 5) {
+        c3.update(t);
+        const wa = c3.walker('a');
+        const wc = c3.walker('c');
+        if (wa && wc && wa.away > 0 && wc.away > 0) {
+          expect(Math.floor(wa.x) === Math.floor(wc.x) && Math.floor(wa.y) === Math.floor(wc.y)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('stops active non-escalation walks whose target colleague left or moved desks', () => {
+    const floor = office(8);
+    const c = controller(floor);
+    c.add(walkTo('A1', 'B1', 0));
+    c.add(walkTo('A2', 'B2', 0));
+    c.add(walkTo('A3', null, 0, { escalation: true }));
+    for (let now = 0; now < 900; now += FRAME) c.update(now);
+    const places = new Map(floor.places);
+    places.delete('B1'); // dismissed target
+    places.set('B2', { x: 16.2, y: 10.15 }); // relocated target
+    c.setFloor(floor.layout, places, 900);
+    expect([...c.walkers].map((w) => [w.walk.agentId, w.phase === 'stopped'])).toEqual([
+      ['A1', true],
+      ['A2', true],
+      ['A3', false],
+    ]);
   });
 
   it('drops the walks that wait, and somebody who has not left their desk just stays', () => {
