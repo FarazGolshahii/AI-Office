@@ -26,6 +26,7 @@ ignore = [
     { id = "RUSTSEC-2026-0691", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
     { id = "RUSTSEC-2026-0692", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
     { id = "RUSTSEC-2026-0693", reason = "Pre-existing wasmtime 51.0.0 advisory tracked in #18 (requires ADR-0001 bump)" },
+    { id = "RUSTSEC-2026-0733", reason = "Pre-existing eventsource-stream 0.2.3 UTF-8 BOM panic tracked in #34 (no fixed upstream release yet)" },
 ]
 
 [licenses]
