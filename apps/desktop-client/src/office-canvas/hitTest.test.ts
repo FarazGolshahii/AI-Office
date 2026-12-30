@@ -1,0 +1,90 @@
+// @vitest-environment node
+// Clicking the floor (plan P3.2): desks, open desks and people, on the engine's own layouts.
+
+import { describe, expect, it } from 'vitest';
+import { floorLayoutFor } from './fixtures';
+import { deskTarget, DESK_TOP, hitTest, personTarget, type HitTarget } from './hitTest';
+import { floorBounds, project, type Pt } from './projection';
+import { random } from './testing';
+
+/** An office with every second desk taken; agents are named after their desk. */
+function office(wings: number): { targets: HitTarget[]; layout: ReturnType<typeof floorLayoutFor> } {
+  const ids = ['A1', 'A3', 'B1', 'B3', ...Array.from({ length: wings * 4 }, (_, i) => `E${i * 2 + 1}`)];
+  if (wings) ids.push(`E${wings * 8}`);
+  const layout = floorLayoutFor(Object.fromEntries(ids.map((id) => [id, `agent-${id}`])));
+  const targets = layout.desk_slots.flatMap((s) =>
+    s.agent_id ? [deskTarget('agent', s.agent_id, s.x, s.y), personTarget(s.agent_id, s.seat.x, s.seat.y, 'seated')] : [deskTarget('open-desk', s.id, s.x, s.y)],
+  );
+  return { targets, layout };
+}
+
+/** Whether a world point lies on the flat desk top of a slot. */
+const onTop = (s: { x: number; y: number }, u: number, v: number): Pt => project(s.x + 2 * u, s.y + v, DESK_TOP);
+
+describe('hitTest', () => {
+  it.each([0, 1, 2, 3])('finds every desk and every open desk with %i wings', (wings) => {
+    const { targets, layout } = office(wings);
+    expect(layout.wings).toBe(wings);
+    for (const s of layout.desk_slots) {
+      // The back corner of the desk top: nobody sits in front of it.
+      expect(hitTest(targets, ...onTop(s, 0.9, 0.1))).toMatchObject(s.agent_id ? { kind: 'agent', id: s.agent_id } : { kind: 'open-desk', id: s.id });
+      // The front panel, down to the floor.
+      expect(hitTest(targets, ...project(s.x + 0.2, s.y + 1, 4))?.id).toBe(s.agent_id ?? s.id);
+      // A person's head and chest.
+      if (s.agent_id) for (const up of [74, 40]) expect(hitTest(targets, project(s.seat.x, s.seat.y)[0], project(s.seat.x, s.seat.y, up)[1])?.id).toBe(s.agent_id);
+    }
+  });
+
+  it('rejects clicks beside the desks, on the aisles, the walls and outside the office', () => {
+    const { targets, layout } = office(1);
+    // Bare floor that nothing standing in front of it covers on screen.
+    const aisles: Pt[] = [project(1.5, 7.5), project(9.9, 7.2), project(8.5, 12.4), project(1.2, 5.6), project(5.3, 3)];
+    for (const p of aisles) expect(hitTest(targets, ...p)).toBeNull();
+    const b = floorBounds(layout.tiles_w, layout.tiles_h);
+    const outside: Pt[] = [[b.x, b.y], [b.x + b.w, b.y + b.h], [b.x - 50, 400], project(8, 0, 100), [-1e6, 1e6]];
+    for (const p of outside) expect(hitTest(targets, ...p)).toBeNull();
+    expect(hitTest([], 510, 400)).toBeNull();
+  });
+
+  it('hits a monitor above the desk top, but only where there is one', () => {
+    const [x, y] = project(6 + 1, 5 + 0.235, 60);
+    expect(hitTest([deskTarget('agent', 'omar', 6, 5)], x, y)?.id).toBe('omar');
+    expect(hitTest([deskTarget('open-desk', 'A2', 6, 5)], x, y)).toBeNull();
+  });
+
+  it('gives the click to whoever is drawn in front, in any order of targets', () => {
+    // Mia walks the aisle in front of desk A2: her head covers the front of its desk.
+    const walker = personTarget('mia', 7, 7.4, 'standing');
+    const targets = [walker, deskTarget('agent', 'omar', 6, 5), personTarget('omar', 7, 6.55, 'seated')];
+    const [x, y] = project(7, 7.4, 60);
+    expect(hitTest(targets, x, y)?.id).toBe('mia');
+    expect(hitTest([...targets].reverse(), x, y)?.id).toBe('mia');
+    // Behind the desk she is covered by it.
+    const behind = [personTarget('mia', 7, 4.4, 'standing'), deskTarget('agent', 'omar', 6, 5)];
+    expect(hitTest(behind, ...project(7, 4.4, 4))?.id).toBe('omar');
+    expect(hitTest(behind, ...project(7, 4.4, 95))?.id).toBe('mia');
+  });
+
+  it('breaks equal-k ties deterministically with the later target winning', () => {
+    const a = personTarget('agent-a', 5, 5, 'standing');
+    const b = personTarget('agent-b', 5, 5, 'standing');
+    const [wx, wy] = project(5, 5, 50);
+    expect(a.k).toBe(b.k);
+    expect(hitTest([a, b], wx, wy)?.id).toBe('agent-b');
+    expect(hitTest([b, a], wx, wy)?.id).toBe('agent-a');
+  });
+
+  it('answers the same as the painter: the last outline drawn over a point', () => {
+    const { targets } = office(3);
+    const painted = [...targets].sort((a, b) => a.k - b.k);
+    const rnd = random(21);
+    let hits = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const [x, y] = project(rnd() * 54, rnd() * 13, rnd() * 80);
+      const last = painted.filter((t) => hitTest([t], x, y)).pop();
+      expect(hitTest(targets, x, y)?.id).toBe(last?.id);
+      if (last) hits++;
+    }
+    expect(hits).toBeGreaterThan(3000);
+  });
+});
