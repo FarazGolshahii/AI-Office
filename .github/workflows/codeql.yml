@@ -7,9 +7,20 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - "apps/desktop-client/**"
+      - "!apps/desktop-client/src-tauri/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/codeql.yml"
   schedule:
     - cron: "30 6 * * 1"
   workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   actions: read
