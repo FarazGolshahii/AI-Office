@@ -319,7 +319,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Playwright DS gallery & axe WCAG checks
-        run: pnpm --filter desktop-client test:ui --project ds --fully-parallel --workers=3
+        run: pnpm --filter desktop-client test:ui --project ds
 
       - name: Upload Playwright report on failure
         if: failure()
