@@ -12,13 +12,18 @@ describe('project', () => {
   it('matches Office-Iso’s own P(x, y, z) to the last bit, in the base room and in every wing', () => {
     const { P, FW, FD, HW } = artboardTables('day');
     expect([ROOM_W, ROOM_H, WALL]).toEqual([FW, FD, HW]);
+    const wrong: number[][] = [];
     for (const w of FLOORS) {
       for (let x = 0; x <= w; x += 0.5) {
         for (let y = 0; y <= FD; y += 0.5) {
-          for (const z of [-16, 0, 34, HW]) expect(project(x, y, z)).toEqual(P(x, y, z));
+          for (const z of [-16, 0, 34, HW]) {
+            const drawn = P(x, y, z);
+            if (!project(x, y, z).every((v, i) => Object.is(v, drawn[i]))) wrong.push([x, y, z]);
+          }
         }
       }
     }
+    expect(wrong).toEqual([]);
   });
 
   it('stands on the floor unless told a height', () => {
@@ -32,12 +37,13 @@ describe('project', () => {
 describe('unproject', () => {
   it('undoes project within 1e-6, on the floor and up the walls', () => {
     const rnd = random(3);
+    let worst = 0;
     for (let i = 0; i < 10_000; i++) {
       const [x, y, z] = [rnd() * 60 - 3, rnd() * 30 - 3, rnd() * 150];
       const [ux, uy] = unproject(...project(x, y, z), z);
-      expect(Math.abs(ux - x)).toBeLessThan(1e-6);
-      expect(Math.abs(uy - y)).toBeLessThan(1e-6);
+      worst = Math.max(worst, Math.abs(ux - x), Math.abs(uy - y));
     }
+    expect(worst).toBeLessThan(1e-6);
   });
 
   it('names the tile under a point, left of and above the room too', () => {
@@ -86,12 +92,14 @@ describe('outlines', () => {
     const tiles: { x: number; y: number; outline: Outline }[] = [];
     for (let x = 0; x < 6; x++) for (let y = 0; y < 6; y++) tiles.push({ x, y, outline: rectOutline(x, y, 1, 1) });
     const rnd = random(11);
+    const wrong: number[][] = [];
     for (let i = 0; i < 4000; i++) {
       // Every other point lies exactly on a grid line, where two tiles meet.
       const [x, y] = i % 2 ? [rnd() * 6, rnd() * 6] : [Math.floor(rnd() * 5) + 1, rnd() * 6];
       const [wx, wy] = project(x, y);
-      expect(tiles.filter((t) => contains(t.outline, wx, wy))).toHaveLength(1);
+      if (tiles.filter((t) => contains(t.outline, wx, wy)).length !== 1) wrong.push([x, y]);
     }
+    expect(wrong).toEqual([]);
     expect(tiles.filter((t) => contains(t.outline, ...project(2.5, 3.5))).map((t) => [t.x, t.y])).toEqual([[2, 3]]);
   });
 
@@ -105,13 +113,15 @@ describe('outlines', () => {
     ];
     const rnd = random(5);
     const [cx, cy] = centre(box);
+    const wrong: number[][] = [];
     let inside = 0;
     for (let i = 0; i < 20_000; i++) {
       const [px, py] = [cx + (rnd() - 0.5) * 160, cy + (rnd() - 0.5) * 140];
       const hit = contains(box, px, py);
-      expect(hit).toBe(faces.some((f) => contains(f, px, py)));
+      if (hit !== faces.some((f) => contains(f, px, py))) wrong.push([px, py]);
       if (hit) inside++;
     }
+    expect(wrong).toEqual([]);
     expect(inside).toBeGreaterThan(2000);
   });
 

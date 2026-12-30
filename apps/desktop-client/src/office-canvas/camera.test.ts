@@ -226,6 +226,8 @@ describe('panning', () => {
     let stage: [number, number] = [...STAGE];
     let floor = ROOM;
     const c = camera(floor, stage);
+    let least = 1;
+    let badZooms = 0;
     for (let i = 0; i < 20_000; i++) {
       const pick = rnd();
       if (pick < 0.45) c.panBy((rnd() - 0.5) * 4000, (rnd() - 0.5) * 4000);
@@ -236,11 +238,11 @@ describe('panning', () => {
       else if (pick < 0.97) c.setFloor((floor = floors[Math.floor(rnd() * 4)]), rnd() < 0.5 ? 360 : 0);
       else c.fit();
       if (c.moving) settle(c, i * 5000);
-      const [across, down] = inSight(c, floor, stage);
-      expect(Math.min(across, down)).toBeGreaterThan(0.88 - 1e-9);
-      expect(c.zoom).toBeGreaterThanOrEqual(c.minZoom);
-      expect(c.zoom).toBeLessThanOrEqual(ZOOM_MAX);
+      least = Math.min(least, ...inSight(c, floor, stage));
+      if (!(c.zoom >= c.minZoom && c.zoom <= ZOOM_MAX)) badZooms++;
     }
+    expect(least).toBeGreaterThan(0.88 - 1e-9);
+    expect(badZooms).toBe(0);
   });
 
   it('follows the pointer exactly, then stops at the limit', () => {
