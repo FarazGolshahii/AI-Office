@@ -1,5 +1,6 @@
 // What a page does with the graphics card and what it leaves behind (plan P3.1 "zero leaked
-// textures or listeners", "no idle spinning"), counted inside the page from its first script on.
+// textures or listeners", "no idle spinning"; plan P3.3 "NOT redrawn every animation frame"),
+// counted inside the page from its first script on.
 
 import type { Page } from '@playwright/test';
 
@@ -8,8 +9,11 @@ export interface GpuCounts {
   contexts: number;
   webgl1Contexts: number;
   objects: number;
-  /** Draw calls, and animation frames asked for, since the page opened. */
+  /** Bytes their textures and drawing buffers take up. The canvas itself is not counted. */
+  memory: number;
+  /** Draw calls, bytes sent to the graphics card, and animation frames asked for, since the page opened. */
   draws: number;
+  uploads: number;
   frames: number;
   /** Listeners on the window, the document, canvases and media queries, and observed elements. */
   listeners: number;
@@ -41,10 +45,12 @@ function install(): void {
   };
 
   const rawAddEventListener = EventTarget.prototype.addEventListener;
+  /** The objects of each context. PixiJS deletes some of them twice, so a number would not do. */
   const contexts = new Map<WebGL2RenderingContext, Set<object>>();
   const webgl1Contexts = new Set<WebGLRenderingContext>();
   const emptied = new Set<unknown>();
   let draws = 0;
+  let uploads = 0;
   let frames = 0;
   let blanks = 0;
   let observers = 0;
@@ -54,7 +60,10 @@ function install(): void {
     if (gl instanceof WebGL2RenderingContext && !contexts.has(gl)) {
       const objs = new Set<object>();
       contexts.set(gl, objs);
-      rawAddEventListener.call(gl.canvas, 'webglcontextlost', () => objs.clear());
+      rawAddEventListener.call(gl.canvas, 'webglcontextlost', () => {
+        objs.clear();
+        for (const [handle, entry] of sizes) if (entry.gl === gl) sizes.delete(handle);
+      });
     } else if (
       typeof WebGLRenderingContext !== 'undefined' &&
       gl instanceof WebGLRenderingContext &&
@@ -76,6 +85,66 @@ function install(): void {
       return call();
     });
   }
+  // A texture or buffer has the size it was given last. All that PixiJS uses here have 4 bytes per px.
+  const sizes = new Map<unknown, { gl: unknown; bytes: number }>();
+  const holds = (gl: unknown, binding: number, bytes: number) => sizes.set((gl as WebGL2RenderingContext).getParameter(binding), { gl, bytes });
+  const { TEXTURE_BINDING_2D, RENDERBUFFER_BINDING } = WebGL2RenderingContext;
+  /** Bytes of a picture handed over as (…, width, height, …, pixels) or as (…, element). */
+  const pictureBytes = (args: unknown[], width: number) => {
+    const last = args[args.length - 1] as { width: number; height: number } | null;
+    const [w, h] = args.length > 7 ? [args[width] as number, args[width + 1] as number] : [last!.width, last!.height];
+    return { bytes: w * h * 4, sent: last !== null };
+  };
+  wrap(GL, 'texImage2D', (gl, args, call) => {
+    const { bytes, sent } = pictureBytes(args, 3);
+    holds(gl, TEXTURE_BINDING_2D, bytes);
+    if (sent) uploads += bytes;
+    return call();
+  });
+  wrap(GL, 'texSubImage2D', (_, args, call) => {
+    uploads += pictureBytes(args, 4).bytes;
+    return call();
+  });
+  wrap(GL, 'renderbufferStorage', (gl, args, call) => {
+    holds(gl, RENDERBUFFER_BINDING, (args[2] as number) * (args[3] as number) * 4);
+    return call();
+  });
+  wrap(GL, 'renderbufferStorageMultisample', (gl, args, call) => {
+    holds(gl, RENDERBUFFER_BINDING, (args[1] as number) * (args[3] as number) * (args[4] as number) * 4);
+    return call();
+  });
+  for (const name of ['deleteTexture', 'deleteRenderbuffer']) {
+    wrap(GL, name, (_, args, call) => {
+      sizes.delete(args[0]);
+      return call();
+    });
+  }
+  /** Byte count for `bufferData` / `bufferSubData` across 3-, 4-, and 5-arg WebGL2 overloads. */
+  const bufferByteCount = (srcData: unknown, srcOffset?: unknown, length?: unknown): number => {
+    if (srcData instanceof ArrayBuffer) return srcData.byteLength;
+    if (ArrayBuffer.isView(srcData)) {
+      const bpe =
+        'BYTES_PER_ELEMENT' in srcData && typeof (srcData as { BYTES_PER_ELEMENT: unknown }).BYTES_PER_ELEMENT === 'number'
+          ? (srcData as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT
+          : 1;
+      if (srcOffset === undefined) return srcData.byteLength;
+      const off = Number(srcOffset);
+      if (!Number.isFinite(off) || off < 0) return 0;
+      const remaining = Math.max(0, srcData.byteLength - off * bpe);
+      if (length === undefined || Number(length) === 0) return remaining;
+      const len = Number(length);
+      return Number.isFinite(len) && len > 0 ? Math.min(remaining, len * bpe) : 0;
+    }
+    return 0;
+  };
+  wrap(GL, 'bufferData', (_, args, call) => {
+    uploads += bufferByteCount(args[1], args[3], args[4]);
+    return call();
+  });
+  wrap(GL, 'bufferSubData', (_, args, call) => {
+    uploads += bufferByteCount(args[2], args[3], args[4]);
+    return call();
+  });
   for (const name of ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced']) {
     wrap(GL, name, (gl, _, call) => {
       draws++;
@@ -154,7 +223,9 @@ function install(): void {
       contexts: alive.length,
       webgl1Contexts: connectedWebgl1.length,
       objects: alive.reduce((n, [, set]) => n + set.size, 0),
+      memory: [...sizes.values()].reduce((n, { gl, bytes }) => n + ((gl as WebGL2RenderingContext).isContextLost() ? 0 : bytes), 0),
       draws,
+      uploads,
       frames,
       listeners: [...listening.values()].reduce((n, set) => n + set.size, 0),
       observers,

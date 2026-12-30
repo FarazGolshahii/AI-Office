@@ -77,6 +77,30 @@ export function boxOutline(x: number, y: number, w: number, d: number, h: number
 }
 
 /**
+ * How far a convex outline reaches across a band: its least and greatest y between two values of x
+ * (`along` 0), or its least and greatest x between two of y (`along` 1). Beside the outline there is
+ * nothing to reach, and the least is greater than the greatest.
+ */
+export function reach(outline: Outline, along: 0 | 1, from: number, to: number): Pt {
+  const across = 1 - along;
+  let least = Infinity;
+  let greatest = -Infinity;
+  outline.forEach((a, i) => {
+    const b = outline[(i + 1) % outline.length];
+    if (Math.max(a[along], b[along]) < from || Math.min(a[along], b[along]) > to) return;
+    const length = b[along] - a[along];
+    // The part of this edge inside the band. An edge that runs across it is inside from end to end.
+    const ends = length === 0 ? [0, 1] : [from, to].map((v) => Math.min(1, Math.max(0, (v - a[along]) / length)));
+    for (const t of ends) {
+      const v = a[across] + (b[across] - a[across]) * t;
+      least = Math.min(least, v);
+      greatest = Math.max(greatest, v);
+    }
+  });
+  return [least, greatest];
+}
+
+/**
  * Whether a point lies inside an outline. A point on an edge two outlines share is inside exactly
  * one of them, so neighbouring tiles never both answer and never leave a gap.
  */
