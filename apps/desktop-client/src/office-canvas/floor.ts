@@ -65,7 +65,10 @@ class Floor implements FloorView {
         this.density = density;
         this.setScene();
       },
-      onContextLost: changed,
+      onContextLost: () => {
+        this.scene.contextLost();
+        changed();
+      },
       onContextRestored: () => {
         this.scene.contextRestored();
         changed();
@@ -74,7 +77,7 @@ class Floor implements FloorView {
     });
     this.world.addChild(this.scene.back, this.standing);
     this.renderer.stage.addChild(this.world);
-    void this.renderer.ready.then((state) => state === 'ready' && changed());
+    void this.renderer.ready.then(() => this.state === 'ready' && changed());
   }
 
   get state(): RendererState {
@@ -92,10 +95,10 @@ class Floor implements FloorView {
   update(model: FloorModel): void {
     if (this.state === 'disposed') return;
     this.model = model;
-    this.setScene();
-    this.scene.setBoard(model.board);
-    this.scene.setRunners(model.runnersBusy);
-    this.renderer.requestRender();
+    const sceneChanged = this.setScene();
+    const boardChanged = this.scene.setBoard(model.board);
+    const racksChanged = this.scene.setRunners(model.runnersBusy);
+    if (sceneChanged || boardChanged || racksChanged || this.scene.pending) this.renderer.requestRender();
   }
 
   look(move: (camera: Camera) => boolean): boolean {
@@ -115,8 +118,8 @@ class Floor implements FloorView {
     this.renderer.dispose();
   }
 
-  private setScene(): void {
-    if (this.model) this.scene.setScene(this.model.layout, this.model.mode, this.density);
+  private setScene(): boolean {
+    return this.model ? this.scene.setScene(this.model.layout, this.model.mode, this.density) : false;
   }
 
   private frame(now: number): void {

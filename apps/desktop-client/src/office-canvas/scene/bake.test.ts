@@ -2,7 +2,7 @@
 // The bake of plan P3.3: short steps, everything on one page, and nothing left behind, whenever it
 // ends. What it looks like is checked in a browser, in e2e/ds/floor.spec.ts.
 
-import { Container, type Graphics } from 'pixi.js';
+import { Container, Graphics, type GraphicsContext } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bake, type Picture } from './bake';
 import { drawing, fill } from './isoBox';
@@ -91,7 +91,7 @@ describe('a bake', () => {
       const [x, y] = [bounds.x * bake.scale, bounds.y * bake.scale];
       expect([draw.transform!.a, draw.transform!.d, draw.transform!.tx, draw.transform!.ty]).toEqual([bake.scale, bake.scale, expect.closeTo(BORDER - x, 6), expect.closeTo(BORDER - y, 6)]);
       expect(print.at).toEqual([full.frame.x - BORDER, full.frame.y - BORDER]);
-      expect([draw.clear, print.clear]).toEqual([true, false]);
+      expect([draw.clear, print.clear]).toEqual([true, i === 0]);
       expect([draw.antialias, print.antialias]).toEqual([true, false]);
       expect(draw.width).toBeGreaterThanOrEqual(full.frame.width + 2 * BORDER);
       expect(draw.height).toBeGreaterThanOrEqual(full.frame.height + 2 * BORDER);
@@ -132,10 +132,104 @@ describe('a bake', () => {
     }
   });
 
+  it('destroys every owned GraphicsContext when it finishes or is cancelled mid-bake', () => {
+    const made: GraphicsContext[] = [];
+    const pictures = PICTURES.map((p) => ({
+      ...p,
+      parts: p.parts.map((part) => () => {
+        const node = part();
+        if (node instanceof Graphics) made.push(node.context);
+        return node;
+      }),
+    }));
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, pictures, 1);
+    finish(bake);
+    expect(made.length).toBeGreaterThan(0);
+    expect(made.every((ctx) => ctx.destroyed)).toBe(true);
+    bake.destroy();
+
+    const cancelled: GraphicsContext[] = [];
+    const cancelPics = PICTURES.map((p) => ({
+      ...p,
+      parts: p.parts.map((part) => () => {
+        const node = part();
+        if (node instanceof Graphics) cancelled.push(node.context);
+        return node;
+      }),
+    }));
+    const midBake = new Bake(new RecordingRenderer().pixi, cancelPics, 1);
+    midBake.step(0);
+    midBake.step(0);
+    midBake.destroy();
+    expect(cancelled.length).toBeGreaterThan(0);
+    expect(cancelled.every((ctx) => ctx.destroyed)).toBe(true);
+  });
+
+  it('handles an empty picture list without hanging or allocating a tile', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, [], 1);
+    expect(bake.step(1000)).toBe(true);
+    expect(bake.baked.size).toBe(0);
+    expect(bake.scale).toBeGreaterThan(0);
+    expect(renderer.draws).toHaveLength(0);
+    bake.destroy();
+  });
+
+  it('frees the multisampled staging tile before allocating the half-size page', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    let tileTarget: { destroyed: boolean; width: number } | null = null;
+    let maxPageWidth = 0;
+    let tileAtHalf: boolean | null = null;
+    const origRender = renderer.render.bind(renderer);
+    renderer.render = (opts) => {
+      if (opts.target.source.antialias) tileTarget = opts.target;
+      else if (opts.target.width > maxPageWidth) maxPageWidth = opts.target.width;
+      if (tileTarget && opts.target !== tileTarget && opts.clear === true && opts.target.width < maxPageWidth) {
+        tileAtHalf = tileTarget.destroyed;
+      }
+      origRender(opts);
+    };
+    finish(bake);
+    expect(tileAtHalf).toBe(true);
+    bake.destroy();
+  });
+
+  it('respects GL MAX_TEXTURE_SIZE and MAX_RENDERBUFFER_SIZE with safe fallback for invalid values', () => {
+    const makeRenderer = (limit: unknown) => {
+      const rec = new RecordingRenderer();
+      Object.assign(rec, {
+        context: {
+          gl: {
+            MAX_TEXTURE_SIZE: 0x0d33,
+            MAX_RENDERBUFFER_SIZE: 0x84e8,
+            getParameter: () => limit,
+          },
+        },
+      });
+      return rec;
+    };
+    const big = [{ id: 'big', parts: [box(0, 0, 1200, 1400)] }];
+    const limited = makeRenderer(2048);
+    const bake = new Bake(limited.pixi, big, 2);
+    finish(bake);
+    const all = [...bake.baked.values()].flat();
+    expect(Math.max(all[0].full.source.width, all[0].full.source.height)).toBeLessThanOrEqual(2048);
+    bake.destroy();
+
+    for (const bad of [-1, 0, null, Number.NaN]) {
+      const fallback = makeRenderer(bad);
+      const b = new Bake(fallback.pixi, PICTURES, 1);
+      expect(() => finish(b)).not.toThrow();
+      b.destroy();
+    }
+  });
+
   it('frees what it made when the graphics card refuses to draw', () => {
     const renderer = new RecordingRenderer();
     const bake = new Bake(renderer.pixi, PICTURES, 1);
-    for (let i = 0; i < 7; i++) bake.step(0);
+    for (let i = 0; i < 8; i++) bake.step(0);
     renderer.onDraw = () => {
       throw new Error('no memory');
     };

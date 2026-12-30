@@ -9,6 +9,7 @@ import { getFloorPalette, type FloorMode } from '../palette';
 import { depthKey } from '../projection';
 import { Bake, type Baked } from './bake';
 import { BoardWall } from './boardWall';
+import { effectiveDensity } from './pagePlan';
 import { RackLeds } from './racks';
 import { roomKey, scenePictures, slabShadow, type ScenePicture } from './room';
 
@@ -53,9 +54,19 @@ export class StaticScene {
   private counts: BoardCounts | null = null;
   private runners = 0;
 
-  /** What to show from now on. Costs nothing when it looks the same as before. */
-  setScene(layout: FloorLayout, mode: FloorMode, density: number): void {
-    this.wanted = { layout, mode, density, key: `${this.contexts} ${density} ${roomKey(layout, mode)}` };
+  /** What to show from now on. Costs nothing when it looks the same as before. True if a rebuild is now needed. */
+  setScene(layout: FloorLayout, mode: FloorMode, density: number): boolean {
+    const d = effectiveDensity(density);
+    const key = `${this.contexts} ${d} ${roomKey(layout, mode)}`;
+    if (this.wanted?.key === key) return false;
+    this.wanted = { layout, mode, density: d, key };
+    if (this.coming && this.coming.scene.key !== key) this.giveUp();
+    return this.pending;
+  }
+
+  /** The graphics context was lost: drop any in-flight bake immediately. */
+  contextLost(): void {
+    this.giveUp();
   }
 
   /** The graphics context was lost and is back: whatever was baked is blank now. */
@@ -64,14 +75,16 @@ export class StaticScene {
     if (this.wanted) this.setScene(this.wanted.layout, this.wanted.mode, this.wanted.density);
   }
 
-  setBoard(counts: BoardCounts): void {
+  setBoard(counts: BoardCounts): boolean {
     this.counts = counts;
-    this.hangCards();
+    return this.hangCards();
   }
 
-  setRunners(busy: number): void {
+  setRunners(busy: number): boolean {
     this.runners = busy;
-    for (const rack of this.racks) rack.setRunners(busy);
+    let changed = false;
+    for (const rack of this.racks) if (rack.setRunners(busy)) changed = true;
+    return changed;
   }
 
   /** Whether any light blinks. */
@@ -116,7 +129,7 @@ export class StaticScene {
     this.giveUp();
     this.wanted = null;
     this.clear();
-    this.board.node.destroy();
+    this.board.node.destroy({ context: true });
     this.back.destroy();
   }
 
@@ -159,10 +172,10 @@ export class StaticScene {
     return this.shown !== null && this.scale * 2 <= this.shown.bake.scale;
   }
 
-  private hangCards(): void {
-    if (!this.shown || !this.counts) return;
+  private hangCards(): boolean {
+    if (!this.shown || !this.counts) return false;
     const { layout, mode } = this.shown.scene;
-    this.board.show(layout.furniture.find((f) => f.kind === 'SPRINT_BOARD'), this.counts, getFloorPalette(mode));
+    return this.board.show(layout.furniture.find((f) => f.kind === 'SPRINT_BOARD'), this.counts, getFloorPalette(mode));
   }
 
   private giveUp(): void {
@@ -174,7 +187,7 @@ export class StaticScene {
   private clear(): void {
     this.back.removeChild(this.board.node);
     for (const child of this.back.removeChildren()) child.destroy();
-    for (const { node } of this.standing) node.destroy({ children: true });
+    for (const { node } of this.standing) node.destroy({ children: true, context: true });
     this.standing = [];
     this.racks = [];
     this.pieces = [];

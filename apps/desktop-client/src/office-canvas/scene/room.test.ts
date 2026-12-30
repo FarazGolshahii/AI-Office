@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { BoardColumn } from '../../design/status';
 import { drawnLayout } from '../fixtures';
 import { getFloorPalette, opaqueOn, parseColor, type FloorMode } from '../palette';
+import { contains, project } from '../projection';
 import { artboardParts, artboardTables } from '../testing';
 import { BoardWall } from './boardWall';
 import { RackLeds } from './racks';
@@ -59,6 +60,11 @@ describe.each(MODES)('the room by %s', (mode) => {
     const wanted = theirs.map((s) => (s.kind === 'line' && s.colour === grid.hex && s.opacity === grid.alpha ? { ...s, colour: opaque, opacity: 1 } : s));
     expect(wanted.filter((s) => s.colour === opaque)).toHaveLength(17 + 12);
     expect(difference(ours, wanted)).toEqual({ extra: [], missing: [] });
+  });
+
+  it('encloses window sunlight patches inside the room outline', () => {
+    const room = scenePictures(layout, mode).find((p) => p.id === 'room')!;
+    expect(contains(room.outline!, ...project(17.0 + 1.5, 2.7, 0))).toBe(true);
   });
 
   it.each(STANDING.map((ids, i) => [ids.join(' and '), ids, i] as const).filter(([name]) => name))('has the drawing’s %s', (_, ids, i) => {

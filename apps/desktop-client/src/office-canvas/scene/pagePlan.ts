@@ -48,27 +48,75 @@ const COLUMN = 256;
  * Pictures are as sharp as the largest zoom needs, on screens up to this density. A denser one shows
  * them 14 % enlarged, and only there: nobody sees it, and it saves a quarter of the memory.
  */
-const DENSITY_MAX = 1.75;
-/** Px of a page, on a normal screen and on a sharp one. With its copy at half size: 16 and 48 MB. */
+export const DENSITY_MAX = 1.75;
+/** Px of a page, on a normal screen (16 MB with its copy at half size). */
 const PIXELS = 3_200_000;
-const PIXELS_SHARP = 9_600_000;
-/** Longest side of a page. Every graphics card can do more. */
-const SIDE = 4096;
+/** Upper multiplier over `PIXELS` for high-density screens (40 MB with its copy at half size). */
+const PIXELS_SHARP_FACTOR = 2.5;
+/** Longest side of a page. Every graphics card can do at least this much, or passes its own limit. */
+export const SIDE = 4096;
+/** Smallest valid page side: holds at least one 2 px piece plus borders on both sides. */
+const MIN_SIDE = 2 * (BORDER + 1);
+const MAX_ITERS = 64;
+const MIN_SCALE = 1e-4;
+
+/** Clamps a screen density to the baking cap, rejecting non-finite or non-positive values. */
+export function effectiveDensity(density: number): number {
+  if (!Number.isFinite(density) || density <= 0) {
+    throw new RangeError(`density must be a finite positive number (got ${density})`);
+  }
+  return Math.min(density, DENSITY_MAX);
+}
 
 /** The smallest page that holds these pictures, as sharp as the limits allow. O(n²) per width tried. */
-export function planPage(pictures: readonly Extent[], density: number): PagePlan {
-  const limit = density > 1 ? PIXELS_SHARP : PIXELS;
-  let scale = SCALE_MAX * Math.min(density, DENSITY_MAX);
-  for (;;) {
-    const cuts = pictures.map((p) => cutUp(p, scale));
-    const page = pack(cuts.flat());
-    if (page && page.width * page.height <= limit) {
-      let n = 0;
-      const pieces = cuts.map((piece) => piece.map((p): Piece => ({ ...p, x: page.places[n][0] + BORDER, y: page.places[n++][1] + BORDER })));
-      return { scale, width: page.width, height: page.height, pieces };
-    }
-    scale *= page ? Math.min(0.99, Math.sqrt(limit / (page.width * page.height))) : 0.9;
+export function planPage(pictures: readonly Extent[], density: number, maxSide = SIDE): PagePlan {
+  const d = effectiveDensity(density);
+  if (!Number.isFinite(maxSide) || maxSide < MIN_SIDE) {
+    throw new RangeError(`maxSide must be a finite number >= ${MIN_SIDE} (got ${maxSide})`);
   }
+  const sideLimit = Math.min(Math.floor(maxSide), SIDE);
+  const side = sideLimit - (sideLimit % 2);
+  if (side < MIN_SIDE) {
+    throw new RangeError(`maxSide must allow an even page side >= ${MIN_SIDE} (got ${maxSide})`);
+  }
+  for (const { bounds } of pictures) {
+    if (
+      !Number.isFinite(bounds.x) ||
+      !Number.isFinite(bounds.y) ||
+      !Number.isFinite(bounds.w) ||
+      !Number.isFinite(bounds.h) ||
+      bounds.w < 0 ||
+      bounds.h < 0
+    ) {
+      throw new RangeError(`extent bounds must be finite with non-negative size (got ${JSON.stringify(bounds)})`);
+    }
+  }
+  let scale = SCALE_MAX * d;
+  if (pictures.length === 0) return { scale, width: 0, height: 0, pieces: [] };
+  // Scale the pixel budget smoothly with effective density instead of jumping 3x past DPR 1.
+  const limit = Math.round(PIXELS * Math.min(d * d, PIXELS_SHARP_FACTOR));
+  const minPieceArea = (2 + 2 * BORDER) ** 2;
+  if (pictures.length * minPieceArea > limit) {
+    throw new RangeError(`pictures cannot fit inside page limits (${limit} px, max side ${side})`);
+  }
+  for (let iter = 0; iter < MAX_ITERS && scale >= MIN_SCALE; iter++) {
+    const cuts = pictures.map((p) => cutUp(p, scale));
+    const flat = cuts.flat();
+    let area = 0;
+    for (const p of flat) area += (p.w + 2 * BORDER) * (p.h + 2 * BORDER);
+    if (area <= limit) {
+      const page = pack(flat, side);
+      if (page && page.width * page.height <= limit) {
+        let n = 0;
+        const pieces = cuts.map((piece) => piece.map((p): Piece => ({ ...p, x: page.places[n][0] + BORDER, y: page.places[n++][1] + BORDER })));
+        return { scale, width: page.width, height: page.height, pieces };
+      }
+      scale *= page ? Math.min(0.99, Math.sqrt(limit / (page.width * page.height))) : 0.9;
+    } else {
+      scale *= Math.min(0.99, Math.sqrt(limit / area));
+    }
+  }
+  throw new RangeError(`pictures cannot fit inside page limits (${limit} px, max side ${side})`);
 }
 
 type Cut = Omit<Piece, 'x' | 'y'>;
@@ -87,10 +135,13 @@ function cutUp({ bounds, cuts, outline }: Extent, scale: number): Cut[] {
   return edges.slice(1).map((to, i): Cut => {
     const from = edges[i];
     let [first, last] = [bounds.y, bounds.y + bounds.h];
-    if (outline) [first, last] = reach(outline, 0, (left + from) / scale, (left + to) / scale);
+    if (outline) {
+      const [rFirst, rLast] = reach(outline, 0, (left + from) / scale, (left + to) / scale);
+      if (Number.isFinite(rFirst) && Number.isFinite(rLast) && rFirst <= rLast) [first, last] = [rFirst, rLast];
+    }
     // One px more on each side for the soft edge of what is drawn there.
     const top = Math.floor(first * scale) - 1;
-    return { left: left + from, top, w: to - from, h: even(last * scale + 1 - top) };
+    return { left: left + from, top, w: to - from, h: Math.max(2, even(last * scale + 1 - top)) };
   });
 }
 
@@ -101,13 +152,15 @@ interface Page {
 }
 
 /** Tries pages from narrow to wide and keeps the one with the fewest px. Null if none is short enough. */
-function pack(pieces: readonly Cut[]): Page | null {
+function pack(pieces: readonly Cut[], side: number): Page | null {
+  if (pieces.length === 0) return { width: 0, height: 0, places: [] };
   const sizes = pieces.map((p): Pt => [p.w + 2 * BORDER, p.h + 2 * BORDER]);
+  if (sizes.some(([w, h]) => w > side || h > side)) return null;
   const order = sizes.map((_, i) => i).sort((a, b) => sizes[b][1] - sizes[a][1] || sizes[b][0] - sizes[a][0]);
   let best: Page | null = null;
-  for (let width = Math.max(...sizes.map((s) => s[0])); width <= SIDE; width = even(width * 1.15)) {
+  for (let width = Math.max(...sizes.map((s) => s[0])); width <= side; width = even(width * 1.15)) {
     const page = fill(sizes, order, width);
-    if (page.height <= SIDE && (!best || page.width * page.height < best.width * best.height)) best = page;
+    if (page.height <= side && (!best || page.width * page.height < best.width * best.height)) best = page;
   }
   return best;
 }

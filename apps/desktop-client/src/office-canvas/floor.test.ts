@@ -103,9 +103,10 @@ describe('the floor', () => {
     expect(frames).toBeGreaterThan(1);
     expect(frames).toBeLessThan(300);
     expect([floor.builds, floor.pending, renderer.wanted]).toEqual([1, false, false]);
-    // The same office again: one frame, and nothing is built.
+    // The same office again: nothing is requested or built.
     floor.update(model());
-    expect(renderer.run()).toBe(1);
+    expect(renderer.wanted).toBe(false);
+    expect(renderer.run()).toBe(0);
     expect(floor.builds).toBe(1);
   });
 
@@ -252,6 +253,29 @@ describe('the end of the floor', () => {
       expect(floor.look((camera) => camera.step(1))).toBe(false);
       expect([renderer.wanted, floor.pending]).toEqual([false, false]);
     }
+  });
+
+  it('does not notify onState after dispose resolves ahead of ready microtask', async () => {
+    const states: RendererState[] = [];
+    const floor = createFloor({} as HTMLElement, { onState: (state) => states.push(state) });
+    renderer.settle('ready');
+    floor.dispose();
+    await renderer.ready;
+    expect(states).toEqual([]);
+  });
+
+  it('drops in-flight bakes on context loss', async () => {
+    const floor = await open();
+    floor.update(model());
+    renderer.run();
+    floor.update(model({ mode: 'night' }));
+    renderer.wanted = false;
+    renderer.options.onFrame?.((time += 16));
+    renderer.options.onFrame?.((time += 16));
+    expect(renderer.recording.used.targets.filter((t) => !t.destroyed).length).toBeGreaterThan(2);
+    renderer.state = 'lost';
+    renderer.options.onContextLost?.();
+    expect(renderer.recording.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
   });
 
   it('may come before the renderer has started', async () => {

@@ -65,4 +65,15 @@ describe('the sprint board on the wall', () => {
     wall.show(undefined, { ...NONE, done: 6 }, DAY_PALETTE);
     expect(drawnBy(wall.node)).toEqual([]);
   });
+
+  it('sanitizes negative, NaN, infinite, fractional and missing counts without empty fills', () => {
+    const wall = new BoardWall();
+    const hostile = { backlog: -5, ready: Number.NaN, in_progress: Infinity, in_review: -Infinity, blocked: 99999, done: 2.7 };
+    expect(wall.show(board, hostile, DAY_PALETTE)).toBe(true);
+    expect(cards(wall)).toEqual([0, 0, 5, 0, 5, 2]);
+    expect(wall.node.context.instructions.every((ins) => ins.action !== 'texture' && ins.data.path.instructions.length > 0)).toBe(true);
+    expect(wall.show(board, { ...hostile, done: 2.9 }, DAY_PALETTE)).toBe(false);
+    expect(wall.show(board, {} as BoardCounts, DAY_PALETTE)).toBe(true);
+    expect(wall.node.context.instructions).toHaveLength(0);
+  });
 });

@@ -100,6 +100,54 @@ describe('a baked page', () => {
     expect(Math.max(huge.width, huge.height)).toBeLessThanOrEqual(4096);
     expect(huge.pieces[0][0].w / huge.scale).toBeGreaterThanOrEqual(30_000);
   });
+
+  it('handles empty lists, disjoint outlines, invalid inputs and overflow without hanging', () => {
+    const empty = planPage([], 1);
+    expect([empty.width, empty.height, empty.pieces]).toEqual([0, 0, []]);
+    expect(empty.scale).toBeGreaterThan(0);
+
+    for (const badDensity of [0, -1, Number.NaN, Infinity]) {
+      expect(() => planPage([{ bounds: { x: 0, y: 0, w: 10, h: 10 } }], badDensity)).toThrow(RangeError);
+    }
+    for (const badSide of [0, -10, 4, Number.NaN]) {
+      expect(() => planPage([{ bounds: { x: 0, y: 0, w: 10, h: 10 } }], 1, badSide)).toThrow(RangeError);
+    }
+    for (const badBounds of [
+      { x: Number.NaN, y: 0, w: 10, h: 10 },
+      { x: 0, y: 0, w: -1, h: 10 },
+      { x: 0, y: 0, w: 10, h: -5 },
+    ]) {
+      expect(() => planPage([{ bounds: badBounds }], 1)).toThrow(RangeError);
+    }
+
+    const disjoint = planPage([{ bounds: { x: 500, y: 500, w: 100, h: 100 }, outline: [[0, 0], [10, 0], [10, 10], [0, 10]] }], 1);
+    expect(disjoint.height).toBeGreaterThan(0);
+    expect(disjoint.pieces[0][0].h).toBeGreaterThanOrEqual(2);
+
+    const overflow = Array.from({ length: 100_000 }, () => ({ bounds: { x: 0, y: 0, w: 1, h: 1 } }));
+    expect(() => planPage(overflow, 1)).toThrow(RangeError);
+  });
+
+  it('repacks the base room cleanly inside a 2048 px hardware limit with zero overlaps', () => {
+    const extents = scenePictures(floorLayout(8), 'day').map(({ parts, cuts, outline }): Extent => {
+      const root = new Container();
+      for (const part of parts) root.addChild(part());
+      const { x, y, width, height } = root.getLocalBounds();
+      root.destroy({ children: true, context: true });
+      return { bounds: { x, y, w: width, h: height }, cuts, outline };
+    });
+    const plan = planPage(extents, 1, 2048);
+    expect(plan.width).toBeLessThanOrEqual(2048);
+    expect(plan.height).toBeLessThanOrEqual(2048);
+    const taken = plan.pieces.flat().map((p) => ({ x0: p.x - BORDER, y0: p.y - BORDER, x1: p.x + p.w + BORDER, y1: p.y + p.h + BORDER }));
+    taken.forEach((a, i) => {
+      expect(a.x0).toBeGreaterThanOrEqual(0);
+      expect(a.y0).toBeGreaterThanOrEqual(0);
+      expect(a.x1).toBeLessThanOrEqual(plan.width);
+      expect(a.y1).toBeLessThanOrEqual(plan.height);
+      for (const b of taken.slice(i + 1)) expect(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1).toBe(false);
+    });
+  });
 });
 
 describe('the page of a real office', () => {
@@ -122,11 +170,11 @@ describe('the page of a real office', () => {
     });
   });
 
-  it('is sharp in the 1440 × 900 window at every zoom on a screen of density 2, and never above 48 MB', () => {
+  it('is sharp in the 1440 × 900 window at every zoom on a screen of density 2, and never above 40 MB', () => {
     // There the stage is 934 px wide and the room is drawn at 0.794 px per world px.
     const window = new Camera();
     window.fitToViewport(floorBounds(18, 13), 934, 624);
-    const limits = [23, 32, 42, 48];
+    const limits = [23, 32, 40, 40];
     offices.forEach((office, i) => {
       const plan = planPage(extents(office), 2);
       expect(megabytes(plan)).toBeLessThanOrEqual(limits[Math.floor(i / 2)]);

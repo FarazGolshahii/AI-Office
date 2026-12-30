@@ -2,7 +2,7 @@
 // When the room is baked and when it is not (plan P3.3: "rebuilt only when layout or theme
 // changes"; "rebuilds cleanly on theme toggle, wing expansion, and WebGL context restore").
 
-import { Graphics, Sprite } from 'pixi.js';
+import { Graphics, Sprite, type GraphicsContext } from 'pixi.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyLayout } from '../../data/state';
 import type { FloorLayout } from '../../protocol';
@@ -137,6 +137,84 @@ describe('the room', () => {
     expect(scene.builds).toBe(2);
     // The page and its half-size copy, and nothing of the older ones.
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+  });
+
+  it('does not redundantly rebake when density changes inside the clamped [1.75..2.0] range', () => {
+    const { scene, renderer } = open(floorLayout(8), 'day', 2);
+    const before = scene.builds;
+    for (const d of [1.95, 1.85, 1.76]) {
+      expect(scene.setScene(floorLayout(8), 'day', d)).toBe(false);
+      expect(scene.pending).toBe(false);
+      settle(scene, renderer);
+    }
+    expect(scene.builds).toBe(before);
+  });
+
+  it('bakes nothing and frees in-flight resources when reverted before step() runs', () => {
+    const { scene, renderer } = open();
+    const before = page(scene);
+    scene.setScene(floorLayout(8), 'night', 1);
+    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    expect(renderer.used.targets.filter((t) => !t.destroyed).length).toBeGreaterThan(2);
+    scene.setScene(floorLayout(8), 'day', 1);
+    expect(scene.pending).toBe(false);
+    // Freed immediately without waiting for another step().
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+    expect([scene.builds, page(scene)]).toEqual([1, before]);
+  });
+
+  it('drops in-flight resources on contextLost()', () => {
+    const { scene, renderer } = open();
+    scene.setScene(floorLayout(8), 'night', 1);
+    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    expect(renderer.used.targets.filter((t) => !t.destroyed).length).toBeGreaterThan(2);
+    scene.contextLost();
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+  });
+
+  it('destroys every GraphicsContext across 15 rebuilds and on destroy()', () => {
+    const renderer = new RecordingRenderer();
+    const origRender = renderer.render.bind(renderer);
+    const bakeContexts = new Set<GraphicsContext>();
+    renderer.render = (opts) => {
+      const walk = (node: { children: readonly unknown[] }) => {
+        if (node instanceof Graphics) bakeContexts.add(node.context);
+        for (const child of node.children) walk(child as { children: readonly unknown[] });
+      };
+      walk(opts.container);
+      origRender(opts);
+    };
+    const scene = new StaticScene();
+    const rackContexts = new Set<GraphicsContext>();
+    const collectRacks = () => {
+      for (const s of scene.standing) {
+        const walk = (node: { children: readonly unknown[] }) => {
+          if (node instanceof Graphics) rackContexts.add(node.context);
+          for (const child of node.children) walk(child as { children: readonly unknown[] });
+        };
+        walk(s.node);
+      }
+    };
+    scene.setScene(floorLayout(8), 'day', 1);
+    settle(scene, renderer);
+    collectRacks();
+    const boardContext = (scene.back.children[scene.back.children.length - 1] as Graphics).context;
+    expect([...bakeContexts].filter((c) => !c.destroyed)).toHaveLength(0);
+
+    for (let i = 0; i < 15; i++) {
+      scene.setScene(floorLayout(i % 2 ? 16 : 8), i % 2 ? 'night' : 'day', 1);
+      settle(scene, renderer);
+      collectRacks();
+    }
+    expect([...bakeContexts].filter((c) => !c.destroyed)).toHaveLength(0);
+    // Only the 2 live racks x 2 Graphics (steady + blinking) remain alive.
+    expect([...rackContexts].filter((c) => !c.destroyed)).toHaveLength(4);
+    expect(boardContext.destroyed).toBe(false);
+
+    scene.destroy();
+    expect([...bakeContexts].filter((c) => !c.destroyed)).toHaveLength(0);
+    expect([...rackContexts].filter((c) => !c.destroyed)).toHaveLength(0);
+    expect(boardContext.destroyed).toBe(true);
   });
 
   it('bakes nothing when the last wish is what is there already', () => {

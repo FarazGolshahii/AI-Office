@@ -4,8 +4,9 @@
 // each piece is drawn through one small tile, and nothing but the finished page is kept.
 
 import { Container, Matrix, Rectangle, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js';
+import { SCALE_MAX } from '../camera';
 import type { Bounds, Outline } from '../projection';
-import { BORDER, planPage, type Extent } from './pagePlan';
+import { BORDER, effectiveDensity, planPage, SIDE, type Extent } from './pagePlan';
 
 /** How much of a frame a bake may take, in ms. */
 export const BAKE_MS = 6;
@@ -32,13 +33,34 @@ export interface Baked {
 const CLEAR = [0, 0, 0, 0] as [number, number, number, number];
 const target = (width: number, height: number, antialias = false) => RenderTexture.create({ width, height, antialias });
 
+type StepYield = 'pause' | undefined;
+
+interface GlLimitsLike {
+  readonly MAX_TEXTURE_SIZE: number;
+  readonly MAX_RENDERBUFFER_SIZE: number;
+  getParameter?(pname: number): unknown;
+}
+
+/** Reads the effective texture/renderbuffer edge limit from the renderer's GL context, capped at `SIDE`. */
+function maxPageSide(renderer: Renderer): number {
+  const withGl = renderer as unknown as { gl?: GlLimitsLike; context?: { gl?: GlLimitsLike } };
+  const gl = withGl.gl ?? withGl.context?.gl;
+  if (!gl || typeof gl.getParameter !== 'function') return SIDE;
+  const getParameter = gl.getParameter;
+  const param = (pname: number): number => {
+    const value = Number(getParameter.call(gl, pname));
+    return Number.isFinite(value) && value > 0 ? value : SIDE;
+  };
+  return Math.min(param(gl.MAX_TEXTURE_SIZE), param(gl.MAX_RENDERBUFFER_SIZE), SIDE);
+}
+
 /** A bake under way. Call `step` in every frame until it is done, then take the pictures. */
 export class Bake {
   /** The pieces of every picture, from left to right. Filled in once the bake is done. */
   readonly baked = new Map<string, readonly Baked[]>();
   /** Px per world px of the full size. */
   scale = 0;
-  private readonly work: Generator<void, void>;
+  private readonly work: Generator<StepYield, void>;
   /** What is only needed while baking. */
   private readonly containers = new Set<Container>();
   private readonly buffers = new Set<Texture>();
@@ -57,7 +79,9 @@ export class Bake {
   step(budget: number): boolean {
     const start = performance.now();
     do {
-      if (this.work.next().done) return true;
+      const next = this.work.next();
+      if (next.done) return true;
+      if (next.value === 'pause') return false;
     } while (performance.now() - start < budget);
     return false;
   }
@@ -77,7 +101,11 @@ export class Bake {
     this.pages.length = 0;
   }
 
-  private *run(): Generator<void, void> {
+  private *run(): Generator<StepYield, void> {
+    if (this.pictures.length === 0) {
+      this.scale = SCALE_MAX * effectiveDensity(this.density);
+      return;
+    }
     // The very first draw compiles the graphics program, and PixiJS triangulates a drawing when it
     // is first drawn. That takes longest, so each part goes into a single px first, in its own step.
     const probe = this.root();
@@ -98,15 +126,17 @@ export class Bake {
     }
     yield;
 
-    const { scale, width, height, pieces } = planPage(extents, this.density);
+    const { scale, width, height, pieces } = planPage(extents, this.density, maxPageSide(this.renderer));
+    yield 'pause';
     const full = this.page(width, height);
     const all = pieces.flat();
     const tile = this.buffer(Math.max(...all.map((p) => p.w)) + 2 * BORDER, Math.max(...all.map((p) => p.h)) + 2 * BORDER, true);
     const stamp = this.root();
     const print = stamp.addChild(new Sprite());
     print.blendMode = 'none';
-    yield;
+    yield 'pause';
 
+    let first = true;
     for (let i = 0; i < roots.length; i++) {
       for (const { left, top, w, h, x, y } of pieces[i]) {
         const transform = new Matrix(scale, 0, 0, scale, BORDER - left, BORDER - top);
@@ -114,11 +144,21 @@ export class Bake {
         const cut = new Texture({ source: tile.source, frame: new Rectangle(0, 0, w + 2 * BORDER, h + 2 * BORDER) });
         print.texture = cut;
         print.position.set(x - BORDER, y - BORDER);
-        this.renderer.render({ container: stamp, target: full, clear: false });
+        this.renderer.render({ container: stamp, target: full, clear: first, clearColor: first ? CLEAR : undefined });
         cut.destroy();
-        yield;
+        if (first) {
+          first = false;
+          yield 'pause';
+        } else {
+          yield;
+        }
       }
     }
+
+    // Free the multisampled staging tile before allocating the half-size page to cut peak VRAM.
+    this.buffers.delete(tile);
+    tile.destroy(true);
+    yield 'pause';
 
     const half = this.page(width / 2, height / 2);
     print.texture = full;
@@ -158,7 +198,7 @@ export class Bake {
   }
 
   private tidy(): void {
-    for (const root of this.containers) root.destroy({ children: true });
+    for (const root of this.containers) root.destroy({ children: true, context: true });
     this.containers.clear();
     for (const buffer of this.buffers) buffer.destroy(true);
     this.buffers.clear();

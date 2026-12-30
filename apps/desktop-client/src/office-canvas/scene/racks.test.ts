@@ -46,6 +46,17 @@ describe('the lights of the racks', () => {
     expect(by).toEqual([[1, [parseColor(LED_IDLE).hex]], [0.3, [parseColor(LED_BUSY).hex]]]);
   });
 
+  it('clamps brightness into [0, 1] and defaults non-finite values to 1', () => {
+    const rack = new RackLeds(0, 0.3, 0.3);
+    rack.setRunners(1);
+    rack.setBrightness(Number.NaN);
+    expect(rack.node.children[1].alpha).toBe(1);
+    rack.setBrightness(-5);
+    expect(rack.node.children[1].alpha).toBe(0);
+    rack.setBrightness(4);
+    expect(rack.node.children[1].alpha).toBe(1);
+  });
+
   it('are drawn again only when their rack starts or stops working', () => {
     const rack = new RackLeds(0, 0.3, 0.3);
     rack.setRunners(1);

@@ -22,23 +22,30 @@ export function columnSpan(board: Pick<Furniture, 'y' | 'h'>, column: number): P
   return [end - width + 0.06, end - 0.06];
 }
 
+function clampCount(value: unknown): number {
+  const n = Number(value);
+  if (n === Infinity) return CARDS_MAX;
+  return Number.isFinite(n) ? Math.min(CARDS_MAX, Math.max(0, Math.floor(n))) : 0;
+}
+
 export class BoardWall {
   readonly node: Graphics = drawing();
   private shown = '';
 
   /** Puts up the cards. Costs nothing when they already hang there. Without a board there are none. */
-  show(board: Furniture | undefined, counts: BoardCounts, C: Readonly<FloorPalette>): void {
-    const cards = BOARD_COLUMNS.map(({ key }) => Math.min(CARDS_MAX, counts[key]));
+  show(board: Furniture | undefined, counts: BoardCounts, C: Readonly<FloorPalette>): boolean {
+    const cards = BOARD_COLUMNS.map(({ key }) => clampCount(counts[key]));
     const wanted = JSON.stringify([board, cards, C.cards]);
-    if (wanted === this.shown) return;
+    if (wanted === this.shown) return false;
     this.shown = wanted;
     this.node.clear();
-    if (!board) return;
+    if (!board) return true;
     cards.forEach((count, i) => {
       if (count === 0) return;
       const [from, to] = columnSpan(board, i);
       const tops = Array.from({ length: count }, (_, n) => BOARD_Z[1] - 16 - n * 13);
       fill(this.node, tops.map((top) => wallAlongY(board.x + 0.04, from + 0.03, to - from - 0.06, top - 9, top)), C.cards[i]);
     });
+    return true;
   }
 }

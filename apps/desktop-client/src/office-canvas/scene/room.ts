@@ -127,7 +127,9 @@ function roomPicture(layout: FloorLayout, C: Palette, night: boolean): ScenePict
   };
 
   // The slab lies below the walls: together they are as high as a box of both.
-  const outline = boxOutline(-0.3, -0.3, w + 0.3, h + 0.3, SLAB + WALL, -SLAB);
+  // Include window sunlight patches (extending +1.5 tiles past each window's right edge) so `reach` never clips them.
+  const maxRight = windows.reduce((right, win) => Math.max(right, win.x + win.w + 1.5), w);
+  const outline = boxOutline(-0.3, -0.3, maxRight + 0.3, h + 0.3, SLAB + WALL, -SLAB);
   return { id: 'room', stands: [], outline, parts: [part(ground), part(walls), ...windows.map((f) => part(view(f))), ...of('SPRINT_BOARD').map((f) => part(board(f)))] };
 }
 
