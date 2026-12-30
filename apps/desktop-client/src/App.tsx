@@ -17,10 +17,25 @@ const Settings = lazy(() => import('./screens/settings/Settings'));
 const Delivered = lazy(() => import('./screens/delivered/Delivered'));
 
 // Dev-only screens: the design-system gallery and the Phase 0 spike probes.
-const Foundations = lazy(() => import('./screens/dev/Foundations').then((m) => ({ default: m.Foundations })));
-const DsGallery = lazy(() => import('./screens/dev/DsGallery'));
-const PixiProbe = lazy(() => import('./screens/dev/PixiProbe'));
-const TransportProbe = lazy(() => import('./screens/dev/TransportProbe'));
+// Hoisted behind a plain-JS DEV check so Vite/Rolldown tree-shakes them out of production builds.
+const renderDevRoutes = import.meta.env.DEV
+  ? (() => {
+      const Foundations = lazy(() => import('./screens/dev/Foundations').then((m) => ({ default: m.Foundations })));
+      const DsGallery = lazy(() => import('./screens/dev/DsGallery'));
+      const FloorLab = lazy(() => import('./screens/dev/FloorLab'));
+      const PixiProbe = lazy(() => import('./screens/dev/PixiProbe'));
+      const TransportProbe = lazy(() => import('./screens/dev/TransportProbe'));
+      return () => (
+        <>
+          <Route path="/__ds" component={DsGallery} />
+          <Route path="/__ds/foundations" component={Foundations} />
+          <Route path="/__ds/floor" component={FloorLab} />
+          <Route path="/dev/pixi" component={PixiProbe} />
+          <Route path="/dev/transport" component={TransportProbe} />
+        </>
+      );
+    })()
+  : null;
 
 export default function App() {
   return (
@@ -37,14 +52,7 @@ export default function App() {
       <Route path="/costs" component={Costs} />
       <Route path="/settings" component={Settings} />
       <Route path="/projects/:id/delivered" component={Delivered} />
-      {import.meta.env.DEV ? (
-        <>
-          <Route path="/__ds" component={DsGallery} />
-          <Route path="/__ds/foundations" component={Foundations} />
-          <Route path="/dev/pixi" component={PixiProbe} />
-          <Route path="/dev/transport" component={TransportProbe} />
-        </>
-      ) : null}
+      {renderDevRoutes?.()}
       <Route path="*" component={() => <Navigate href="/" />} />
     </HashRouter>
   );

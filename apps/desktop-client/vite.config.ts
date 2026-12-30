@@ -77,8 +77,8 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri`, and what the browser suites write in `e2e`
+      ignored: ["**/src-tauri/**", "**/e2e/**"],
     },
   },
 }));
