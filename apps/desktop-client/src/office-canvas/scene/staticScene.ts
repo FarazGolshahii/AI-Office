@@ -9,8 +9,10 @@ import { getFloorPalette, type FloorMode } from '../palette';
 import { depthKey } from '../projection';
 import { Bake, type Baked } from './bake';
 import { BoardWall } from './boardWall';
+import type { SoftShape } from './glows';
+import { effectiveDensity } from './pagePlan';
 import { RackLeds } from './racks';
-import { roomKey, scenePictures, slabShadow, type ScenePicture } from './room';
+import { roomKey, scenePictures, slabShadow, slabShadowKey, slabShadowShape, type ScenePicture } from './room';
 
 /** Something in the room people can walk around. */
 export interface Standing {
@@ -52,26 +54,48 @@ export class StaticScene {
   private racks: RackLeds[] = [];
   private counts: BoardCounts | null = null;
   private runners = 0;
+  private shadowMask: { key: string; shape: SoftShape } | null = null;
+  /** Delays starting a replacement bake by one frame so theme restyles don't stack on top of it. */
+  private deferred = false;
 
-  /** What to show from now on. Costs nothing when it looks the same as before. */
-  setScene(layout: FloorLayout, mode: FloorMode, density: number): void {
-    this.wanted = { layout, mode, density, key: `${this.contexts} ${density} ${roomKey(layout, mode)}` };
+  /** What to show from now on. Returns true if the desired scene changed. */
+  setScene(layout: FloorLayout, mode: FloorMode, density: number): boolean {
+    const effDensity = effectiveDensity(density);
+    const key = `${this.contexts} ${effDensity} ${roomKey(layout, mode)}`;
+    const changed = this.wanted?.key !== key;
+    this.wanted = { layout, mode, density: effDensity, key };
+    // The newest wish wins: discard any stale in-flight bake immediately even without calling `step`.
+    if (this.coming && this.coming.scene.key !== key) this.giveUp();
+    if (changed) this.deferred = false;
+    return changed;
+  }
+
+  /** The graphics context is gone: drop dead textures and pending staging buffers so nothing floats in space. */
+  contextLost(): void {
+    this.giveUp();
+    this.clear();
+    this.deferred = false;
   }
 
   /** The graphics context was lost and is back: whatever was baked is blank now. */
   contextRestored(): void {
     this.contexts++;
+    this.giveUp();
+    this.clear();
+    this.deferred = false;
     if (this.wanted) this.setScene(this.wanted.layout, this.wanted.mode, this.wanted.density);
   }
 
-  setBoard(counts: BoardCounts): void {
+  setBoard(counts: BoardCounts): boolean {
     this.counts = counts;
-    this.hangCards();
+    return this.hangCards();
   }
 
-  setRunners(busy: number): void {
+  setRunners(busy: number): boolean {
     this.runners = busy;
-    for (const rack of this.racks) rack.setRunners(busy);
+    let changed = false;
+    for (const rack of this.racks) if (rack.setRunners(busy)) changed = true;
+    return changed;
   }
 
   /** Whether any light blinks. */
@@ -104,19 +128,34 @@ export class StaticScene {
     }
     if (!this.wanted || !this.pending) return;
     if (!this.coming) {
+      if (this.shown !== null && !this.deferred) {
+        this.deferred = true;
+        return;
+      }
       const { layout, mode, density } = this.wanted;
       const pictures = scenePictures(layout, mode);
-      this.coming = { scene: this.wanted, pictures, shadow: slabShadow(layout, mode), bake: new Bake(renderer, pictures, density) };
-    } else if (this.coming.bake.step(budget)) {
-      this.show(this.coming);
+      const maskKey = slabShadowKey(layout);
+      if (this.shadowMask?.key !== maskKey) {
+        this.shadowMask = { key: maskKey, shape: slabShadowShape(layout) };
+      }
+      const shadow = slabShadow(layout, mode, this.shadowMask.shape);
+      this.coming = { scene: this.wanted, pictures, shadow, bake: new Bake(renderer, pictures, density) };
+    } else {
+      try {
+        if (this.coming.bake.step(budget)) this.show(this.coming);
+      } catch (error) {
+        this.giveUp();
+        throw error;
+      }
     }
   }
 
   destroy(): void {
     this.giveUp();
     this.wanted = null;
+    this.shadowMask = null;
     this.clear();
-    this.board.node.destroy();
+    this.board.node.destroy({ context: true });
     this.back.destroy();
   }
 
@@ -125,6 +164,7 @@ export class StaticScene {
     this.clear();
     this.shown = build;
     this.coming = null;
+    this.deferred = false;
     this.builds++;
     const { layout } = build.scene;
     this.back.addChild(build.shadow, ...this.sprites('room'), this.board.node);
@@ -159,10 +199,10 @@ export class StaticScene {
     return this.shown !== null && this.scale * 2 <= this.shown.bake.scale;
   }
 
-  private hangCards(): void {
-    if (!this.shown || !this.counts) return;
+  private hangCards(): boolean {
+    if (!this.shown || !this.counts) return false;
     const { layout, mode } = this.shown.scene;
-    this.board.show(layout.furniture.find((f) => f.kind === 'SPRINT_BOARD'), this.counts, getFloorPalette(mode));
+    return this.board.show(layout.furniture.find((f) => f.kind === 'SPRINT_BOARD'), this.counts, getFloorPalette(mode));
   }
 
   private giveUp(): void {
@@ -174,7 +214,7 @@ export class StaticScene {
   private clear(): void {
     this.back.removeChild(this.board.node);
     for (const child of this.back.removeChildren()) child.destroy();
-    for (const { node } of this.standing) node.destroy({ children: true });
+    for (const { node } of this.standing) node.destroy({ children: true, context: true });
     this.standing = [];
     this.racks = [];
     this.pieces = [];

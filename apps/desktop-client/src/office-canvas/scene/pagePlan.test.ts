@@ -8,7 +8,7 @@ import { Camera, SCALE_MAX, ZOOM_MAX } from '../camera';
 import { drawnLayout, floorLayout } from '../fixtures';
 import { boxOutline, contains, floorBounds } from '../projection';
 import { random } from '../testing';
-import { BORDER, planPage, type Extent, type PagePlan } from './pagePlan';
+import { BORDER, effectiveDensity, planPage, type Extent, type PagePlan } from './pagePlan';
 import { scenePictures } from './room';
 
 /** A page with its copy at half size, in MB. */
@@ -122,16 +122,60 @@ describe('the page of a real office', () => {
     });
   });
 
-  it('is sharp in the 1440 × 900 window at every zoom on a screen of density 2, and never above 48 MB', () => {
+  it('is sharp in the 1440 × 900 window at every zoom on a screen of density 2, and never above 42 MB', () => {
     // There the stage is 934 px wide and the room is drawn at 0.794 px per world px.
     const window = new Camera();
     window.fitToViewport(floorBounds(18, 13), 934, 624);
-    const limits = [23, 32, 42, 48];
+    const limits = [23, 32, 42, 42];
     offices.forEach((office, i) => {
       const plan = planPage(extents(office), 2);
       expect(megabytes(plan)).toBeLessThanOrEqual(limits[Math.floor(i / 2)]);
       if (office.people <= 24) expect(plan.scale).toBeGreaterThanOrEqual(window.base * ZOOM_MAX * 2);
     });
+  });
+
+  it('validates effectiveDensity and hostile inputs without hanging', () => {
+    expect(effectiveDensity(1)).toBe(1);
+    expect(effectiveDensity(1.5)).toBe(1.5);
+    expect(effectiveDensity(2)).toBe(1.75);
+    expect(effectiveDensity(3)).toBe(1.75);
+    for (const bad of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => effectiveDensity(bad)).toThrow(RangeError);
+      expect(() => planPage([{ bounds: { x: 0, y: 0, w: 100, h: 100 } }], bad)).toThrow(RangeError);
+    }
+    expect(planPage([], 1)).toMatchObject({ width: 2, height: 2, pieces: [] });
+    expect(() => planPage([{ bounds: { x: 0, y: 0, w: Number.NaN, h: 10 } }], 1)).toThrow(RangeError);
+    expect(() => planPage([{ bounds: { x: 0, y: 0, w: -5, h: 10 } }], 1)).toThrow(RangeError);
+    expect(() => planPage([{ bounds: { x: 0, y: 0, w: 10, h: 10 } }], 1, 4)).toThrow(RangeError);
+
+    // Unsorted / out-of-bounds cuts are clamped & sorted cleanly.
+    const badCuts = planPage([{ bounds: { x: 100, y: 50, w: 100, h: 50 }, cuts: [180, 120, -50, 500, Number.NaN] }], 1);
+    expect(badCuts.pieces[0].length).toBe(3);
+    badCuts.pieces[0].slice(1).forEach((p, i) => expect(p.left).toBe(badCuts.pieces[0][i].left + badCuts.pieces[0][i].w));
+
+    // Disjoint outline falls back to full bounds height instead of NaN.
+    const disjoint = planPage([{ bounds: { x: 0, y: 0, w: 100, h: 50 }, outline: [[500, 500], [600, 500], [600, 600]] }], 1);
+    expect(disjoint.pieces[0].every((p) => Number.isFinite(p.top) && p.h >= 2)).toBe(true);
+
+    // Un-packable overflow throws RangeError instead of looping forever.
+    const tooMany = Array.from({ length: 100_000 }, (_, i) => ({ bounds: { x: i * 10, y: 0, w: 10, h: 10 } }));
+    expect(() => planPage(tooMany, 1)).toThrow(RangeError);
+  });
+
+  it('packs 0–3 wings cleanly within maxSide = 2048 with zero overlaps', () => {
+    for (const people of [8, 16, 24, 32]) {
+      const plan = planPage(extents({ people, mode: 'day' }), 1, 2048);
+      expect(plan.width).toBeLessThanOrEqual(2048);
+      expect(plan.height).toBeLessThanOrEqual(2048);
+      const taken = plan.pieces.flat().map((p) => ({ x0: p.x - BORDER, y0: p.y - BORDER, x1: p.x + p.w + BORDER, y1: p.y + p.h + BORDER }));
+      taken.forEach((a, i) => {
+        expect(a.x0).toBeGreaterThanOrEqual(0);
+        expect(a.y0).toBeGreaterThanOrEqual(0);
+        expect(a.x1).toBeLessThanOrEqual(plan.width);
+        expect(a.y1).toBeLessThanOrEqual(plan.height);
+        for (const b of taken.slice(i + 1)) expect(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1).toBe(false);
+      });
+    }
   });
 
   it('holds everything there is, also in the drawing’s own room', () => {

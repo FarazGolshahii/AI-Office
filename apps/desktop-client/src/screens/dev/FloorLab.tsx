@@ -56,10 +56,16 @@ export default function FloorLab() {
   const [plan, setPlan] = createSignal<'office' | 'drawing'>('office');
   const [board, setBoard] = createSignal<Board>('Working');
   const [builds, setBuilds] = createSignal(1);
+  const [moving, setMoving] = createSignal(false);
 
   const pick = (next: Theme) => {
     setTheme(next);
     applyTheme(next);
+  };
+  const toggleMoving = () => {
+    const next = !moving();
+    setMoving(next);
+    floor()?.setAnimating(next);
   };
 
   onMount(async () => {
@@ -70,6 +76,7 @@ export default function FloorLab() {
       onFrame: ({ builds, pending }) => Object.assign(stage.dataset, { builds, pending }),
     });
     setState(view.state);
+    view.setAnimating(moving());
     setFloor(view);
   });
   createEffect(() =>
@@ -105,6 +112,14 @@ export default function FloorLab() {
           <Choice label="Floor plan" options={PLANS} value={plan()} onPick={setPlan} />
           <Choice label="Board" options={(Object.keys(BOARDS) as Board[]).map((b) => [b, b] as const)} value={board()} onPick={setBoard} />
           <Choice label="Builds running" options={BUILDS} value={builds()} onPick={setBuilds} />
+          <div class="floor-lab__choice">
+            <span aria-hidden="true">Motion</span>
+            <div class="dsg-theme" role="group" aria-label="Motion">
+              <button type="button" aria-pressed={moving()} onClick={toggleMoving}>
+                Keep drawing
+              </button>
+            </div>
+          </div>
           <div class="floor-lab__choice">
             <span aria-hidden="true">Zoom</span>
             <div class="dsg-theme" role="group" aria-label="Zoom">

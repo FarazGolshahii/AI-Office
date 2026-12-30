@@ -60,7 +60,10 @@ function install(): void {
     if (gl instanceof WebGL2RenderingContext && !contexts.has(gl)) {
       const objs = new Set<object>();
       contexts.set(gl, objs);
-      rawAddEventListener.call(gl.canvas, 'webglcontextlost', () => objs.clear());
+      rawAddEventListener.call(gl.canvas, 'webglcontextlost', () => {
+        objs.clear();
+        for (const [handle, entry] of sizes) if (entry.gl === gl) sizes.delete(handle);
+      });
     } else if (
       typeof WebGLRenderingContext !== 'undefined' &&
       gl instanceof WebGLRenderingContext &&
@@ -116,13 +119,30 @@ function install(): void {
       return call();
     });
   }
+  /** Byte count for `bufferData` / `bufferSubData` across 3-, 4-, and 5-arg WebGL2 overloads. */
+  const bufferByteCount = (srcData: unknown, srcOffset?: unknown, length?: unknown): number => {
+    if (srcData instanceof ArrayBuffer) return srcData.byteLength;
+    if (ArrayBuffer.isView(srcData)) {
+      const bpe =
+        'BYTES_PER_ELEMENT' in srcData && typeof (srcData as { BYTES_PER_ELEMENT: unknown }).BYTES_PER_ELEMENT === 'number'
+          ? (srcData as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT
+          : 1;
+      if (srcOffset === undefined) return srcData.byteLength;
+      const off = Number(srcOffset);
+      if (!Number.isFinite(off) || off < 0) return 0;
+      const remaining = Math.max(0, srcData.byteLength - off * bpe);
+      if (length === undefined || Number(length) === 0) return remaining;
+      const len = Number(length);
+      return Number.isFinite(len) && len > 0 ? Math.min(remaining, len * bpe) : 0;
+    }
+    return 0;
+  };
   wrap(GL, 'bufferData', (_, args, call) => {
-    if (ArrayBuffer.isView(args[1])) uploads += args[1].byteLength;
+    uploads += bufferByteCount(args[1], args[3], args[4]);
     return call();
   });
   wrap(GL, 'bufferSubData', (_, args, call) => {
-    // (target, where to, data, first element, elements)
-    uploads += (args[4] as number) * (args[2] as Uint8Array).BYTES_PER_ELEMENT;
+    uploads += bufferByteCount(args[2], args[3], args[4]);
     return call();
   });
   for (const name of ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced']) {

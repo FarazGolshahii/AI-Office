@@ -6,10 +6,11 @@ import { describe, expect, it } from 'vitest';
 import type { BoardColumn } from '../../design/status';
 import { drawnLayout } from '../fixtures';
 import { getFloorPalette, opaqueOn, parseColor, type FloorMode } from '../palette';
+import { contains, project } from '../projection';
 import { artboardParts, artboardTables } from '../testing';
 import { BoardWall } from './boardWall';
 import { RackLeds } from './racks';
-import { scenePictures, slabShadow } from './room';
+import { roomKey, scenePictures, slabShadow } from './room';
 import { difference, drawnBy, paintedBy } from './testing';
 
 const MODES: readonly FloorMode[] = ['day', 'night'];
@@ -70,5 +71,12 @@ describe.each(MODES)('the room by %s', (mode) => {
       ours.push(...drawnBy(leds.node));
     }
     expect(difference(ours, paintedBy(parts.objs[i].sh))).toEqual({ extra: [], missing: [] });
+  });
+
+  it('includes Window 4 sunlight patch inside the room outline and hashes furniture order-independently', () => {
+    const room = scenePictures(layout, mode).find((p) => p.id === 'room')!;
+    expect(contains(room.outline!, ...project(14.4 + 2.6 + 1.5, 2.7))).toBe(true);
+    const reversed = { ...layout, furniture: [...layout.furniture].reverse(), zones: [...layout.zones].reverse() };
+    expect(roomKey(reversed, mode)).toBe(roomKey(layout, mode));
   });
 });

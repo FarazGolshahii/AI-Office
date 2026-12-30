@@ -4,6 +4,7 @@
 
 import { Container, type Sprite } from 'pixi.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { emptyLayout } from '../data/state';
 import { floorLayout } from './fixtures';
 import { createFloor, type FloorOptions, type FloorView } from './floor';
 import type { FloorModel } from './floorModel';
@@ -39,7 +40,10 @@ class FakeRenderer implements OfficeRenderer {
     this.wanted = true;
   }
 
-  setAnimating(): void {}
+  animating = false;
+  setAnimating(on: boolean): void {
+    this.animating = on;
+  }
 
   dispose(): void {
     if (this.state === 'starting') this.settle('disposed');
@@ -103,10 +107,48 @@ describe('the floor', () => {
     expect(frames).toBeGreaterThan(1);
     expect(frames).toBeLessThan(300);
     expect([floor.builds, floor.pending, renderer.wanted]).toEqual([1, false, false]);
-    // The same office again: one frame, and nothing is built.
+    // The same office again: nothing changed, so no extra frame is requested.
     floor.update(model());
-    expect(renderer.run()).toBe(1);
+    expect(renderer.wanted).toBe(false);
+    expect(renderer.run()).toBe(0);
     expect(floor.builds).toBe(1);
+  });
+
+  it('handles emptyLayout() without crashing and expands cleanly to floorLayout(8)', async () => {
+    const floor = await open();
+    floor.update(model({ layout: emptyLayout() }));
+    expect(renderer.run()).toBeGreaterThan(0);
+    expect(floor.builds).toBe(1);
+    expect(standing().children).toHaveLength(0);
+    floor.update(model({ layout: floorLayout(8) }));
+    renderer.run();
+    expect(floor.builds).toBe(2);
+    expect(standing().children.length).toBeGreaterThan(0);
+  });
+
+  it('delegates setAnimating and guards ready callback if disposed before microtask', async () => {
+    const states: RendererState[] = [];
+    const floor = createFloor({} as HTMLElement, { onState: (state) => states.push(state) });
+    floor.setAnimating(true);
+    expect(renderer.animating).toBe(true);
+    renderer.settle('ready');
+    floor.dispose();
+    await renderer.ready;
+    expect(states).toEqual([]);
+  });
+
+  it('cleans up scene on contextLost and onFailed', async () => {
+    const states: RendererState[] = [];
+    const floor = await open({ onState: (state) => states.push(state) });
+    floor.update(model());
+    renderer.run();
+    renderer.state = 'lost';
+    renderer.options.onContextLost?.();
+    expect(standing().children).toHaveLength(0);
+    renderer.state = 'failed';
+    renderer.options.onFailed?.(new Error('fatal'));
+    expect(renderer.recording.used.targets.filter((t) => !t.destroyed)).toEqual([]);
+    expect(states).toEqual(['ready', 'lost', 'failed']);
   });
 
   it('takes a model before the renderer has started', async () => {

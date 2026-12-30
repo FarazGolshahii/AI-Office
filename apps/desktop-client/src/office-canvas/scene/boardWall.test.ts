@@ -49,14 +49,26 @@ describe('the sprint board on the wall', () => {
 
   it('is drawn again only when it looks different', () => {
     const wall = new BoardWall();
-    wall.show(board, { ...NONE, done: 6 }, DAY_PALETTE);
+    expect(wall.show(board, { ...NONE, done: 6 }, DAY_PALETTE)).toBe(true);
     const drawn = wall.node.context.instructions[0];
-    wall.show({ ...board }, { ...NONE, done: 9 }, DAY_PALETTE);
+    expect(wall.show({ ...board }, { ...NONE, done: 9 }, DAY_PALETTE)).toBe(false);
     expect(wall.node.context.instructions[0]).toBe(drawn);
-    wall.show(board, { ...NONE, done: 4 }, DAY_PALETTE);
+    expect(wall.show(board, { ...NONE, done: 4 }, DAY_PALETTE)).toBe(true);
     expect(cards(wall)[5]).toBe(4);
-    wall.show(board, { ...NONE, done: 4 }, NIGHT_PALETTE);
+    expect(wall.show(board, { ...NONE, done: 4 }, NIGHT_PALETTE)).toBe(true);
     expect(cards(wall, NIGHT_PALETTE.cards)[5]).toBe(4);
+  });
+
+  it('clamps hostile counts (negative, NaN, Infinity, floats, missing keys) with zero empty fills', () => {
+    const wall = new BoardWall();
+    expect(wall.show(board, { backlog: -5, ready: Number.NaN, in_progress: Number.NEGATIVE_INFINITY, in_review: Number.POSITIVE_INFINITY, blocked: 2.7, done: 99999 }, DAY_PALETTE)).toBe(true);
+    expect(cards(wall)).toEqual([0, 0, 0, 5, 2, 5]);
+    expect(wall.node.context.instructions).toHaveLength(3);
+    // Fractional changes within the same integer floor do not redraw.
+    expect(wall.show(board, { backlog: -5, ready: Number.NaN, in_progress: Number.NEGATIVE_INFINITY, in_review: Number.POSITIVE_INFINITY, blocked: 2.8, done: 99999 }, DAY_PALETTE)).toBe(false);
+    // Missing keys produce 0 instructions.
+    expect(wall.show(board, {} as unknown as BoardCounts, DAY_PALETTE)).toBe(true);
+    expect(wall.node.context.instructions).toHaveLength(0);
   });
 
   it('has no cards in an office without a board', () => {

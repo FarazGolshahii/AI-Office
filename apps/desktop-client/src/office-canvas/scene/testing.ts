@@ -131,7 +131,7 @@ export class RecordingRenderer {
     this.onDraw();
     const { width, height, source } = options.target;
     const { children } = options.container;
-    this.draws.push({ ...options, children: children.length, at: [children[0].x, children[0].y], width, height, antialias: source.antialias });
+    this.draws.push({ ...options, children: children.length, at: [children[0]?.x ?? 0, children[0]?.y ?? 0], width, height, antialias: source.antialias });
   }
 
   /** Everything it has ever drawn into or drawn, without repeats. */

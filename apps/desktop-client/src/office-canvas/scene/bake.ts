@@ -4,11 +4,30 @@
 // each piece is drawn through one small tile, and nothing but the finished page is kept.
 
 import { Container, Matrix, Rectangle, RenderTexture, Sprite, Texture, type Renderer } from 'pixi.js';
+import { SCALE_MAX } from '../camera';
 import type { Bounds, Outline } from '../projection';
-import { BORDER, planPage, type Extent } from './pagePlan';
+import { BORDER, effectiveDensity, planPage, SIDE, type Extent } from './pagePlan';
 
 /** How much of a frame a bake may take, in ms. */
 export const BAKE_MS = 6;
+
+interface GlLimitsLike {
+  readonly MAX_TEXTURE_SIZE?: number;
+  readonly MAX_RENDERBUFFER_SIZE?: number;
+  getParameter?(pname: number): unknown;
+}
+
+/** Reads the renderer's texture/renderbuffer size limit, capped at `SIDE` with safe fallback. */
+function maxTextureSide(renderer: Renderer): number {
+  const gl = (renderer as unknown as { context?: { gl?: GlLimitsLike } }).context?.gl;
+  if (!gl || typeof gl.getParameter !== 'function') return SIDE;
+  const param = (pname: number | undefined): number => {
+    if (pname === undefined) return SIDE;
+    const value = Number(gl.getParameter!(pname));
+    return Number.isFinite(value) && value > 0 ? value : SIDE;
+  };
+  return Math.min(param(gl.MAX_TEXTURE_SIZE), param(gl.MAX_RENDERBUFFER_SIZE), SIDE);
+}
 
 export interface Picture {
   readonly id: string;
@@ -58,9 +77,15 @@ export class Bake {
     const start = performance.now();
     do {
       if (this.work.next().done) return true;
+      if (!this.primed) {
+        this.primed = true;
+        return false;
+      }
     } while (performance.now() - start < budget);
     return false;
   }
+
+  private primed = false;
 
   /** Gives up everything: a bake that is no longer wanted, or pictures nobody shows any more. */
   destroy(): void {
@@ -78,6 +103,11 @@ export class Bake {
   }
 
   private *run(): Generator<void, void> {
+    if (this.pictures.length === 0) {
+      this.scale = SCALE_MAX * effectiveDensity(this.density);
+      this.tidy();
+      return;
+    }
     // The very first draw compiles the graphics program, and PixiJS triangulates a drawing when it
     // is first drawn. That takes longest, so each part goes into a single px first, in its own step.
     const probe = this.root();
@@ -98,11 +128,20 @@ export class Bake {
     }
     yield;
 
-    const { scale, width, height, pieces } = planPage(extents, this.density);
+    const maxSide = maxTextureSide(this.renderer);
+    const { scale, width, height, pieces } = planPage(extents, this.density, maxSide);
+    yield;
+
     const full = this.page(width, height);
-    const all = pieces.flat();
-    const tile = this.buffer(Math.max(...all.map((p) => p.w)) + 2 * BORDER, Math.max(...all.map((p) => p.h)) + 2 * BORDER, true);
     const stamp = this.root();
+    // Explicitly clear the atlas page once before stamping pieces with `clear: false`.
+    this.renderer.render({ container: stamp, target: full, clear: true, clearColor: CLEAR });
+    yield;
+
+    const all = pieces.flat();
+    const tileW = Math.min(maxSide, Math.max(...all.map((p) => p.w)) + 2 * BORDER);
+    const tileH = Math.min(maxSide, Math.max(...all.map((p) => p.h)) + 2 * BORDER);
+    const tile = this.buffer(tileW, tileH, true);
     const print = stamp.addChild(new Sprite());
     print.blendMode = 'none';
     yield;
@@ -119,6 +158,10 @@ export class Bake {
         yield;
       }
     }
+
+    // Free the multisampled staging tile before allocating the half-size page to lower peak VRAM.
+    this.buffers.delete(tile);
+    tile.destroy(true);
 
     const half = this.page(width / 2, height / 2);
     print.texture = full;
@@ -158,7 +201,7 @@ export class Bake {
   }
 
   private tidy(): void {
-    for (const root of this.containers) root.destroy({ children: true });
+    for (const root of this.containers) root.destroy({ children: true, context: true });
     this.containers.clear();
     for (const buffer of this.buffers) buffer.destroy(true);
     this.buffers.clear();

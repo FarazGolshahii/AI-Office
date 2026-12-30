@@ -2,7 +2,7 @@
 // The bake of plan P3.3: short steps, everything on one page, and nothing left behind, whenever it
 // ends. What it looks like is checked in a browser, in e2e/ds/floor.spec.ts.
 
-import { Container, type Graphics } from 'pixi.js';
+import { Graphics, type Texture } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bake, type Picture } from './bake';
 import { drawing, fill } from './isoBox';
@@ -31,6 +31,14 @@ function finish(bake: Bake): number {
 afterEach(() => vi.restoreAllMocks());
 
 describe('a bake', () => {
+  it('isolates the very first shader-compile dot draw into its own slice even with a large budget', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    expect(bake.step(1000)).toBe(false);
+    expect(renderer.draws).toHaveLength(1);
+    expect([renderer.draws[0].children, renderer.draws[0].width, renderer.draws[0].height]).toEqual([1, 1, 1]);
+  });
+
   it('prepares every part in a step of its own before it draws the first piece', () => {
     const renderer = new RecordingRenderer();
     const bake = new Bake(renderer.pixi, PICTURES, 1);
@@ -48,10 +56,14 @@ describe('a bake', () => {
     const renderer = new RecordingRenderer();
     renderer.onDraw = () => (clock += 2.5);
     const bake = new Bake(renderer.pixi, PICTURES, 1);
+    // First step is always isolated to prime the shader.
     bake.step(6);
-    expect(renderer.draws).toHaveLength(3);
-    bake.step(0);
+    expect(renderer.draws).toHaveLength(1);
+    // Subsequent steps honor the 6 ms budget (3 × 2.5 ms crosses 6 ms).
+    bake.step(6);
     expect(renderer.draws).toHaveLength(4);
+    bake.step(0);
+    expect(renderer.draws).toHaveLength(5);
   });
 
   it('puts every picture on one page, at full size and at half, and knows where it belongs', () => {
@@ -78,13 +90,28 @@ describe('a bake', () => {
     glass.slice(1).forEach(({ bounds }, i) => expect(bounds.x).toBeCloseTo(glass[i].bounds.x + glass[i].bounds.w, 9));
   });
 
-  it('draws each piece into the tile with its border, then prints it in its place on the page', () => {
+  it('clears the full page once, draws each piece into the tile with its border, frees tile before half, and prints it', () => {
     const renderer = new RecordingRenderer();
     const bake = new Bake(renderer.pixi, PICTURES, 1);
+    const tileDestroyedBeforeHalf: boolean[] = [];
+    const seenTiles = new Set<Texture>();
+    const origRender = renderer.render.bind(renderer);
+    let fullSource: unknown = null;
+    renderer.render = (options) => {
+      if (options.target.source?.antialias) seenTiles.add(options.target);
+      if (options.target.source !== fullSource && options.clear === true && options.target.width > 1 && !options.target.source.antialias) {
+        if (!fullSource) fullSource = options.target.source;
+        else tileDestroyedBeforeHalf.push(seenTiles.size > 0 && [...seenTiles].every((t) => t.destroyed));
+      }
+      origRender(options);
+    };
     finish(bake);
     const pieces = [...bake.baked.values()].flat();
-    // After the parts: two draws for each piece, and one for the copy at half size.
-    const work = renderer.draws.slice(5);
+    // After the 5 probe draws: 1 clear of full, 2 draws for each piece, and 1 for the half-size copy.
+    const fullClear = renderer.draws[5];
+    expect([fullClear.children, fullClear.clear, fullClear.target.source]).toEqual([0, true, pieces[0].full.source]);
+    expect(tileDestroyedBeforeHalf).toEqual([true]);
+    const work = renderer.draws.slice(6);
     expect(work).toHaveLength(2 * pieces.length + 1);
     pieces.forEach(({ bounds, full }, i) => {
       const [draw, print] = [work[2 * i], work[2 * i + 1]];
@@ -99,32 +126,94 @@ describe('a bake', () => {
     });
   });
 
-  it('keeps nothing but the page and its copy', () => {
+  it('destroys every GraphicsContext and keeps nothing but the page and its copy', () => {
     const renderer = new RecordingRenderer();
-    const bake = new Bake(renderer.pixi, PICTURES, 1);
+    const contexts: Graphics['context'][] = [];
+    const pictures = PICTURES.map((p) => ({
+      ...p,
+      parts: p.parts.map((part) => () => {
+        const g = part() as Graphics;
+        contexts.push(g.context);
+        return g;
+      }),
+    }));
+    const bake = new Bake(renderer.pixi, pictures, 1);
     finish(bake);
     const { targets, containers } = renderer.used;
     const kept = targets.filter((t) => !t.destroyed);
     expect(kept.map((t) => t.source)).toEqual([bake.baked.get('wall')![0].full.source, bake.baked.get('wall')![0].half.source]);
     expect(containers.every((c) => c.destroyed)).toBe(true);
+    expect(contexts).toHaveLength(5);
+    expect(contexts.every((c) => c.destroyed)).toBe(true);
     bake.destroy();
     expect(kept.every((t) => t.destroyed)).toBe(true);
     expect(bake.baked.size).toBe(0);
   });
 
-  it('can be given up after any step, and then leaves nothing', () => {
+  it('handles empty pictures without allocating textures', () => {
+    const renderer = new RecordingRenderer();
+    const bake = new Bake(renderer.pixi, [], 1);
+    expect(bake.step(0)).toBe(true);
+    expect(renderer.draws).toHaveLength(0);
+    expect(renderer.used.targets).toEqual([]);
+    expect(bake.baked.size).toBe(0);
+    expect(bake.scale).toBeGreaterThan(0);
+    bake.destroy();
+  });
+
+  it('respects mocked GL MAX_TEXTURE_SIZE and falls back safely on invalid values', () => {
+    const makeRenderer = (limit: unknown) => {
+      const r = new RecordingRenderer();
+      Object.assign(r, {
+        context: {
+          gl: {
+            MAX_TEXTURE_SIZE: 0x0d33,
+            MAX_RENDERBUFFER_SIZE: 0x84e8,
+            getParameter: () => limit,
+          },
+        },
+      });
+      return r;
+    };
+    const r2048 = makeRenderer(2048);
+    const bake2048 = new Bake(r2048.pixi, [{ id: 'big', parts: [box(0, 0, 2400, 1200)] }], 2);
+    finish(bake2048);
+    const page2048 = bake2048.baked.get('big')![0].full.source;
+    expect(Math.max(page2048.width, page2048.height)).toBeLessThanOrEqual(2048);
+    bake2048.destroy();
+
+    for (const bad of [-1, 0, null, Number.NaN]) {
+      const rBad = makeRenderer(bad);
+      const bakeBad = new Bake(rBad.pixi, PICTURES, 1);
+      finish(bakeBad);
+      expect(bakeBad.baked.get('wall')![0].full.source.width).toBeGreaterThan(0);
+      bakeBad.destroy();
+    }
+  });
+
+  it('can be given up after any step, and then leaves nothing including GraphicsContexts', () => {
     const steps = finish(new Bake(new RecordingRenderer().pixi, PICTURES, 1));
     expect(steps).toBeGreaterThan(8);
     for (let n = 0; n <= steps; n++) {
       const renderer = new RecordingRenderer();
-      const made: Container[] = [];
-      const pictures = PICTURES.map((p) => ({ ...p, parts: p.parts.map((part) => () => made[made.push(part()) - 1]) }));
+      const made: Graphics[] = [];
+      const contexts: Graphics['context'][] = [];
+      const pictures = PICTURES.map((p) => ({
+        ...p,
+        parts: p.parts.map((part) => () => {
+          const g = part() as Graphics;
+          made.push(g);
+          contexts.push(g.context);
+          return g;
+        }),
+      }));
       const bake = new Bake(renderer.pixi, pictures, 1);
       for (let i = 0; i < n; i++) bake.step(0);
       bake.destroy();
       bake.destroy();
       expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
       expect([...renderer.used.containers, ...made].filter((c) => !c.destroyed)).toEqual([]);
+      expect(contexts.filter((ctx) => !ctx.destroyed)).toEqual([]);
       // Nothing more is drawn, even if somebody still asks.
       const drawn = renderer.draws.length;
       bake.step(0);
@@ -134,8 +223,19 @@ describe('a bake', () => {
 
   it('frees what it made when the graphics card refuses to draw', () => {
     const renderer = new RecordingRenderer();
-    const bake = new Bake(renderer.pixi, PICTURES, 1);
-    for (let i = 0; i < 7; i++) bake.step(0);
+    const contexts: Graphics['context'][] = [];
+    const pictures = PICTURES.map((p) => ({
+      ...p,
+      parts: p.parts.map((part) => () => {
+        const g = part() as Graphics;
+        contexts.push(g.context);
+        return g;
+      }),
+    }));
+    const bake = new Bake(renderer.pixi, pictures, 1);
+    while (renderer.draws.length < 6) bake.step(0);
+    // Advance past the non-drawing `tile` allocation yield, then fail on the piece draw.
+    bake.step(0);
     renderer.onDraw = () => {
       throw new Error('no memory');
     };
@@ -143,5 +243,6 @@ describe('a bake', () => {
     bake.destroy();
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toEqual([]);
     expect(renderer.used.containers.filter((c) => !c.destroyed)).toEqual([]);
+    expect(contexts.filter((c) => !c.destroyed)).toEqual([]);
   });
 });

@@ -48,10 +48,28 @@ describe('the lights of the racks', () => {
 
   it('are drawn again only when their rack starts or stops working', () => {
     const rack = new RackLeds(0, 0.3, 0.3);
-    rack.setRunners(1);
+    expect(rack.setRunners(1)).toBe(true);
     const drawn = () => (rack.node.children as Graphics[]).map((g) => g.context.instructions[0]);
     const before = drawn();
-    rack.setRunners(2);
+    expect(rack.setRunners(2)).toBe(false);
     drawn().forEach((instruction, i) => expect(instruction).toBe(before[i]));
+  });
+
+  it('normalizes hostile runner counts and clamps brightness to [0, 1]', () => {
+    const rack = new RackLeds(0, 0.3, 0.3);
+    for (const idle of [0, -5, Number.NaN, Number.NEGATIVE_INFINITY, 0.5]) {
+      rack.setRunners(idle);
+      expect(rack.blinks, String(idle)).toBe(false);
+    }
+    for (const busy of [1, 1.9, 99999, Number.POSITIVE_INFINITY]) {
+      rack.setRunners(busy);
+      expect(rack.blinks, String(busy)).toBe(true);
+    }
+    rack.setBrightness(-5);
+    expect(rack.node.children[1].alpha).toBe(0);
+    rack.setBrightness(5);
+    expect(rack.node.children[1].alpha).toBe(1);
+    rack.setBrightness(Number.NaN);
+    expect(rack.node.children[1].alpha).toBe(1);
   });
 });

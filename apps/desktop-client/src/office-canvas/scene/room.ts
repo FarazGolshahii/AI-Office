@@ -9,8 +9,8 @@ import { boxOutline, project, rectOutline, ROOM_H, ROOM_W, SLAB, WALL, type Pt }
 import type { Picture } from './bake';
 import { BOARD_Z, columnSpan } from './boardWall';
 import { chairBack, chairSeat, deskGear, deskGlow, deskLines, deskScreen, deskTable, SEAT } from './desks';
-import { blur, ellipse, gradient, softSprite } from './glows';
-import { drawing, fill, isoBox, isoDisc, lines, outlined, pill, wallAlongX, wallAlongY } from './isoBox';
+import { blur, ellipse, gradient, softSprite, type SoftShape } from './glows';
+import { drawing, fill, isoBox, isoDisc, lines, outlined, oval, pill, wallAlongX, wallAlongY } from './isoBox';
 import { RACK } from './racks';
 
 type Palette = Readonly<FloorPalette>;
@@ -49,9 +49,28 @@ const LEAVES: readonly (readonly [number, number, number, number, 'leaf' | 'leaf
   [7, -34, 9, 12, 'leaf'],
   [0, -8, 11, 8, 'leaf2'],
 ];
-const LAMP_LIGHT = '#F2C45A';
 const YOUR_SCREEN = '#5F7CF0';
 const GLASS_H = 118;
+
+/** Convex hull via Andrew's monotone chain, so room sunlight patches stay strictly inside `outline`. */
+function convexHull(points: readonly Pt[]): Pt[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: Pt[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Pt[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
 
 /** The room is never smaller than the base room. */
 const roomSize = (layout: FloorLayout) => ({ w: Math.max(layout.tiles_w, ROOM_W), h: Math.max(layout.tiles_h, ROOM_H) });
@@ -126,8 +145,14 @@ function roomPicture(layout: FloorLayout, C: Palette, night: boolean): ScenePict
     isoBox(g, { x: f.x, y: f.y + 0.5, w: 0.14, d: f.h - 1, h: 2, z: z0 - 7 }, C.cap, C.capL, C.capR);
   };
 
-  // The slab lies below the walls: together they are as high as a box of both.
-  const outline = boxOutline(-0.3, -0.3, w + 0.3, h + 0.3, SLAB + WALL, -SLAB);
+  // The slab lies below the walls; extend the hull with each window's sunlight patch corners (sub-pixel pad for half-open `contains`).
+  const hullPoints: Pt[] = [...boxOutline(-0.3, -0.3, w + 0.3, h + 0.3, SLAB + WALL, -SLAB)];
+  for (const { x, w: width } of windows) {
+    for (const [px, py] of [project(x + 0.3, 0.15), project(x + width + 0.3, 0.15), project(x + width + 1.5, 2.7), project(x + 1.5, 2.7)]) {
+      hullPoints.push([px, py], [px + 0.01, py + 0.01]);
+    }
+  }
+  const outline = convexHull(hullPoints);
   return { id: 'room', stands: [], outline, parts: [part(ground), part(walls), ...windows.map((f) => part(view(f))), ...of('SPRINT_BOARD').map((f) => part(board(f)))] };
 }
 
@@ -193,7 +218,7 @@ const FURNITURE: Partial<Record<FurnitureKind, (f: Furniture, C: Palette, night:
       pill(g, px - 1.2, py - 92, 2.4, 92, 1, C.lampPole);
       fill(g, [[[px - 12, py - 88], [px + 12, py - 88], [px + 8, py - 104], [px - 8, py - 104]]], C.lampShade);
     };
-    const light = () => softSprite(blur(ellipse([px, py - 70], [34, 26]), 9), LAMP_LIGHT, 0.22);
+    const light = () => softSprite(blur(ellipse([px, py - 70], [34, 26]), 9), C.lit, 0.22);
     return [{ id: f.id, stands: [{ x: f.x, y: f.y, w: f.w, d: f.h }], parts: night ? [part(draw), light] : [part(draw)] }];
   },
 
@@ -202,7 +227,7 @@ const FURNITURE: Partial<Record<FurnitureKind, (f: Furniture, C: Palette, night:
     const draw = (g: Graphics) => {
       isoBox(g, { x: x - 0.22, y: y - 0.22, w: 0.44, d: 0.44, h: 20 }, C.potT, C.pot, C.potR);
       const [px, py] = project(x, y, 20);
-      for (const [dx, dy, rx, ry, leaf] of LEAVES) g.ellipse(px + dx, py + dy, rx, ry).fill(C[leaf]);
+      for (const [dx, dy, rx, ry, leaf] of LEAVES) oval(g, [px + dx, py + dy], [rx, ry], C[leaf]);
     };
     return [{ id: f.id, stands: [{ x: f.x, y: f.y, w: f.w, d: f.h }], parts: [part(draw)] }];
   },
@@ -255,14 +280,29 @@ export function scenePictures(layout: FloorLayout, mode: FloorMode): ScenePictur
 /** Floor plans with the same key look the same. Desks and chairs are not in it: a hire builds nothing. */
 export function roomKey(layout: FloorLayout, mode: FloorMode): string {
   const { w, h } = roomSize(layout);
-  const furniture = layout.furniture.filter((f) => f.kind in FURNITURE || f.kind === 'WINDOW' || f.kind === 'SPRINT_BOARD');
-  const zones = layout.zones.filter((z) => z.kind === 'CEO_OFFICE');
+  const byOrder = (a: { id: string; x: number; y: number }, b: { id: string; x: number; y: number }) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : a.x - b.x || a.y - b.y;
+  const furniture = layout.furniture
+    .filter((f) => f.kind in FURNITURE || f.kind === 'WINDOW' || f.kind === 'SPRINT_BOARD')
+    .sort(byOrder);
+  const zones = layout.zones.filter((z) => z.kind === 'CEO_OFFICE').sort(byOrder);
   return JSON.stringify([mode, w, h, ...[...furniture, ...zones].map((f) => [f.id, f.kind, f.x, f.y, f.w, f.h])]);
 }
 
-/** The shadow the slab throws on the ground. */
-export function slabShadow(layout: FloorLayout, mode: FloorMode): Sprite {
+/** Cache key for the blurred slab shadow shape (depends only on room dimensions). */
+export function slabShadowKey(layout: FloorLayout): string {
   const { w, h } = roomSize(layout);
-  return softSprite(blur(rectOutline(0.3, 0.8, w + 0.2, h - 0.2, -34), 16), getFloorPalette(mode).shadow);
+  return `${w}x${h}`;
+}
+
+/** Pre-blurred slab shadow coverage mask for a room of this size. */
+export function slabShadowShape(layout: FloorLayout): SoftShape {
+  const { w, h } = roomSize(layout);
+  return blur(rectOutline(0.3, 0.8, w + 0.2, h - 0.2, -34), 16);
+}
+
+/** The shadow the slab throws on the ground. */
+export function slabShadow(layout: FloorLayout, mode: FloorMode, shape?: SoftShape): Sprite {
+  return softSprite(shape ?? slabShadowShape(layout), getFloorPalette(mode).shadow);
 }
 

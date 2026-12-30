@@ -14,15 +14,24 @@ import { project } from '../projection';
 import { StaticScene } from './staticScene';
 import { drawnBy, RecordingRenderer } from './testing';
 
-/** Every shadow and glow that was made. */
+/** Every shadow and glow that was made, and blur calls counted. */
 const soft: Sprite[] = [];
+let blurCalls = 0;
 vi.mock('./glows', async (original) => {
   const glows = await original<typeof import('./glows')>();
-  return { ...glows, softSprite: (...args: Parameters<typeof glows.softSprite>) => soft[soft.push(glows.softSprite(...args)) - 1] };
+  return {
+    ...glows,
+    blur: (...args: Parameters<typeof glows.blur>) => {
+      blurCalls++;
+      return glows.blur(...args);
+    },
+    softSprite: (...args: Parameters<typeof glows.softSprite>) => soft[soft.push(glows.softSprite(...args)) - 1],
+  };
 });
 
 beforeEach(() => {
   soft.length = 0;
+  blurCalls = 0;
 });
 
 const COUNTS: BoardCounts = { backlog: 4, ready: 2, in_progress: 2, in_review: 2, blocked: 1, done: 6 };
@@ -139,16 +148,86 @@ describe('the room', () => {
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
   });
 
-  it('bakes nothing when the last wish is what is there already', () => {
+  it('bakes nothing when the last wish is what is there already, and frees stale coming immediately', () => {
     const { scene, renderer } = open();
     const before = page(scene);
     scene.setScene(floorLayout(8), 'night', 1);
-    for (let i = 0; i < 30; i++) scene.step(renderer.pixi, 0);
+    for (let i = 0; i < 25; i++) scene.step(renderer.pixi, 0);
+    expect(renderer.used.targets.filter((t) => !t.destroyed).length).toBeGreaterThan(2);
+    // Revert WITHOUT calling step(): coming must be freed immediately.
     scene.setScene(floorLayout(8), 'day', 1);
     expect(scene.pending).toBe(false);
-    scene.step(renderer.pixi, 0);
     expect([scene.builds, page(scene)]).toEqual([1, before]);
     expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+  });
+
+  it('ignores clamped DPR changes within [1.75, 2.0] and reuses the slab shadow mask on theme toggle', () => {
+    const { scene, renderer } = open(floorLayout(8), 'day', 2);
+    const blursAfterFirst = blurCalls;
+    for (const dpr of [1.95, 1.85, 1.76, 1.75]) {
+      expect(scene.setScene(floorLayout(8), 'day', dpr)).toBe(false);
+      expect(scene.pending).toBe(false);
+    }
+    expect(scene.builds).toBe(1);
+    scene.setScene(floorLayout(8), 'night', 2);
+    settle(scene, renderer);
+    expect(scene.builds).toBe(2);
+    // Only the night lamp glow blur runs; the slab shadow mask is reused without blurring again.
+    expect(blurCalls - blursAfterFirst).toBe(2); // deskGlow + lampGlow, no 16-px slab blur
+  });
+
+  it('hides live board cards and rack LEDs on contextLost and frees coming if a bake step throws', () => {
+    const { scene, renderer } = open();
+    scene.setBoard(COUNTS);
+    scene.setRunners(1);
+    expect(cards(scene)).toBe(16);
+    expect(scene.blinks).toBe(true);
+    scene.contextLost();
+    expect(scene.back.children).toEqual([]);
+    expect(scene.standing).toEqual([]);
+    expect(scene.blinks).toBe(false);
+    scene.contextRestored();
+    settle(scene, renderer);
+    expect(scene.builds).toBe(2);
+    expect(cards(scene)).toBe(16);
+    expect(scene.blinks).toBe(true);
+
+    // Throwing bake step cleans up `coming`.
+    scene.setScene(floorLayout(8), 'night', 1);
+    scene.step(renderer.pixi, 0); // defer frame
+    scene.step(renderer.pixi, 0); // allocate coming
+    renderer.onDraw = () => {
+      throw new Error('gpu boom');
+    };
+    expect(() => scene.step(renderer.pixi, 0)).toThrow('gpu boom');
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+  });
+
+  it('destroys every GraphicsContext across 15 rebuilds and on destroy', () => {
+    const renderer = new RecordingRenderer();
+    const scene = new StaticScene();
+    const seen = new Set<Graphics['context']>();
+    const collect = (node: unknown) => {
+      if (node instanceof Graphics) seen.add(node.context);
+      if (node && typeof node === 'object' && 'children' in node && Array.isArray((node as { children: unknown[] }).children)) {
+        for (const c of (node as { children: unknown[] }).children) collect(c);
+      }
+    };
+    const staffs = [8, 16, 24, 32];
+    for (let i = 0; i < 15; i++) {
+      scene.setScene(floorLayout(staffs[i % staffs.length]), i % 2 ? 'night' : 'day', 1);
+      scene.setRunners(1);
+      scene.setBoard(COUNTS);
+      while (scene.pending) {
+        scene.step(renderer.pixi, 0);
+        for (const c of renderer.used.containers) collect(c);
+      }
+      collect(scene.back);
+      for (const s of scene.standing) collect(s.node);
+    }
+    scene.destroy();
+    expect(seen.size).toBeGreaterThan(200);
+    expect([...seen].filter((ctx) => !ctx.destroyed)).toEqual([]);
   });
 
   it('starts over when the graphics context is lost during a bake', () => {

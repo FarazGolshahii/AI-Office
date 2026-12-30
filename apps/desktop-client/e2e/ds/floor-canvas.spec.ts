@@ -15,7 +15,14 @@ test.use({ launchOptions: ANY_GRAPHICS });
 const ELSEWHERE = '/__ds/foundations';
 
 /** What a page keeps, without the counts that only ever grow. */
-const kept = ({ contexts, objects, memory, listeners, observers }: GpuCounts) => ({ contexts, objects, memory, listeners, observers });
+const kept = ({ contexts, webgl1Contexts, objects, memory, listeners, observers }: GpuCounts) => ({
+  contexts,
+  webgl1Contexts,
+  objects,
+  memory,
+  listeners,
+  observers,
+});
 
 /** How often the floor has built its room. */
 const builds = async (stage: Locator) => Number(await stage.getAttribute('data-builds'));
@@ -193,7 +200,7 @@ test('comes back as it was after the graphics context was lost', async ({ page }
   const beforeCounts = await counts();
   expect(beforeCounts.webgl1Contexts).toBe(0);
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 5; i++) {
     await context.evaluate((c) => c.loseContext());
     await expect(stage).toHaveAttribute('data-state', 'lost');
     const pausedDraws = (await counts()).draws;
@@ -205,9 +212,33 @@ test('comes back as it was after the graphics context was lost', async ({ page }
     expect((await stage.screenshot()).equals(before)).toBe(true);
     const afterRestore = (await counts()).draws;
     await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
-    expect((await counts()).objects).toBeLessThanOrEqual(beforeCounts.objects);
+    const now = await counts();
+    expect(now.objects).toBeLessThanOrEqual(beforeCounts.objects);
+    expect(now.memory).toBe(beforeCounts.memory);
   }
   await keepDrawing.click();
+});
+
+test('recovers cleanly when the graphics context is lost mid-bake', async ({ page }) => {
+  const counts = await countGpu(page);
+  const stage = await openFloor(page);
+  await choose(page, 'People', '32');
+  const cleanThreeWings = await counts();
+  await choose(page, 'People', '8');
+  const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
+  await page.getByRole('group', { name: 'People' }).getByRole('button', { name: '32', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-pending', 'true');
+  await context.evaluate((c) => c.loseContext());
+  await expect(stage).toHaveAttribute('data-state', 'lost');
+  const pausedDraws = (await counts()).draws;
+  await page.waitForTimeout(100);
+  expect((await counts()).draws).toBe(pausedDraws);
+  await context.evaluate((c) => c.restoreContext());
+  await settled(page);
+  const recovered = await counts();
+  expect(recovered.webgl1Contexts).toBe(0);
+  expect(recovered.objects).toBeLessThanOrEqual(cleanThreeWings.objects);
+  expect(recovered.memory).toBe(cleanThreeWings.memory);
 });
 
 test('gives everything back when the page is left, thirty times', async ({ page }) => {
