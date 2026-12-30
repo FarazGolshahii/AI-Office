@@ -1,6 +1,12 @@
 // CSS easing curves in JS, for the motion the canvas draws itself. The first two are the motion
 // tokens of `design/tokens.css` (plan §1.2), the third is Main's zoom.
 
+/** Motion duration tokens from `design/tokens.css` (plan §1.2), in ms. */
+export const MOTION_INSTANT = 80;
+export const MOTION_FAST = 140;
+export const MOTION_BASE = 220;
+export const MOTION_SLOW = 360;
+
 /** Maps progress in time (0 … 1) to progress in space (0 … 1). */
 export type Easing = (t: number) => number;
 
@@ -8,7 +14,7 @@ export type Easing = (t: number) => number;
 export function cubicBezier(x1: number, y1: number, x2: number, y2: number): Easing {
   const at = (a: number, b: number, s: number) => (((1 - 3 * b + 3 * a) * s + (3 * b - 6 * a)) * s + 3 * a) * s;
   return (t) => {
-    if (t <= 0) return 0;
+    if (!(t > 0)) return 0;
     if (t >= 1) return 1;
     // x(s) only ever rises, so halving always closes in; 32 halvings are far below a pixel.
     let lo = 0;

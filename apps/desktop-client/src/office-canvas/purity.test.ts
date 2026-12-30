@@ -23,6 +23,10 @@ describe('office-canvas layering', () => {
     expect(imports(read(file)).filter((from) => /^(solid-js|@solidjs)/.test(from))).toEqual([]);
   });
 
+  it.each(files)('%s never imports test-only helpers', (file) => {
+    expect(imports(read(file)).filter((from) => /(?:^|\/)testing(?:\.ts)?$/.test(from))).toEqual([]);
+  });
+
   it.each(PURE)('%s runs without a browser, a clock or PixiJS', (file) => {
     const source = read(file);
     expect(imports(source).filter((from) => !from.startsWith('.') || from.endsWith('.css') || from.endsWith('.tsx'))).toEqual([]);

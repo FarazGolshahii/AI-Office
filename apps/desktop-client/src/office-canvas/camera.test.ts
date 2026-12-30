@@ -73,6 +73,15 @@ describe('fitting', () => {
     expect(c.zoom).toBeCloseTo(0.576, 3);
     expect(c.toCssTransform()).not.toMatch(/NaN|Infinity/);
   });
+
+  it('leaves the view untouched when setFloor is called before the stage is measured', () => {
+    const c = new Camera();
+    expect(c.setFloor(WINGS[0])).toBe(false);
+    expect([c.version, c.x, c.y, c.zoom]).toEqual([0, 0, 0, 1]);
+    expect(c.resize(...STAGE)).toBe(true);
+    expect(c.zoom).toBeCloseTo(0.731, 3);
+    expect(inSight(c, WINGS[0], STAGE)).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+  });
 });
 
 describe('HUD steps', () => {
@@ -287,6 +296,94 @@ describe('the stage and the office change size', () => {
     const now = c.screenToWorld(400, 350);
     expect(now[0]).toBeCloseTo(middle[0], 6);
     expect(now[1]).toBeCloseTo(middle[1], 6);
+  });
+
+  it('keeps the floor in sight on every frame of an animated zoom across the clamp bend', () => {
+    const c = camera();
+    c.zoomTo(0.5, STAGE[0] / 2, STAGE[1] / 2, 0);
+    c.panBy(-1e5, 0);
+    expect(c.zoomTo(1.5, STAGE[0], STAGE[1] / 2, ZOOM_STEP_MS)).toBe(true);
+    c.tick(0);
+    for (let t = 0; t <= ZOOM_STEP_MS; t += 4) {
+      c.tick(t);
+      const [across, down] = inSight(c, ROOM, STAGE);
+      expect(Math.min(across, down)).toBeGreaterThanOrEqual(0.88 - 1e-9);
+    }
+    expect(c.moving).toBe(false);
+  });
+
+  it('snaps immediately on fit(0) mid-motion, cancels motion on wall-hit pan, and ignores zero-delta pan', () => {
+    const c = camera();
+    c.zoomTo(1.25, 200, 200, 0);
+    expect(c.fit(360)).toBe(true);
+    c.tick(0);
+    c.tick(60);
+    expect(c.moving).toBe(true);
+    expect(c.fit(0)).toBe(true);
+    expect([c.moving, c.zoom, c.fitted]).toEqual([false, 1, true]);
+
+    // Wall-hit pan cancels an in-flight animated zoom even when x does not move (returns false).
+    const c2 = camera();
+    c2.zoomTo(0.5, STAGE[0] / 2, STAGE[1] / 2, 0);
+    c2.panBy(-1e5, 0);
+    expect(c2.zoomTo(1.5, STAGE[0], STAGE[1] / 2, ZOOM_STEP_MS)).toBe(true);
+    c2.tick(0);
+    c2.tick(48); // pinned against the left clamp wall by within() in tick()
+    expect(c2.moving).toBe(true);
+    expect(c2.panBy(-5000, 0)).toBe(false);
+    expect([c2.moving, c2.fitted]).toEqual([false, false]);
+
+    // Dragging during fit(360) cancels motion and clears fitted state.
+    const c3 = camera();
+    c3.zoomTo(0.5, STAGE[0] / 2, STAGE[1] / 2, 0);
+    c3.panBy(-1e5, 0);
+    expect(c3.fit(360)).toBe(true);
+    c3.tick(0);
+    c3.tick(40);
+    expect(c3.fitted).toBe(true);
+    expect(c3.moving).toBe(true);
+    expect(c3.panBy(-5000, 0)).toBe(true);
+    expect([c3.moving, c3.fitted]).toEqual([false, false]);
+
+    // Dragging during step(-1, 240) also cancels motion and clears fitted state.
+    const c3b = camera();
+    c3b.step(1, 0);
+    expect(c3b.step(-1, ZOOM_STEP_MS)).toBe(true);
+    c3b.tick(0);
+    c3b.tick(40);
+    expect(c3b.moving).toBe(true);
+    expect(c3b.panBy(-5000, 0)).toBe(true);
+    expect([c3b.moving, c3b.fitted]).toEqual([false, false]);
+
+    // Zero-delta pointer noise must not cancel an active animation or flip fitted state.
+    const c4 = camera();
+    c4.zoomTo(1.25, 200, 200, 0);
+    expect(c4.fit(360)).toBe(true);
+    c4.tick(0);
+    c4.tick(40);
+    expect(c4.panBy(0, 0)).toBe(false);
+    expect([c4.moving, c4.fitted]).toEqual([true, true]);
+  });
+
+  it('rejects non-finite and non-positive inputs without poisoning state', () => {
+    const c = camera();
+    const { version } = c;
+    const before = c.toCssTransform();
+    expect(c.zoomTo(NaN)).toBe(false);
+    expect(c.zoomTo(Infinity)).toBe(false);
+    expect(c.zoomTo(1.2, NaN, 100)).toBe(false);
+    expect(c.zoomBy(0, 0, 0)).toBe(false);
+    expect(c.zoomBy(-1, 0, 0)).toBe(false);
+    expect(c.zoomBy(NaN, 0, 0)).toBe(false);
+    expect(c.panBy(NaN, 0)).toBe(false);
+    expect(c.panBy(0, Infinity)).toBe(false);
+    expect(c.reveal(NaN, 0, 0, 0)).toBe(false);
+    expect(c.reveal(0, 0, Infinity, 0)).toBe(false);
+    expect(wheelFactor({ deltaY: NaN, deltaMode: 0, ctrlKey: false })).toBe(1);
+    expect(wheelFactor({ deltaY: Infinity, deltaMode: 0, ctrlKey: false })).toBe(1);
+    expect(c.version).toBe(version);
+    expect(c.toCssTransform()).toBe(before);
+    expect(c.toCssTransform()).not.toMatch(/NaN|Infinity/);
   });
 
   it('drops a running move when the stage is resized: it ends at its goal in the new size', () => {

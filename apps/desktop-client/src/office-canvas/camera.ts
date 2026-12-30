@@ -129,6 +129,7 @@ export class Camera {
     const f = this.floor;
     if (f.x === bounds.x && f.y === bounds.y && f.w === bounds.w && f.h === bounds.h) return false;
     this.floor = bounds;
+    if (!(this.width > 0 && this.height > 0)) return false;
     if (this.fits) return this.fit(ms, EASE_STANDARD);
     const { zoom, x, y } = this.target;
     return this.go(this.within({ zoom: Math.max(zoom, this.minZoom), x, y }), ms, EASE_STANDARD);
@@ -139,8 +140,10 @@ export class Camera {
    * every frame of the way. False at the limit.
    */
   zoomTo(zoom: number, sx = this.width / 2, sy = this.height / 2, ms = 0): boolean {
+    if (!Number.isFinite(zoom) || !Number.isFinite(sx) || !Number.isFinite(sy)) return false;
     const to = clamp(zoom, this.minZoom, ZOOM_MAX);
-    if (to === this.target.zoom) return false;
+    const immediate = ms <= 0 || this.instant;
+    if (to === (immediate ? this.view.zoom : this.target.zoom)) return false;
     const { x, y } = this.view;
     const k = to / this.view.zoom;
     this.fits = false;
@@ -149,6 +152,7 @@ export class Camera {
 
   /** A wheel or pinch step about the cursor. False at the limit, where the page may scroll instead. */
   zoomBy(factor: number, sx: number, sy: number, ms = 0): boolean {
+    if (!Number.isFinite(factor) || factor <= 0) return false;
     return this.zoomTo(this.target.zoom * factor, sx, sy, ms);
   }
 
@@ -173,6 +177,11 @@ export class Camera {
 
   /** Drags the floor by CSS px. It cannot leave the stage. False when it did not move. */
   panBy(dx: number, dy: number): boolean {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false;
+    if (this.motion !== null) {
+      this.motion = null;
+      this.fits = false;
+    }
     const v = this.view;
     const to = this.within({ zoom: v.zoom, x: v.x + dx, y: v.y + dy });
     if (to.x === v.x && to.y === v.y) return false;
@@ -182,6 +191,7 @@ export class Camera {
 
   /** Moves as little as possible so a world point keeps this distance (CSS px) from the stage's edges. */
   reveal(wx: number, wy: number, marginX: number, marginY: number, ms = 0): boolean {
+    if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(marginX) || !Number.isFinite(marginY)) return false;
     const { zoom, x, y } = this.target;
     const s = this.base * zoom;
     const shift = (at: number, margin: number, stage: number) => {
@@ -207,7 +217,13 @@ export class Camera {
     }
     const k = m.ease(t);
     const mix = (a: number, b: number) => a + (b - a) * k;
-    this.show({ zoom: mix(m.from.zoom, m.to.zoom), x: mix(m.from.x, m.to.x), y: mix(m.from.y, m.to.y) });
+    this.show(
+      this.within({
+        zoom: mix(m.from.zoom, m.to.zoom),
+        x: mix(m.from.x, m.to.x),
+        y: mix(m.from.y, m.to.y),
+      }),
+    );
     return true;
   }
 
@@ -221,7 +237,11 @@ export class Camera {
 
   /**
    * The overlay's one transform. Its children sit at world × `base`, so a camera move costs a
-   * single style write however many there are.
+   * single style write however many there are. The overlay container must use
+   * `transform-origin: 0 0`. Below `zoom = 1` (e.g. a 3-wing floor fitted around `0.476`), P3.6
+   * overlay labels and interactive targets must counter-scale using `camera.zoom` (for example via
+   * a `--cam-zoom` CSS custom property) so text stays `>= 11px` (DS-Type) and targets stay
+   * `>= 24px` (WCAG 2.2 AA).
    */
   toCssTransform(): string {
     const { zoom, x, y } = this.view;
@@ -260,9 +280,13 @@ export class Camera {
   }
 
   private go(to: View, ms: number, ease: Easing): boolean {
-    const at = this.target;
-    if (to.zoom === at.zoom && to.x === at.x && to.y === at.y) return false;
-    if (ms > 0 && !this.instant) {
+    const immediate = ms <= 0 || this.instant;
+    const ref = immediate ? this.view : this.target;
+    if (to.zoom === ref.zoom && to.x === ref.x && to.y === ref.y) {
+      if (immediate && this.motion) this.motion = null;
+      return false;
+    }
+    if (!immediate) {
       this.motion = { from: this.view, to, ms, ease, start: null };
     } else {
       this.land(to);
@@ -283,6 +307,7 @@ export class Camera {
 
 /** How a wheel event zooms: about 16 % a notch. Trackpad pinches arrive as wheel events with ctrl held, in small steps. */
 export function wheelFactor(e: { deltaY: number; deltaMode: number; ctrlKey: boolean }): number {
+  if (!Number.isFinite(e.deltaY)) return 1;
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
   const limit = e.ctrlKey ? 25 : 200;
   return Math.exp(-clamp(e.deltaY * unit, -limit, limit) * (e.ctrlKey ? 0.01 : 0.0015));

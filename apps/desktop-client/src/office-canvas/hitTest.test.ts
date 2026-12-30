@@ -65,6 +65,15 @@ describe('hitTest', () => {
     expect(hitTest(behind, ...project(7, 4.4, 95))?.id).toBe('mia');
   });
 
+  it('breaks equal-k ties deterministically with the later target winning', () => {
+    const a = personTarget('agent-a', 5, 5, 'standing');
+    const b = personTarget('agent-b', 5, 5, 'standing');
+    const [wx, wy] = project(5, 5, 50);
+    expect(a.k).toBe(b.k);
+    expect(hitTest([a, b], wx, wy)?.id).toBe('agent-b');
+    expect(hitTest([b, a], wx, wy)?.id).toBe('agent-a');
+  });
+
   it('answers the same as the painter: the last outline drawn over a point', () => {
     const { targets } = office(3);
     const painted = [...targets].sort((a, b) => a.k - b.k);

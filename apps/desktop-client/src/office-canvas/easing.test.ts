@@ -2,7 +2,7 @@
 // Motion the canvas draws itself must feel like the CSS motion around it (plan §1.2).
 
 import { describe, expect, it } from 'vitest';
-import { cubicBezier, EASE_EXIT, EASE_STANDARD, EASE_ZOOM } from './easing';
+import { cubicBezier, EASE_EXIT, EASE_STANDARD, EASE_ZOOM, MOTION_BASE, MOTION_FAST, MOTION_INSTANT, MOTION_SLOW } from './easing';
 import { repoFile } from './testing';
 
 /** The first four numbers of the `cubic-bezier()` that follows `before` in a file. */
@@ -26,7 +26,7 @@ describe('cubicBezier', () => {
 
   it('starts at 0, ends at 1, never turns back and holds outside that time', () => {
     for (const ease of [EASE_STANDARD, EASE_EXIT, EASE_ZOOM]) {
-      expect([ease(0), ease(1), ease(-1), ease(7)]).toEqual([0, 1, 0, 1]);
+      expect([ease(0), ease(1), ease(-1), ease(7), ease(NaN)]).toEqual([0, 1, 0, 1, 0]);
       let last = 0;
       for (let t = 0; t <= 1; t += 0.001) {
         const v = ease(t);
@@ -34,6 +34,21 @@ describe('cubicBezier', () => {
         last = v;
       }
     }
+  });
+
+  it('exports the motion duration tokens from tokens.css', () => {
+    const tokens = repoFile('apps/desktop-client/src/design/tokens.css');
+    const ms = (name: string) => {
+      const m = new RegExp(`${name}:\\s*(\\d+)ms`).exec(tokens);
+      if (!m) throw new Error(`tokens.css has no ${name}`);
+      return Number(m[1]);
+    };
+    expect([MOTION_INSTANT, MOTION_FAST, MOTION_BASE, MOTION_SLOW]).toEqual([
+      ms('--motion-instant'),
+      ms('--motion-fast'),
+      ms('--motion-base'),
+      ms('--motion-slow'),
+    ]);
   });
 
   it('uses the curves of the motion tokens and of Main’s zoom', () => {

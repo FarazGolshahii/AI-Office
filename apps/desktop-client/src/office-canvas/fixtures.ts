@@ -126,6 +126,6 @@ export function floorLayoutFor(seated: Readonly<Record<string, string>>): FloorL
   return {
     ...l,
     desk_slots: l.desk_slots.map((s) => ({ ...s, agent_id: seated[s.id] ?? null })),
-    hotspots: l.hotspots.filter((h) => !taken.includes(h.id.replace(/^hire-/, ''))),
+    hotspots: l.hotspots.filter((h) => h.kind !== 'HIRE' || !taken.includes(h.id.slice(5))),
   };
 }
