@@ -8,16 +8,17 @@ on:
   issues:
     types: [opened]
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+permissions: {}
 
 jobs:
   label-pr:
     name: Auto-label & Size PR
     if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Apply area labels (.github/labeler.yml)
         uses: actions/labeler@v7
@@ -63,12 +64,17 @@ jobs:
 
   welcome:
     name: Welcome First-Time Contributor
+    if: github.event.action == 'opened'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/first-interaction@v3
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          issue-message: |
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: |
             Thanks for opening your first issue in **AI Office**!
 
             A few helpful links while a maintainer takes a look:
@@ -77,7 +83,7 @@ jobs:
             - **Roadmap:** [ROADMAP.md](https://github.com/FarazGolshahii/AI-Office/blob/main/ROADMAP.md)
 
             *(Security vulnerabilities should always be reported privately via [Security Advisories](https://github.com/FarazGolshahii/AI-Office/security/advisories/new), never in a public issue.)*
-          pr-message: |
+          pr_message: |
             Welcome, and thank you for opening your first pull request in **AI Office**!
 
             While CI runs, here's what happens next:
