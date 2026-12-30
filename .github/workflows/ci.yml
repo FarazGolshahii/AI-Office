@@ -12,7 +12,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Read-only token: no job writes to the repository.
 permissions:
@@ -23,8 +23,65 @@ env:
   WASI_SDK_VERSION: "34"
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "Non-PR event ($EVENT_NAME): running all suites."
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          diff_out="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          rust=false
+          web=false
+          count=0
+
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            count=$((count + 1))
+            case "$file" in
+              .github/workflows/*|design/*|crates/office-protocol/*|apps/desktop-client/src/protocol/*|apps/desktop-client/src/design/icons.ts)
+                rust=true
+                web=true
+                ;;
+              crates/*|wasm-tools/*|xtask/*|apps/desktop-client/src-tauri/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/*|deny.toml)
+                rust=true
+                ;;
+              apps/desktop-client/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml)
+                web=true
+                ;;
+            esac
+          done <<< "$diff_out"
+
+          echo "Changed files: $count (rust=$rust, web=$web)"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+
   rust:
     name: Rust (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -35,13 +92,41 @@ jobs:
             wasi_sdk_asset: x86_64-windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Exclude workspace and Cargo paths from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${{ github.workspace }}",
+            "$env:USERPROFILE\.cargo",
+            "$env:USERPROFILE\.rustup",
+            "$env:USERPROFILE\wasi-sdk",
+            "$env:RUNNER_TEMP"
+          )
+          if ($env:CARGO_HOME) { $paths += $env:CARGO_HOME }
+          try {
+            Add-MpPreference -ExclusionPath ($paths | Select-Object -Unique)
+          } catch {
+            Write-Warning "Could not configure Windows Defender exclusions: $_"
+          }
 
       - name: Install the pinned toolchain from rust-toolchain.toml
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
+          workspaces: |
+            . -> target
+            wasm-tools -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Agents' test commands (`node --test`) run in the engine and harness suites.
       - uses: actions/setup-node@v7
@@ -81,20 +166,24 @@ jobs:
         run: cargo fmt --manifest-path wasm-tools/Cargo.toml --all --check
 
       - name: Clippy (root workspace, warnings are errors)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Clippy (wasm-tools, warnings are errors)
-        run: cargo clippy --manifest-path wasm-tools/Cargo.toml --target wasm32-wasip2 -p tool-fs -p tool-git -p tool-ast -- -D warnings
+        run: cargo clippy --manifest-path wasm-tools/Cargo.toml --target wasm32-wasip2 -p tool-fs -p tool-git -p tool-ast --locked -- -D warnings
 
       # The sandbox, engine and harness tests load the precompiled tools from target/tools.
+      # Precompile locally on the runner CPU so Wasmtime .cwasm CPU features always match.
       - name: WASI tools (wasm32-wasip2, precompiled)
-        run: cargo xtask build-wasm
+        shell: bash
+        run: |
+          cargo build --workspace --bin xtask --locked
+          ./target/debug/xtask build-wasm
 
       # --no-fail-fast runs every suite, so a failing run reports all of its failures.
       - name: Test (core, security penetration, engine TC-*, wire TC-WIRE-*, harness)
         id: test
         shell: bash
-        run: cargo test --workspace --no-fail-fast 2>&1 | tee target/cargo-test.log
+        run: mkdir -p target && cargo test --workspace --no-fail-fast --locked 2>&1 | tee target/cargo-test.log
 
       # Each failing test and its panic message as an annotation on the run's summary page.
       - name: Report failing tests
@@ -112,26 +201,33 @@ jobs:
           awk '/panicked at/ { loc = $0; msg = ""; if ((getline nxt) > 0) msg = nxt; print loc " " msg }' "$log" | head -n 6 | annotate "Panic" || true
           grep -E "^error: |process didn't exit successfully" "$log" | head -n 3 | annotate "cargo" || true
 
+      - name: Build daemon and xtask binaries (reusing workspace artifacts)
+        run: cargo build --workspace --bin office-daemon --bin xtask --locked
+
       - name: Phase 1 exit harness (golden scenario, both branches)
-        run: cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/saas_mvp
+        shell: bash
+        run: ./target/debug/office-daemon run --scenario crates/office-testkit/fixtures/saas_mvp
 
       - name: Phase 1 exit harness (three-agent pipeline, scripted models)
-        run: cargo run -p office-daemon -- run --scenario crates/office-testkit/fixtures/three_agent --mock
+        shell: bash
+        run: ./target/debug/office-daemon run --scenario crates/office-testkit/fixtures/three_agent --mock
 
       - name: Protocol bindings and fixtures are current
         shell: bash
         run: |
-          cargo xtask gen-ts
+          ./target/debug/xtask gen-ts
           git diff --exit-code -- apps/desktop-client/src/protocol crates/office-protocol/fixtures
 
       - name: Icon registry matches the design source
         shell: bash
         run: |
-          cargo xtask extract-icons
+          ./target/debug/xtask extract-icons
           git diff --exit-code -- apps/desktop-client/src/design/icons.ts
 
   web:
     name: Web (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +236,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+
+      - name: Exclude workspace and pnpm paths from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${{ github.workspace }}",
+            "$env:LOCALAPPDATA\pnpm",
+            "$env:RUNNER_TEMP"
+          )
+          try {
+            Add-MpPreference -ExclusionPath ($paths | Select-Object -Unique)
+          } catch {
+            Write-Warning "Could not configure Windows Defender exclusions: $_"
+          }
 
       - uses: pnpm/action-setup@v6 # version comes from "packageManager" in package.json
 
@@ -162,10 +273,27 @@ jobs:
 
   ui-a11y:
     name: UI Design System, A11y & TC-UI-01 (windows-latest)
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+
+      - name: Exclude workspace and pnpm paths from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${{ github.workspace }}",
+            "$env:LOCALAPPDATA\pnpm",
+            "$env:RUNNER_TEMP"
+          )
+          try {
+            Add-MpPreference -ExclusionPath ($paths | Select-Object -Unique)
+          } catch {
+            Write-Warning "Could not configure Windows Defender exclusions: $_"
+          }
 
       - uses: pnpm/action-setup@v6
 
@@ -238,19 +366,56 @@ jobs:
   # Single stable required status check name for Branch Protection rulesets.
   ci-gate:
     name: CI Gate
-    needs: [rust, web, ui-a11y]
+    needs: [changes, rust, web, ui-a11y]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Verify all required CI jobs passed
         shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          NEED_RUST: ${{ needs.changes.outputs.rust }}
+          NEED_WEB: ${{ needs.changes.outputs.web }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+          UI_RESULT: ${{ needs.ui-a11y.result }}
         run: |
-          echo "rust=${{ needs.rust.result }}"
-          echo "web=${{ needs.web.result }}"
-          echo "ui-a11y=${{ needs.ui-a11y.result }}"
-          if [[ "${{ needs.rust.result }}" != "success" || "${{ needs.web.result }}" != "success" || "${{ needs.ui-a11y.result }}" != "success" ]]; then
-            echo "::error::One or more CI jobs failed."
+          set -euo pipefail
+          echo "changes=$CHANGES_RESULT (need_rust=$NEED_RUST, need_web=$NEED_WEB)"
+          echo "rust=$RUST_RESULT"
+          echo "web=$WEB_RESULT"
+          echo "ui-a11y=$UI_RESULT"
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::Path detection job failed ($CHANGES_RESULT)."
             exit 1
           fi
-          echo "All CI jobs passed."
+
+          if [[ "$NEED_RUST" == "true" ]]; then
+            if [[ "$RUST_RESULT" != "success" ]]; then
+              echo "::error::Rust job was required and did not succeed ($RUST_RESULT)."
+              exit 1
+            fi
+          elif [[ "$RUST_RESULT" != "skipped" && "$RUST_RESULT" != "success" ]]; then
+            echo "::error::Rust job ended in unexpected state ($RUST_RESULT)."
+            exit 1
+          fi
+
+          if [[ "$NEED_WEB" == "true" ]]; then
+            if [[ "$WEB_RESULT" != "success" || "$UI_RESULT" != "success" ]]; then
+              echo "::error::Web/UI jobs were required and did not succeed (web=$WEB_RESULT, ui-a11y=$UI_RESULT)."
+              exit 1
+            fi
+          else
+            if [[ "$WEB_RESULT" != "skipped" && "$WEB_RESULT" != "success" ]]; then
+              echo "::error::Web job ended in unexpected state ($WEB_RESULT)."
+              exit 1
+            fi
+            if [[ "$UI_RESULT" != "skipped" && "$UI_RESULT" != "success" ]]; then
+              echo "::error::UI job ended in unexpected state ($UI_RESULT)."
+              exit 1
+            fi
+          fi
+
+          echo "All required CI jobs passed (or were cleanly skipped as unaffected)."

@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: security-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -43,16 +43,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: cargo-deny (root workspace)
-        uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Install cargo-deny (prebuilt binary)
+        uses: taiki-e/install-action@v2
         with:
-          command: check advisories licenses bans sources
+          tool: cargo-deny
+
+      - name: cargo-deny (root workspace)
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo deny --log-level warn --all-features check advisories licenses bans sources
 
       - name: cargo-deny (wasm-tools workspace)
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories licenses bans sources
-          manifest-path: wasm-tools/Cargo.toml
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo deny --log-level warn --all-features --manifest-path wasm-tools/Cargo.toml check advisories licenses bans sources
 
   pnpm-audit:
     name: Web Dependency Audit
