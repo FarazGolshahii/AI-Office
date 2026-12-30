@@ -230,16 +230,93 @@ test('comes back as it was after the graphics context was lost', async ({ page }
   }
 });
 
+interface MidBakeLossResult {
+  lostMidBake: boolean;
+  reason: string;
+  builds: string | null;
+  pending: string | null;
+}
+
+interface MidBakeLossWindow extends Window {
+  __midBakeLoss?: { promise: Promise<MidBakeLossResult>; cancel: () => void };
+}
+
 test('recovers cleanly when the graphics context is lost mid-bake', async ({ page }) => {
   const counts = await countGpu(page);
   const stage = await openFloor(page);
   await choose(page, 'People', '32');
   const cleanThreeWings = await counts();
   await choose(page, 'People', '8');
+  const beforeBuilds = String(await builds(stage));
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
-  await page.getByRole('group', { name: 'People' }).getByRole('button', { name: '32', exact: true }).click();
-  await expect(stage).toHaveAttribute('data-pending', 'true');
-  await context.evaluate((c) => c.loseContext());
+  await stage.evaluate(
+    (el, { ext, before }) => {
+      const win = window as MidBakeLossWindow;
+      let done = false;
+      let raf1: number | undefined;
+      let raf2: number | undefined;
+      let observer: MutationObserver | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let resolveLoss!: (result: MidBakeLossResult) => void;
+      const cleanup = () => {
+        observer?.disconnect();
+        if (timer !== undefined) clearTimeout(timer);
+        if (raf1 !== undefined) cancelAnimationFrame(raf1);
+        if (raf2 !== undefined) cancelAnimationFrame(raf2);
+      };
+      const finish = (result: MidBakeLossResult) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolveLoss(result);
+      };
+      const promise = new Promise<MidBakeLossResult>((resolve) => {
+        resolveLoss = resolve;
+      });
+      timer = setTimeout(() => {
+        finish({ lostMidBake: false, reason: 'timeout', builds: el.getAttribute('data-builds'), pending: el.getAttribute('data-pending') });
+      }, 5000);
+      observer = new MutationObserver(() => {
+        if (el.getAttribute('data-pending') !== 'true') return;
+        observer?.disconnect();
+        // Wait 2 rAFs so the 1-frame deferred replacement bake enters slice 1 of Bake before losing context.
+        raf1 = requestAnimationFrame(() => {
+          if (el.getAttribute('data-pending') !== 'true' || el.getAttribute('data-builds') !== before) {
+            finish({ lostMidBake: false, reason: 'finished-before-raf1', builds: el.getAttribute('data-builds'), pending: el.getAttribute('data-pending') });
+            return;
+          }
+          raf2 = requestAnimationFrame(() => {
+            const curBuilds = el.getAttribute('data-builds');
+            const curPending = el.getAttribute('data-pending');
+            if (curPending !== 'true' || curBuilds !== before) {
+              finish({ lostMidBake: false, reason: 'finished-before-raf2', builds: curBuilds, pending: curPending });
+              return;
+            }
+            ext.loseContext();
+            finish({ lostMidBake: true, reason: 'lost', builds: curBuilds, pending: curPending });
+          });
+        });
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['data-pending'] });
+      win.__midBakeLoss = {
+        promise,
+        cancel: () => finish({ lostMidBake: false, reason: 'cancelled', builds: el.getAttribute('data-builds'), pending: el.getAttribute('data-pending') }),
+      };
+    },
+    { ext: context, before: beforeBuilds },
+  );
+  let lossResult: MidBakeLossResult;
+  try {
+    await page.getByRole('group', { name: 'People' }).getByRole('button', { name: '32', exact: true }).click();
+    lossResult = await page.evaluate(() => (window as MidBakeLossWindow).__midBakeLoss!.promise);
+  } finally {
+    await page.evaluate(() => {
+      const win = window as MidBakeLossWindow;
+      win.__midBakeLoss?.cancel();
+      delete win.__midBakeLoss;
+    });
+  }
+  expect(lossResult).toEqual({ lostMidBake: true, reason: 'lost', builds: beforeBuilds, pending: 'true' });
   await expect(stage).toHaveAttribute('data-state', 'lost');
   const pausedDraws = (await counts()).draws;
   await page.waitForTimeout(100);
