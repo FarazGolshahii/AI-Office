@@ -11,7 +11,7 @@ const DIR = fileURLToPath(new URL('./', import.meta.url));
 const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'testing.ts');
 
 /** Files that touch neither the DOM nor PixiJS. */
-const PURE = ['camera.ts', 'easing.ts', 'fixtures.ts', 'hitTest.ts', 'projection.ts'];
+const PURE = ['camera.ts', 'easing.ts', 'fixtures.ts', 'hitTest.ts', 'palette.ts', 'projection.ts'];
 
 const read = (file: string) => readFileSync(join(DIR, file), 'utf8');
 const imports = (source: string) => [...source.matchAll(/^(?:import|export)\b[^;]*?from\s+['"]([^'"]+)['"]|^import\s+['"]([^'"]+)['"]/gm)].map((m) => m[1] ?? m[2]);
