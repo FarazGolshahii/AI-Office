@@ -2,19 +2,40 @@
 // ticker and containers of PixiJS around a graphics card the test plays. The same life in a real
 // browser is in e2e/ds/floor.spec.ts.
 
-import { Container, Ticker, type ApplicationOptions } from 'pixi.js';
+import { Container, Graphics, Ticker, type ApplicationOptions } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOfficeRenderer, type OfficeRenderer, type OfficeRendererOptions } from './renderer';
+
+interface FakeInitResult {
+  webGLVersion?: number;
+  isLost?: boolean;
+  maxDim?: unknown;
+}
 
 /** The application PixiJS would make, up to the renderer: it starts when the test says so. */
 class FakeApplication {
   stage: Container | null = new Container();
   ticker!: Ticker;
-  renderer!: { canvas: HTMLCanvasElement; sizes: number[][]; resize: (...size: number[]) => void };
+  renderer!: {
+    canvas: HTMLCanvasElement;
+    sizes: number[][];
+    resize: (...size: number[]) => void;
+    context: {
+      webGLVersion: number;
+      isLost: boolean;
+      gl: {
+        MAX_RENDERBUFFER_SIZE: number;
+        MAX_TEXTURE_SIZE: number;
+        getParameter: (pname: number) => unknown;
+        isContextLost: () => boolean;
+      };
+    };
+  };
   options: Partial<ApplicationOptions> = {};
   drawn = 0;
   destroyed = 0;
-  succeed!: () => void;
+  destroyArgs: unknown[][] = [];
+  succeed!: (opts?: FakeInitResult) => void;
   refuse!: (error: Error) => void;
 
   constructor() {
@@ -29,9 +50,25 @@ class FakeApplication {
     this.options = options;
     return new Promise((resolve, reject) => {
       this.refuse = reject;
-      this.succeed = () => {
+      this.succeed = (opts = {}) => {
         const sizes: number[][] = [];
-        this.renderer = { canvas: document.createElement('canvas'), sizes, resize: (...size) => sizes.push(size) };
+        const maxDim = 'maxDim' in opts ? opts.maxDim : 16384;
+        const isLost = opts.isLost ?? false;
+        this.renderer = {
+          canvas: document.createElement('canvas'),
+          sizes,
+          resize: (...size) => sizes.push(size),
+          context: {
+            webGLVersion: opts.webGLVersion ?? 2,
+            isLost,
+            gl: {
+              MAX_RENDERBUFFER_SIZE: 0x84e8,
+              MAX_TEXTURE_SIZE: 0x0d33,
+              getParameter: () => maxDim,
+              isContextLost: () => isLost,
+            },
+          },
+        };
         this.ticker = new Ticker();
         this.ticker.add(this.render, this);
         resolve();
@@ -43,12 +80,14 @@ class FakeApplication {
     this.drawn++;
   }
 
-  destroy(): void {
+  destroy(...args: unknown[]): void {
     // What PixiJS does when it is destroyed before it has started.
     if (!this.renderer) throw new TypeError('this._cancelResize is not a function');
     this.destroyed++;
+    this.destroyArgs.push(args);
     this.canvas.remove();
     this.ticker.destroy();
+    this.stage?.destroy(args[1] as Parameters<Container['destroy']>[0]);
     this.stage = null;
   }
 }
@@ -221,10 +260,20 @@ describe('the loop', () => {
     const { app } = await started();
     browser.settle(0);
     expect([browser.frames.size, app.drawn]).toEqual([0, 1]);
-    // PixiJS's own housekeeping loop does not run either.
-    expect(Ticker.system.started).toBe(false);
+    // PixiJS's housekeeping and shared loops do not run either.
+    expect([Ticker.system.autoStart, Ticker.system.started]).toEqual([false, false]);
+    expect([Ticker.shared.autoStart, Ticker.shared.started]).toEqual([false, false]);
     Ticker.system.add(() => {});
+    Ticker.shared.add(() => {});
     expect(browser.frames.size).toBe(0);
+  });
+
+  it('stops the ticker synchronously when setAnimating(false) is called without a pending frame', async () => {
+    const { renderer, app } = await started();
+    renderer.setAnimating(true);
+    expect(browser.frames.size).toBe(1);
+    renderer.setAnimating(false);
+    expect([browser.frames.size, app.ticker.started]).toEqual([0, false]);
   });
 
   it('draws one frame however often it is asked before it', async () => {
@@ -286,9 +335,14 @@ describe('the loop', () => {
   it('stops for good when a frame cannot be drawn, without taking the page along', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const onFailed = vi.fn();
+    const onResize = vi.fn();
     let broken = false;
     const { renderer, app } = await started({
       onFailed,
+      onResize: () => {
+        onResize();
+        if (broken) throw new Error('resize after fail should never run');
+      },
       onFrame: () => {
         if (broken) throw new Error('a scene with a mistake');
       },
@@ -297,13 +351,36 @@ describe('the loop', () => {
     browser.frame(100);
     broken = true;
     browser.frame(117);
-    expect([renderer.state, renderer.pixi, browser.frames.size]).toEqual(['failed', null, 0]);
+    expect([renderer.state, renderer.pixi, browser.frames.size, browser.observers.size]).toEqual(['failed', null, 0, 0]);
     expect(onFailed).toHaveBeenCalledOnce();
     expect(log).toHaveBeenCalledOnce();
+    size(600, 400);
+    for (const fn of [...browser.observers]) fn();
+    expect([onResize.mock.calls.length, onFailed.mock.calls.length, app.renderer.sizes.length]).toEqual([1, 1, 1]);
     renderer.requestRender();
     expect(browser.frames.size).toBe(0);
     renderer.dispose();
     expect(app.destroyed).toBe(1);
+  });
+
+  it('disconnects observers and ignores later resizes when the initial frame fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onFailed = vi.fn();
+    const onResize = vi.fn();
+    const { renderer, app } = create({
+      onFailed,
+      onResize,
+      onFrame: () => {
+        throw new Error('initial boom');
+      },
+    });
+    app.succeed();
+    expect(await renderer.ready).toBe('failed');
+    expect([renderer.state, browser.observers.size, onFailed.mock.calls.length]).toEqual(['failed', 0, 1]);
+    expect(log).toHaveBeenCalledOnce();
+    size(700, 500);
+    for (const fn of [...browser.observers]) fn();
+    expect([onResize.mock.calls.length, onFailed.mock.calls.length, app.renderer.sizes.length]).toEqual([1, 1, 1]);
   });
 });
 
@@ -336,14 +413,63 @@ describe('sizes', () => {
     expect([app.renderer.sizes.length, app.drawn]).toEqual([1, 1]);
   });
 
-  it('wait for a container that has none yet', async () => {
+  it('wait for a container that has none yet, and never fire onFrame before onResize', async () => {
     size(0, 0);
-    const { app } = await started();
+    const events: string[] = [];
+    const { renderer, app } = create({
+      onResize: (w, h) => events.push(`resize ${w}x${h}`),
+      onFrame: () => events.push('frame'),
+    });
+    renderer.requestRender();
+    renderer.setAnimating(true);
+    app.succeed();
+    await renderer.ready;
     expect(app.options).toMatchObject({ width: 1, height: 1 });
-    expect(app.drawn).toBe(0);
+    expect([app.drawn, browser.frames.size, events]).toEqual([0, 0, []]);
     size(300, 200);
     resized();
-    expect([app.renderer.sizes, app.drawn]).toEqual([[[300, 200, 1]], 1]);
+    expect([app.renderer.sizes, app.drawn, events]).toEqual([[[300, 200, 1]], 1, ['resize 300x200', 'frame']]);
+    // Resumes animating after first non-zero resize.
+    expect(browser.frames.size).toBe(1);
+  });
+
+  it('clamps extreme container dimensions to the backing-store limit', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    size(8192, 8192);
+    const { app } = await started();
+    const [w, h, d] = app.renderer.sizes[0];
+    expect(Math.ceil(w * d)).toBeLessThanOrEqual(4096);
+    expect(Math.ceil(h * d)).toBeLessThanOrEqual(4096);
+
+    const onResize = vi.fn();
+    size(5000, 3000);
+    const wide = create({ onResize });
+    wide.app.succeed();
+    expect(await wide.renderer.ready).toBe('ready');
+    const [ww, wh, wd] = wide.app.renderer.sizes[0];
+    expect(onResize).toHaveBeenCalledExactlyOnceWith(ww, wh, wd);
+    expect(Math.ceil(ww * wd)).toBeLessThanOrEqual(4096);
+    expect(Math.ceil(wh * wd)).toBeLessThanOrEqual(4096);
+
+    size(3000, 2000);
+    const second = create();
+    second.app.succeed({ maxDim: 2048 });
+    expect(await second.renderer.ready).toBe('ready');
+    const [w2, h2, d2] = second.app.renderer.sizes[0];
+    expect(Math.ceil(w2 * d2)).toBeLessThanOrEqual(2048);
+    expect(Math.ceil(h2 * d2)).toBeLessThanOrEqual(2048);
+  });
+
+  it('falls back to 4096 when GL size limits are invalid', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
+    size(934, 624);
+    for (const bad of [0, null, undefined, Number.NaN, -1]) {
+      const { renderer, app } = create();
+      app.succeed({ maxDim: bad });
+      expect(await renderer.ready).toBe('ready');
+      expect(app.renderer.sizes[0]).toEqual([934, 624, 2]);
+      renderer.dispose();
+    }
   });
 
   it('take on the density of another screen, again and again', async () => {
@@ -361,10 +487,69 @@ describe('sizes', () => {
   });
 });
 
-describe('a lost graphics context', () => {
-  it('stops the drawing until it is back, then says that everything has to be baked again', async () => {
+describe('WebGL2 enforcement', () => {
+  it('rejects a silent WebGL1 fallback and frees everything', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onFailed = vi.fn();
+    const { renderer, app } = create({ onFailed });
+    app.succeed({ webGLVersion: 1 });
+    expect(await renderer.ready).toBe('failed');
+    expect(onFailed).toHaveBeenCalledOnce();
+    expect(String(onFailed.mock.calls[0][0])).toContain('WebGL2');
+    expect(log).toHaveBeenCalledOnce();
+    expect([app.destroyed, browser.observers.size, browser.frames.size, container.childElementCount]).toEqual([1, 0, 0, 0]);
+  });
+
+  it('keeps liveHosts balanced when WebGL1 is rejected beside a live host', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const live = await started();
+    const rejected = create();
+    rejected.app.succeed({ webGLVersion: 1 });
+    expect(await rejected.renderer.ready).toBe('failed');
+    expect(rejected.app.destroyed).toBe(1);
+    expect(rejected.app.destroyArgs[0][0]).toEqual({ removeView: true, releaseGlobalResources: false });
+    rejected.renderer.dispose();
+    live.renderer.dispose();
+    expect(live.app.destroyArgs[0][0]).toEqual({ removeView: true, releaseGlobalResources: true });
+  });
+
+  it('handles a context already lost before init finishes', async () => {
     const calls: string[] = [];
-    const { renderer, app } = await started({ onContextLost: () => calls.push('lost'), onContextRestored: () => calls.push(`restored, ${renderer.state}`) });
+    const { renderer, app } = create({
+      onContextLost: () => calls.push('lost'),
+      onContextRestored: () => calls.push('restored'),
+      onResize: (w, h) => calls.push(`resize ${w}x${h}`),
+    });
+    app.succeed({ isLost: true });
+    expect(await renderer.ready).toBe('lost');
+    expect([calls, app.drawn, browser.frames.size]).toEqual([['lost'], 0, 0]);
+    contextEvent(app, 'webglcontextrestored');
+    expect(calls).toEqual(['lost', 'restored', 'resize 934x624']);
+    expect([renderer.state, app.drawn]).toEqual(['ready', 1]);
+  });
+
+  it('disposes cleanly when onContextLost fires during init and calls dispose()', async () => {
+    const onContextRestored = vi.fn();
+    const { renderer, app } = create({
+      onContextLost: () => renderer.dispose(),
+      onContextRestored,
+    });
+    app.succeed({ isLost: true });
+    expect(await renderer.ready).toBe('disposed');
+    expect([renderer.state, app.destroyed, browser.observers.size, browser.frames.size, container.childElementCount]).toEqual(['disposed', 1, 0, 0, 0]);
+    contextEvent(app, 'webglcontextrestored');
+    expect(onContextRestored).not.toHaveBeenCalled();
+  });
+});
+
+describe('a lost graphics context', () => {
+  it('stops the drawing until it is back, syncs any resize on restore, and asks to rebake', async () => {
+    const calls: string[] = [];
+    const { renderer, app } = await started({
+      onContextLost: () => calls.push('lost'),
+      onContextRestored: () => calls.push(`restored, ${renderer.state}`),
+      onResize: (w, h) => calls.push(`resize ${w}x${h}`),
+    });
     renderer.setAnimating(true);
     // Without preventDefault the browser never gives the context back.
     expect(contextEvent(app, 'webglcontextlost').defaultPrevented).toBe(true);
@@ -372,10 +557,13 @@ describe('a lost graphics context', () => {
     renderer.requestRender();
     size(500, 400);
     for (const fn of browser.observers) fn();
-    expect([app.drawn, browser.frames.size]).toEqual([1, 0]);
+    expect([app.drawn, browser.frames.size, app.renderer.sizes.length, calls]).toEqual([1, 0, 1, ['resize 934x624', 'lost']]);
     contextEvent(app, 'webglcontextrestored');
-    expect(calls).toEqual(['lost', 'restored, ready']);
-    browser.frame(100);
+    expect(calls).toEqual(['resize 934x624', 'lost', 'restored, ready', 'resize 500x400']);
+    expect(app.renderer.sizes).toEqual([
+      [934, 624, 1],
+      [500, 400, 1],
+    ]);
     expect(app.drawn).toBe(2);
     // It goes on moving as before.
     expect(browser.frames.size).toBe(1);
@@ -464,12 +652,45 @@ describe('dispose', () => {
     }
   });
 
+  it('may be called from inside the very first onResize or onFrame during start', async () => {
+    for (const from of ['onResize', 'onFrame'] as const) {
+      const { renderer, app } = create({ [from]: () => renderer.dispose() });
+      app.succeed();
+      expect(await renderer.ready).toBe('disposed');
+      expect([from, renderer.state, left(app)]).toEqual([from, 'disposed', NOTHING]);
+      expect(app.drawn).toBe(0);
+    }
+  });
+
+  it('destroys owned GraphicsContexts and textures when disposed', async () => {
+    const { renderer, app } = await started();
+    const g = new Graphics().rect(0, 0, 10, 10).fill(0xff0000);
+    const ctx = g.context;
+    renderer.stage.addChild(g);
+    renderer.dispose();
+    expect(ctx.destroyed).toBe(true);
+    expect(app.destroyArgs[0]).toEqual([
+      { removeView: true, releaseGlobalResources: true },
+      { children: true, context: true, texture: true, textureSource: true },
+    ]);
+  });
+
+  it('releases global pools only when the last live host is disposed', async () => {
+    const first = await started();
+    const second = await started();
+    first.renderer.dispose();
+    expect(first.app.destroyArgs[0][0]).toEqual({ removeView: true, releaseGlobalResources: false });
+    second.renderer.dispose();
+    expect(second.app.destroyArgs[0][0]).toEqual({ removeView: true, releaseGlobalResources: true });
+  });
+
   it('leaves a second floor on the page alone', async () => {
     const early = create();
     const { renderer, app } = await started();
     early.renderer.dispose();
     early.app.succeed();
     await early.renderer.ready;
+    expect(early.app.destroyArgs[0][0]).toEqual({ removeView: true, releaseGlobalResources: false });
     expect(container.children).toHaveLength(1);
     renderer.requestRender();
     browser.frame(100);

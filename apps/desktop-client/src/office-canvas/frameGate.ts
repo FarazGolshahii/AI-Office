@@ -6,14 +6,19 @@ const PERIOD = 1000 / 60;
 const EARLY = 2;
 
 export class FrameGate {
-  private due = 0;
+  private due = -Infinity;
+  private last = -Infinity;
 
   /** Whether to draw the frame that begins at `now`, in ms. */
   pass(now: number): boolean {
+    if (!Number.isFinite(now)) return false;
+    if (now < this.last) this.due = -Infinity;
     const early = this.due - now;
     if (early > EARLY) return false;
-    // A little late: the next frame keeps to the beat. Early or very late: the beat starts from here.
-    this.due = early <= 0 && early > -PERIOD ? this.due + PERIOD : now + PERIOD;
+    this.last = now;
+    // Preserve the 60 Hz phase across slightly-early and slightly-late frames so faster screens
+    // stay <= 60.00 FPS; re-anchor on first frame, backwards jumps, or stalls >= one period.
+    this.due = early > -PERIOD ? this.due + PERIOD : now + PERIOD;
     return true;
   }
 }

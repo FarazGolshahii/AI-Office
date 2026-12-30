@@ -18,6 +18,7 @@ export default function FloorLab() {
   let paint = () => {};
   // Nothing until there is a renderer.
   const [state, setState] = createSignal<RendererState>();
+  const [rebakes, setRebakes] = createSignal(0);
   const [theme, setTheme] = createSignal<Theme>(appTheme());
   const [moving, setMoving] = createSignal(false);
 
@@ -32,35 +33,64 @@ export default function FloorLab() {
   };
 
   onMount(async () => {
-    const [{ createOfficeRenderer }, { Graphics }] = await Promise.all([import('../../office-canvas'), import('pixi.js')]);
+    const [{ createOfficeRenderer }, { Graphics, Rectangle, Sprite }] = await Promise.all([
+      import('../../office-canvas'),
+      import('pixi.js'),
+    ]);
     if (left) return;
-    const camera = new Camera(floorBounds(ROOM_W, ROOM_H));
-    const tiles = new Graphics();
+    const bounds = floorBounds(ROOM_W, ROOM_H);
+    const camera = new Camera(bounds);
+    const sprite = new Sprite();
+    sprite.position.set(bounds.x, bounds.y);
+    let baked: import('pixi.js').Texture | null = null;
     const floor = createOfficeRenderer(stage, {
-      onResize: (width, height) => camera.resize(width, height),
+      onResize: (width, height) => {
+        camera.resize(width, height);
+        if (!baked) bake();
+      },
       onFrame: (now) => {
         camera.tick(now);
         floor.stage.position.set(camera.x, camera.y);
         floor.stage.scale.set(camera.scale);
       },
       onContextLost: () => setState(floor.state),
-      onContextRestored: () => setState(floor.state),
+      onContextRestored: () => {
+        bake();
+        setRebakes((n) => n + 1);
+        setState(floor.state);
+      },
       onFailed: () => setState(floor.state),
     });
     renderer = floor;
-    paint = () => {
+    const bake = () => {
+      if (!floor.pixi) return;
       const palette = getFloorPalette(theme());
       const [ground, lines] = [parseColor(palette.floor), parseColor(palette.grid)];
-      tiles.clear().poly(rectOutline(0, 0, ROOM_W, ROOM_H).flat()).fill({ color: ground.hex, alpha: ground.alpha });
-      for (let x = 1; x < ROOM_W; x++) tiles.moveTo(...project(x, 0)).lineTo(...project(x, ROOM_H));
-      for (let y = 1; y < ROOM_H; y++) tiles.moveTo(...project(0, y)).lineTo(...project(ROOM_W, y));
-      tiles.stroke({ width: 1, color: lines.hex, alpha: lines.alpha });
+      const g = new Graphics();
+      g.poly(rectOutline(0, 0, ROOM_W, ROOM_H).flat()).fill({ color: ground.hex, alpha: ground.alpha });
+      for (let x = 1; x < ROOM_W; x++) g.moveTo(...project(x, 0)).lineTo(...project(x, ROOM_H));
+      for (let y = 1; y < ROOM_H; y++) g.moveTo(...project(0, y)).lineTo(...project(ROOM_W, y));
+      g.stroke({ width: 1, color: lines.hex, alpha: lines.alpha });
+      const next = floor.pixi.generateTexture({
+        target: g,
+        frame: new Rectangle(bounds.x, bounds.y, bounds.w, bounds.h),
+      });
+      g.destroy({ context: true });
+      const prev = baked;
+      baked = next;
+      sprite.texture = next;
+      prev?.destroy(true);
+    };
+    paint = () => {
+      bake();
       floor.requestRender();
     };
-    floor.stage.addChild(tiles);
+    floor.stage.addChild(sprite);
+    floor.setAnimating(moving());
     paint();
     setState(floor.state);
-    setState(await floor.ready);
+    await floor.ready;
+    if (!left) setState(floor.state);
   });
   // Leave the app in the theme the person chose.
   onCleanup(() => {
@@ -98,7 +128,7 @@ export default function FloorLab() {
           </div>
         </div>
       </header>
-      <section class="floor-lab__stage" aria-label="Office floor" data-state={state()} ref={stage} />
+      <section class="floor-lab__stage" aria-label="Office floor" data-state={state()} data-rebakes={rebakes()} ref={stage} />
     </div>
   );
 }

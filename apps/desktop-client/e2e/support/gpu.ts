@@ -4,8 +4,9 @@
 import type { Page } from '@playwright/test';
 
 export interface GpuCounts {
-  /** WebGL contexts that still work, and the objects created in them and not deleted. */
+  /** WebGL2 contexts that still work, WebGL1 fallback contexts, and live GL objects. */
   contexts: number;
+  webgl1Contexts: number;
   objects: number;
   /** Draw calls, and animation frames asked for, since the page opened. */
   draws: number;
@@ -39,7 +40,9 @@ function install(): void {
     };
   };
 
-  const contexts = new Map<WebGL2RenderingContext, number>();
+  const rawAddEventListener = EventTarget.prototype.addEventListener;
+  const contexts = new Map<WebGL2RenderingContext, Set<object>>();
+  const webgl1Contexts = new Set<WebGLRenderingContext>();
   const emptied = new Set<unknown>();
   let draws = 0;
   let frames = 0;
@@ -48,17 +51,30 @@ function install(): void {
 
   wrap(HTMLCanvasElement.prototype, 'getContext', (_, __, call) => {
     const gl = call();
-    if (gl instanceof WebGL2RenderingContext && !contexts.has(gl)) contexts.set(gl, 0);
+    if (gl instanceof WebGL2RenderingContext && !contexts.has(gl)) {
+      const objs = new Set<object>();
+      contexts.set(gl, objs);
+      rawAddEventListener.call(gl.canvas, 'webglcontextlost', () => objs.clear());
+    } else if (
+      typeof WebGLRenderingContext !== 'undefined' &&
+      gl instanceof WebGLRenderingContext &&
+      !(gl instanceof WebGL2RenderingContext)
+    ) {
+      webgl1Contexts.add(gl);
+    }
     return gl;
   });
   const GL = WebGL2RenderingContext.prototype;
   for (const kind of ['Buffer', 'Framebuffer', 'Program', 'Renderbuffer', 'Sampler', 'Shader', 'Texture', 'VertexArray']) {
-    const add = (n: number) => (gl: unknown, args: unknown[], call: () => unknown) => {
-      if (n > 0 || args[0]) contexts.set(gl as WebGL2RenderingContext, (contexts.get(gl as WebGL2RenderingContext) ?? 0) + n);
+    wrap(GL, `create${kind}`, (gl, _, call) => {
+      const obj = call();
+      if (obj && typeof obj === 'object') contexts.get(gl as WebGL2RenderingContext)?.add(obj);
+      return obj;
+    });
+    wrap(GL, `delete${kind}`, (gl, args, call) => {
+      if (args[0] && typeof args[0] === 'object') contexts.get(gl as WebGL2RenderingContext)?.delete(args[0]);
       return call();
-    };
-    wrap(GL, `create${kind}`, add(1));
-    wrap(GL, `delete${kind}`, add(-1));
+    });
   }
   for (const name of ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced']) {
     wrap(GL, name, (gl, _, call) => {
@@ -130,9 +146,14 @@ function install(): void {
 
   window.__gpu = () => {
     const alive = [...contexts].filter(([gl]) => !gl.isContextLost());
+    // Ignore detached off-DOM probe canvases that PixiJS itself uses for capability detection.
+    const connectedWebgl1 = [...webgl1Contexts].filter(
+      (gl) => !gl.isContextLost() && gl.canvas instanceof HTMLCanvasElement && gl.canvas.isConnected,
+    );
     return {
       contexts: alive.length,
-      objects: alive.reduce((n, [, objects]) => n + objects, 0),
+      webgl1Contexts: connectedWebgl1.length,
+      objects: alive.reduce((n, [, set]) => n + set.size, 0),
       draws,
       frames,
       listeners: [...listening.values()].reduce((n, set) => n + set.size, 0),

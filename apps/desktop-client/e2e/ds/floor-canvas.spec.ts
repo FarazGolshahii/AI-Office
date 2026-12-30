@@ -50,9 +50,11 @@ test('runs on WebGL2 under the content policy of the packaged app', async ({ pag
     Object.assign(window, { __violations: seen });
     document.addEventListener('securitypolicyviolation', (e) => seen.push(`${e.effectiveDirective} ${e.blockedURI}`));
   });
+  const counts = await countGpu(page);
   const stage = await openFloor(page);
   const canvas = stage.locator('canvas');
   expect(await canvas.evaluate((c: HTMLCanvasElement) => !!c.getContext('webgl2'))).toBe(true);
+  expect((await counts()).webgl1Contexts).toBe(0);
   const violations = () => page.evaluate(() => [...(window as unknown as { __violations: string[] }).__violations]);
   expect(await violations()).toEqual([]);
   // The policy is really in force: generated code is refused, and noticed.
@@ -118,19 +120,33 @@ test('keeps to the size of its container and is never shown empty', async ({ pag
 });
 
 test('comes back as it was after the graphics context was lost', async ({ page }) => {
+  const counts = await countGpu(page);
   const stage = await openFloor(page);
   // Chrome does not paint the gradient behind the canvas in quite the same colours every time.
   await stage.evaluate((el) => Object.assign((el as HTMLElement).style, { background: 'white' }));
+  const keepDrawing = page.getByRole('button', { name: 'Keep drawing' });
+  await keepDrawing.click();
+  await frames(page);
   const before = await stage.screenshot();
+  const beforeCounts = await counts();
+  expect(beforeCounts.webgl1Contexts).toBe(0);
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     await context.evaluate((c) => c.loseContext());
     await expect(stage).toHaveAttribute('data-state', 'lost');
+    const pausedDraws = (await counts()).draws;
+    await page.waitForTimeout(150);
+    expect((await counts()).draws).toBe(pausedDraws);
     await context.evaluate((c) => c.restoreContext());
     await expect(stage).toHaveAttribute('data-state', 'ready');
+    await expect(stage).toHaveAttribute('data-rebakes', String(i + 1));
     await frames(page);
     expect((await stage.screenshot()).equals(before)).toBe(true);
+    const afterRestore = (await counts()).draws;
+    await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
+    expect((await counts()).objects).toBeLessThanOrEqual(beforeCounts.objects);
   }
+  await keepDrawing.click();
 });
 
 test('gives everything back when the page is left, thirty times', async ({ page }) => {

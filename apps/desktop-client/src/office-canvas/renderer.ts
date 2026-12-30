@@ -9,6 +9,23 @@ import { FrameGate } from './frameGate';
 
 /** Sharper than this costs memory that nobody sees. */
 const MAX_RESOLUTION = 2;
+/** Hard ceiling on backing-store edge length to protect VRAM and avoid GL_OUT_OF_MEMORY. */
+const MAX_BACKING_PX = 4096;
+/** Active initialized PixiJS hosts; global resource pools are released only when the last exits. */
+let liveHosts = 0;
+
+interface GlLike {
+  readonly MAX_RENDERBUFFER_SIZE: number;
+  readonly MAX_TEXTURE_SIZE: number;
+  getParameter?(pname: number): unknown;
+  isContextLost?(): boolean;
+}
+
+interface GlContextLike {
+  readonly webGLVersion?: number;
+  readonly isLost?: boolean;
+  readonly gl?: GlLike;
+}
 
 export type RendererState = 'starting' | 'ready' | 'lost' | 'failed' | 'disposed';
 
@@ -81,7 +98,11 @@ class PixiHost implements OfficeRenderer {
 
   setAnimating(on: boolean): void {
     this.animating = on;
-    if (on) this.wake();
+    if (on) {
+      this.wake();
+    } else if (!this.requested && this.up && this.app.ticker) {
+      this.app.ticker.stop();
+    }
   }
 
   dispose(): void {
@@ -92,9 +113,11 @@ class PixiHost implements OfficeRenderer {
   }
 
   private async start(since: number): Promise<RendererState> {
-    // PixiJS runs a second loop for its housekeeping. It would keep an idle office busy for good.
+    // PixiJS runs background loops for housekeeping and shared animations. Stop both so idle costs 0 rAFs.
     Ticker.system.autoStart = false;
     Ticker.system.stop();
+    Ticker.shared.autoStart = false;
+    Ticker.shared.stop();
     try {
       await this.app.init({
         // As a list: given a plain string, PixiJS quietly takes another renderer instead.
@@ -117,9 +140,24 @@ class PixiHost implements OfficeRenderer {
       return this.state;
     }
     this.up = true;
+    liveHosts++;
     if (this.state !== 'starting') {
       this.destroy();
       return this.state;
+    }
+
+    const preference = this.options.preference ?? 'webgl';
+    const ctx = this.glContext();
+    if (preference === 'webgl') {
+      const gl = ctx?.gl;
+      const isWebGL2 =
+        ctx?.webGLVersion === 2 ||
+        (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext);
+      if (!isWebGL2) {
+        this.destroy();
+        this.fail(new Error('WebGL2 is required'));
+        return this.state;
+      }
     }
 
     const { canvas, ticker } = this.app;
@@ -129,27 +167,66 @@ class PixiHost implements OfficeRenderer {
     canvas.addEventListener('webglcontextrestored', this.onRestored);
     canvas.setAttribute('aria-hidden', 'true');
     this.container.append(canvas);
+    this.observer.observe(this.container);
+
+    if (ctx?.isLost || ctx?.gl?.isContextLost?.()) {
+      this.state = 'lost';
+      this.attempt(() => this.options.onContextLost?.());
+      return this.state;
+    }
+
     this.state = 'ready';
     this.fit();
-    this.observer.observe(this.container);
-    this.wake();
-    performance.measure('office-canvas:init', { start: since });
+    if (this.state === 'ready') {
+      this.wake();
+      performance.measure('office-canvas:init', { start: since });
+    }
     return this.state;
   }
 
-  private destroy(): void {
+  private glContext(): GlContextLike | undefined {
+    const renderer = this.app.renderer as unknown as { context?: GlContextLike } | undefined;
+    return renderer?.context;
+  }
+
+  private maxBackingDim(): number {
+    const gl = this.glContext()?.gl;
+    if (!gl || typeof gl.getParameter !== 'function') return MAX_BACKING_PX;
+    const getParameter = gl.getParameter;
+    const param = (pname: number): number => {
+      const value = Number(getParameter.call(gl, pname));
+      return Number.isFinite(value) && value > 0 ? value : MAX_BACKING_PX;
+    };
+    return Math.min(param(gl.MAX_RENDERBUFFER_SIZE), param(gl.MAX_TEXTURE_SIZE), MAX_BACKING_PX);
+  }
+
+  private detach(): void {
     this.observer.disconnect();
     this.density?.query.removeEventListener('change', this.fit);
-    this.app.canvas.removeEventListener('webglcontextlost', this.onLost);
-    this.app.canvas.removeEventListener('webglcontextrestored', this.onRestored);
-    // Destroying the renderer gives its context back, and all the graphics memory with it.
-    this.app.destroy({ removeView: true, releaseGlobalResources: true }, { children: true });
+    this.density = null;
+    if (this.up) {
+      this.app.canvas.removeEventListener('webglcontextlost', this.onLost);
+      this.app.canvas.removeEventListener('webglcontextrestored', this.onRestored);
+    }
+  }
+
+  private destroy(): void {
+    if (!this.up) return;
+    this.detach();
+    this.up = false;
+    liveHosts = Math.max(0, liveHosts - 1);
+    // Destroy owned GraphicsContexts and textures too; release global pools only for the last live host.
+    this.app.destroy(
+      { removeView: true, releaseGlobalResources: liveHosts === 0 },
+      { children: true, context: true, texture: true, textureSource: true },
+    );
   }
 
   /** Runs the loop if there is anything to draw and a context to draw it with. */
   private wake(): void {
+    if (this.state !== 'ready' || !this.size || !(this.animating || this.requested)) return;
     const { ticker } = this.app;
-    if (this.state !== 'ready' || !(this.animating || this.requested) || ticker.started) return;
+    if (ticker.started) return;
     ticker.start();
     // PixiJS skips the first tick when the frame had begun before the call, as it has in every
     // pointer event: a drag would be drawn at 30 FPS.
@@ -173,20 +250,32 @@ class PixiHost implements OfficeRenderer {
     });
   }
 
-  /** Takes on the container's size and the screen's density. */
-  private readonly fit = (): void => {
-    const { clientWidth: width, clientHeight: height } = this.container;
-    const density = resolution();
+  /** Takes on the container's size and the screen's density. Returns whether a frame was drawn. */
+  private readonly fit = (): boolean => {
+    if (this.state !== 'ready') return false;
+    const { clientWidth: rawW, clientHeight: rawH } = this.container;
     this.watchDensity();
+    if (!rawW || !rawH) return false;
+    const limit = this.maxBackingDim();
+    const width = Math.min(rawW, limit);
+    const height = Math.min(rawH, limit);
+    const maxSide = Math.max(width, height);
+    let density = Math.min(resolution(), limit / maxSide);
+    if (Math.ceil(width * density) > limit || Math.ceil(height * density) > limit) {
+      density = Math.min(density, (limit - 1e-6) / maxSide);
+    }
     const size = `${width} ${height} ${density}`;
-    if (!width || !height || size === this.size) return;
+    if (size === this.size) return false;
     this.size = size;
     this.attempt(() => {
       this.app.renderer.resize(width, height, density);
       this.options.onResize?.(width, height, density);
     });
     // A canvas is empty after a change of size: draw before the browser shows it.
-    if (this.state === 'ready') this.draw(performance.now());
+    if (this.state !== 'ready') return false;
+    this.draw(performance.now());
+    if (this.state === 'ready' && this.animating) this.wake();
+    return true;
   };
 
   /** A window can move to a screen with another density without changing its size. */
@@ -210,8 +299,10 @@ class PixiHost implements OfficeRenderer {
   private readonly onRestored = (): void => {
     if (this.state !== 'lost') return;
     this.state = 'ready';
+    this.size = '';
     this.attempt(() => this.options.onContextRestored?.());
-    this.requestRender();
+    if (this.state !== 'ready') return;
+    if (!this.fit()) this.requestRender();
   };
 
   /** Runs a step that calls into the scene. An error in there ends the drawing, not the app. */
@@ -224,10 +315,11 @@ class PixiHost implements OfficeRenderer {
   }
 
   private fail(error: unknown): void {
-    if (this.state === 'disposed') return;
+    if (this.state === 'disposed' || this.state === 'failed') return;
     console.error('[office] the floor cannot be drawn', error);
     this.state = 'failed';
-    if (this.up) this.app.ticker.stop();
+    if (this.up) this.app.ticker?.stop();
+    this.detach();
     this.options.onFailed?.(error);
   }
 }
