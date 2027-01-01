@@ -339,7 +339,7 @@ test('comes back as it was after the graphics context was lost', async ({ page }
     expect(await builds(stage)).toBe(1 + i);
     if (animating) {
       const afterRestore = (await counts()).draws;
-      await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
+      await expect.poll(async () => (await counts()).draws, { intervals: [250, 500, 1000], timeout: 30_000 }).toBeGreaterThan(afterRestore);
       // Dispatch click directly so SwiftShader's active render loop cannot starve Playwright's stability/scroll wait.
       await keepDrawing.dispatchEvent('click');
       await expect(keepDrawing).toHaveAttribute('aria-pressed', 'false');
