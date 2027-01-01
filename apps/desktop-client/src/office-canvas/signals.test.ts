@@ -3,11 +3,13 @@
 // sleeps for as long as nothing on it changes. The tests move the clock.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { emptyLayout } from '../data/state';
 import { VISIBLE_STATES, type VisibleState } from '../design/status';
 import { cubicBezier } from './easing';
 import { officeScene } from './fixtures';
 import { floorModel, type FloorModel } from './floorModel';
-import { BLINK_MS, BLINKS, burstAt, LED_MS, PULSE_MS, Signals, SignalTicker } from './signals';
+import { BLINK_MS, BLINKS, burstAt, LED_MS, PULSE_MS, Signals } from './signals';
+import { MAX_TIMEOUT_MS, SignalTicker } from './signalTicker';
 import { random, repoFile } from './testing';
 
 /** The artboard's team. These are like this and everybody else is idle. */
@@ -150,6 +152,30 @@ describe('the beacon of whoever is stuck', () => {
     expect(signals.update(20_123)).toBe(20_123);
     signals.update(20_623);
     expect(signals.beacon('sara')).toBeCloseTo(0.35, 9);
+  });
+
+  it('ignores non-finite clocks and wraps negative timestamps cleanly', () => {
+    const signals = new Signals();
+    signals.show(office({ kai: 'working', ravi: 'error' }, { runnersBusy: 1 }), 1000);
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(signals.update(bad)).toBe(Infinity);
+    }
+    expect(signals.update(-100)).toBe(-100);
+    expect(Number.isFinite(signals.ring.opacity)).toBe(true);
+    expect(Number.isFinite(signals.leds)).toBe(true);
+    expect(signals.leds).toBeLessThan(1);
+    const s2 = new Signals();
+    s2.show(office({ ravi: 'error' }), NaN);
+    expect(s2.update(5000)).toBe(Infinity);
+    expect(s2.beacon('ravi')).toBe(1);
+  });
+
+  it('does not spin on layouts without racks or fractional runner counts', () => {
+    const signals = new Signals();
+    signals.show(office({}, { layout: emptyLayout(), runnersBusy: 1 }), 0);
+    expect([signals.update(0), signals.leds]).toEqual([Infinity, 1]);
+    signals.show(office({}, { runnersBusy: 0.5 }), 0);
+    expect([signals.update(0), signals.leds]).toEqual([Infinity, 1]);
   });
 
   it('stays on when somebody sets the clock back', () => {
@@ -378,5 +404,20 @@ describe('SignalTicker', () => {
     ticker.next(Infinity);
     vi.advanceTimersByTime(10_000);
     expect([requestFrame.mock.calls.length, vi.getTimerCount()]).toEqual([2, 0]);
+  });
+
+  it('clamps delays to 32-bit signed max and ignores non-finite values', () => {
+    const requestFrame = vi.fn();
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
+    const ticker = new SignalTicker(requestFrame);
+    ticker.next(MAX_TIMEOUT_MS + 1);
+    expect(setSpy).toHaveBeenLastCalledWith(expect.any(Function), MAX_TIMEOUT_MS);
+    vi.advanceTimersByTime(100);
+    expect(requestFrame).not.toHaveBeenCalled();
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      ticker.next(bad);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    setSpy.mockRestore();
   });
 });

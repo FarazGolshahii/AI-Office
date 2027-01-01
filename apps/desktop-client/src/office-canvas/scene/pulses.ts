@@ -21,6 +21,7 @@ export class PulseOutline {
   private readonly start = new Float32Array(NUMBERS);
   private readonly way = new Float32Array(NUMBERS);
   private width = 0;
+  private disposed = false;
 
   /** Around halos with these half axes. */
   constructor([rx, ry]: Pt) {
@@ -40,10 +41,19 @@ export class PulseOutline {
 
   /** Lets every ring reach `width` px beyond its halo. */
   grow(width: number): void {
-    if (width === this.width) return;
-    this.width = width;
+    if (this.disposed) return;
+    const safe = Number.isFinite(width) && width > 0 ? width : 0;
+    if (safe === this.width) return;
+    this.width = safe;
     const { positions } = this.geometry;
-    for (let i = 0; i < NUMBERS; i++) positions[i] = this.start[i] + this.way[i] * width;
+    for (let i = 0; i < NUMBERS; i++) positions[i] = this.start[i] + this.way[i] * safe;
     this.geometry.getBuffer('aPosition').update();
+  }
+
+  /** Destroys the shared MeshGeometry and its GPU buffers. */
+  destroy(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.geometry.destroy(true);
   }
 }

@@ -176,8 +176,8 @@ export class StaticScene {
     this.shown = null;
     this.movable?.bake.destroy();
     this.movable = null;
-    this.board.node.destroy({ context: true });
-    this.back.destroy();
+    if (!this.board.node.destroyed) this.board.node.destroy({ context: true });
+    if (!this.back.destroyed) this.back.destroy();
   }
 
   /** Swaps every picture, old for new, between two frames. */

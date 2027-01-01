@@ -2,7 +2,7 @@
 // Desks, people and walks together (plan P3.4, P3.7): the whole floor of each of the artboard's
 // scenes, and that nothing of an earlier moment is left on it.
 
-import { Graphics, Sprite, type Container } from 'pixi.js';
+import { Graphics, Mesh, Sprite, Texture, type Container, type MeshGeometry } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
@@ -361,15 +361,55 @@ describe('walks', () => {
     scene.update(0);
     scene.update(FIRST_LEG / 4);
     const contexts: Graphics['context'][] = [];
+    const geoms = new Set<MeshGeometry>();
     const collect = (node: Container) => {
       if (node instanceof Graphics) contexts.push(node.context);
+      if (node instanceof Mesh) geoms.add(node.geometry as MeshGeometry);
       for (const child of node.children) collect(child);
     };
     collect(scene.marks);
     collect(scene.standing);
     expect(contexts.length).toBeGreaterThan(0);
+    expect(geoms.size).toBe(2);
+    const geomBuffers = [...geoms].flatMap((g) => g.buffers);
     scene.destroy();
     expect(contexts.filter((ctx) => !ctx.destroyed)).toEqual([]);
+    expect([...geoms].filter((g) => g.buffers !== null)).toEqual([]);
+    expect(geomBuffers.filter((b) => !b.destroyed)).toEqual([]);
+    expect(Texture.WHITE.destroyed).toBe(false);
+  });
+
+  it('clears handoff burst specks immediately when interrupted, stopped or switched to reduced motion', () => {
+    const blue = (scene: DynamicScene) => shown(scene).standing.filter((s) => s.colour === 0xa9bcf4 || s.colour === 0x7d97ea);
+    for (const trigger of ['interrupt', 'stopWalks', 'reducedMotion'] as const) {
+      const base = drawnModel('live');
+      const signals = new Signals();
+      signals.show(base, 0);
+      const scene = open(base, 0, signals);
+      const before = blue(scene).length;
+      scene.walk(walk('mia', 'ravi', 0, { handoffType: 'QA_REJECT' }));
+      for (let t = 0; t <= FIRST_LEG + 168; t += 16) {
+        signals.update(t);
+        scene.update(t);
+      }
+      expect(blue(scene).slice(before)).toHaveLength(4);
+      const now = FIRST_LEG + 168;
+      if (trigger === 'interrupt') {
+        const paused = { ...base, people: base.people.map((p) => (p.id === 'mia' ? { ...p, state: 'paused' as const } : p)) };
+        signals.show(paused, now);
+        scene.show(paused, now);
+      } else if (trigger === 'stopWalks') {
+        scene.stopWalks(now);
+      } else {
+        const rm = { ...base, reducedMotion: true };
+        signals.show(rm, now);
+        scene.show(rm, now);
+      }
+      signals.update(now + 48);
+      scene.update(now + 48);
+      expect(blue(scene).slice(before), trigger).toHaveLength(0);
+      scene.destroy();
+    }
   });
 
   // Plan P3.9: "Handoff burst: 4 blue specks over 400 ms on arrival."

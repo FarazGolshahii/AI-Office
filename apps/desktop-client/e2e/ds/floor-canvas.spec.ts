@@ -118,7 +118,7 @@ test('asks for no frame while nothing moves, and draws a change in the very next
     do {
       await new Promise((r) => requestAnimationFrame(r));
       n++;
-    } while (window.__gpu().draws === draws);
+    } while (window.__gpu().draws === draws && n < 120);
     return n;
   });
   expect(waited).toBe(1);
@@ -136,14 +136,26 @@ const framesAskedFor = (page: Page, n: number) =>
 /** In which frames of the next `ms` the floor is drawn, by their times. */
 const drawnDuring = (page: Page, ms: number) =>
   page.evaluate(async (ms) => {
-    const times: number[] = [];
-    let { draws } = window.__gpu();
-    for (const end = performance.now() + ms; performance.now() < end; ) {
-      const now = await new Promise<number>((r) => requestAnimationFrame(r));
-      if (window.__gpu().draws > draws) times.push(now);
-      ({ draws } = window.__gpu());
+    const channel = new MessageChannel();
+    const afterRaf = () =>
+      new Promise<void>((r) => {
+        channel.port1.onmessage = () => r();
+        channel.port2.postMessage(null);
+      });
+    try {
+      const times: number[] = [];
+      let { draws } = window.__gpu();
+      for (const end = performance.now() + ms; performance.now() < end; ) {
+        const now = await new Promise<number>((r) => requestAnimationFrame(r));
+        await afterRaf();
+        if (window.__gpu().draws > draws) times.push(now);
+        ({ draws } = window.__gpu());
+      }
+      return times;
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
     }
-    return times;
   }, ms);
 
 // Plan P3.9: "One shared scheduler drives all animations (zero scattered `setInterval` or multiple
@@ -455,13 +467,18 @@ test('recovers cleanly when the graphics context is lost mid-walk with 12 active
   await choose(page, 'People', '16');
   await choose(page, 'Scene', 'Done');
   const cleanPng = await stage.screenshot();
+  const goOn = async () => {
+    const before = await counts();
+    await page.clock.setFixedTime((now += 700));
+    for (let i = 0; i < 30; i++) {
+      if ((await counts()).frames > before.frames) return true;
+      await page.waitForTimeout(100);
+    }
+    return false;
+  };
   const finishWalks = async () => {
     for (let i = 0; i < 40; i++) {
-      const beforeTick = await counts();
-      await page.waitForTimeout(80);
-      const afterTick = await counts();
-      if (afterTick.frames === beforeTick.frames) break;
-      await page.clock.setFixedTime((now += 700));
+      if (!(await goOn())) break;
       await frames(page);
     }
     await settled(page);

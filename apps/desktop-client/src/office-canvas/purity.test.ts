@@ -28,6 +28,7 @@ const PURE = [
   'projection.ts',
   'scene/depthSort.ts',
   'scene/pagePlan.ts',
+  'signals.ts',
 ];
 
 const read = (file: string) => readFileSync(join(DIR, file), 'utf8');
@@ -49,7 +50,7 @@ describe('office-canvas layering', () => {
   it('has one loop and one timer, and the floor asks for its frames in one place', () => {
     const users = (words: RegExp) => files.filter((file) => words.test(code(read(file))));
     expect(users(/\b(setInterval|requestAnimationFrame|requestIdleCallback)\b/)).toEqual([]);
-    expect(users(/\bsetTimeout\b/)).toEqual(['signals.ts']);
+    expect(users(/\bsetTimeout\b/)).toEqual(['signalTicker.ts']);
     expect(users(/\bticker\.(start|add)\(/)).toEqual(['renderer.ts']);
     expect(code(read('floor.ts')).match(/\.requestRender\(/g)).toHaveLength(1);
   });

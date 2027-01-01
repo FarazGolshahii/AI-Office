@@ -12,7 +12,8 @@ import { BAKE_MS } from './scene/bake';
 import { DynamicScene } from './scene/dynamicScene';
 import { normalizeRunners } from './scene/racks';
 import { StaticScene } from './scene/staticScene';
-import { Signals, SignalTicker } from './signals';
+import { Signals } from './signals';
+import { SignalTicker } from './signalTicker';
 
 /** Events carry the time of this machine's own clock, in ms. If it falls back by more than this, somebody has set it. */
 const CLOCK_SET = 1000;
@@ -91,6 +92,7 @@ class Floor implements FloorView {
         this.setScene();
       },
       onContextLost: () => {
+        this.ticker.next(Infinity);
         this.scene.contextLost();
         this.people.furnish([]);
         this.people.setVisible(false);
@@ -105,6 +107,7 @@ class Floor implements FloorView {
         changed();
       },
       onFailed: () => {
+        this.ticker.next(Infinity);
         this.scene.destroy();
         this.people.destroy();
         changed();
@@ -166,6 +169,11 @@ class Floor implements FloorView {
     if (this.state === 'disposed') return;
     this.animating = on;
     this.renderer.setAnimating(on);
+    if (on) {
+      this.ticker.next(Infinity);
+    } else if (this.state === 'ready' && !this.scene.pending && !this.camera.moving && Number.isFinite(this.due)) {
+      this.schedule(this.due - this.time);
+    }
   }
 
   dispose(): void {
@@ -178,6 +186,11 @@ class Floor implements FloorView {
 
   private setScene(): boolean {
     return this.model ? this.scene.setScene(this.model.layout, this.model.mode, this.density) : false;
+  }
+
+  private schedule(wait: number): void {
+    // Remainders within one 60 Hz frame hand straight to rAF instead of cascading short timers on early OS wakes.
+    this.ticker.next(wait > 0 && wait <= 16 ? 0 : wait);
   }
 
   private redraw(): void {
@@ -215,7 +228,8 @@ class Floor implements FloorView {
     this.scene.prints.setScale(this.camera.scale * this.density);
     this.world.position.set(this.camera.x, this.camera.y);
     this.world.scale.set(this.camera.scale);
-    this.ticker.next(this.scene.pending || this.camera.moving ? 0 : this.due - time);
+    const wait = this.scene.pending || this.camera.moving ? 0 : this.animating ? Infinity : this.due - time;
+    this.schedule(wait);
     this.options.onFrame?.(this);
     return changed;
   }
@@ -223,6 +237,7 @@ class Floor implements FloorView {
   /** The time on the office's clock. It never runs back, unless somebody sets the clock: then everybody goes home. */
   private tell(): number {
     const now = this.clock();
+    if (!Number.isFinite(now)) return this.time;
     if (now < this.time - CLOCK_SET) {
       this.people.stopWalks(now);
       this.time = now;

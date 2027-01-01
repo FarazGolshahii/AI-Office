@@ -700,6 +700,107 @@ describe('sleep', () => {
     expect(drawn / frames).toBeGreaterThan(0.3);
   });
 
+  it('cancels pending sleep timers on context loss, failure and setAnimating(true), and reschedules cleanly on setAnimating(false)', async () => {
+    const putToSleep = async () => {
+      const floor = await open();
+      floor.update(but('done', { kai: 'working' }));
+      while (floor.pending) renderer.run(1);
+      while (renderer.wanted) {
+        vi.advanceTimersByTime(FRAME);
+        renderer.frame();
+      }
+      expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 1]);
+      return floor;
+    };
+
+    const lost = await putToSleep();
+    renderer.state = 'lost';
+    renderer.options.onContextLost?.();
+    expect(vi.getTimerCount()).toBe(0);
+    lost.dispose();
+
+    const failed = await putToSleep();
+    renderer.state = 'failed';
+    renderer.options.onFailed?.(new Error('boom'));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(() => failed.dispose()).not.toThrow();
+
+    const anim = await putToSleep();
+    anim.setAnimating(true);
+    expect(vi.getTimerCount()).toBe(0);
+    anim.setAnimating(false);
+    expect(vi.getTimerCount()).toBe(1);
+    anim.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('recovers cleanly after a NaN clock reading without bricking pulses', async () => {
+    let clk = Date.now();
+    const floor = await show(but('done', { kai: 'working' }), { clock: () => clk });
+    clk = NaN;
+    renderer.requestRender();
+    renderer.frame();
+    clk = 1000 * PULSE_MS + 500;
+    const before = renderer.drawn;
+    renderer.requestRender();
+    renderer.frame();
+    expect(renderer.drawn).toBe(before + 1);
+    expect(renderer.wanted).toBe(true);
+    floor.dispose();
+  });
+
+  it('does not spin on emptyLayout or fractional runnersBusy, and wakes/sleeps across 0 -> 1 -> 0', async () => {
+    const empty = await show(model({ layout: emptyLayout(), runnersBusy: 1 }));
+    expect([renderer.run(60), vi.getTimerCount()]).toEqual([0, 0]);
+    empty.dispose();
+
+    const frac = await show(but('done', {}, { runnersBusy: 0.5 }));
+    expect([renderer.run(60), vi.getTimerCount()]).toEqual([0, 0]);
+    frac.dispose();
+
+    const racks = await show(but('done', {}, { runnersBusy: 0 }));
+    renderer.run();
+    expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
+    racks.update(but('done', {}, { runnersBusy: 1 }));
+    expect(renderer.run(10)).toBe(10);
+    racks.update(but('done', {}, { runnersBusy: 0 }));
+    expect(renderer.run(10)).toBe(1);
+    expect([renderer.wanted, vi.getTimerCount()]).toEqual([false, 0]);
+    racks.dispose();
+  });
+
+  it('hands sub-frame sleep remainders to rAF instead of cascading short timers on early wakes', async () => {
+    let now = 1000 * PULSE_MS;
+    const delays: number[] = [];
+    const origSet = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      const delay = Number(ms ?? 0);
+      delays.push(delay);
+      return origSet(fn, Math.max(1, delay - 15));
+    }) as typeof setTimeout);
+    const floor = await show(but('done', { kai: 'working' }), { clock: () => now });
+    const t0 = now;
+    let silentDraws = 0;
+    let nextRaf = now + FRAME;
+    for (let t = 0; t < 5 * PULSE_MS; t += 1) {
+      now = t0 + t;
+      const wasWanted = renderer.wanted;
+      vi.advanceTimersByTime(1);
+      if (!wasWanted && renderer.wanted) nextRaf = now + 1;
+      if (renderer.wanted && now >= nextRaf) {
+        const d0 = renderer.drawn;
+        renderer.frame();
+        const since = now % PULSE_MS;
+        if (renderer.drawn > d0 && since > 1136 && since < 1599) silentDraws++;
+        nextRaf = now + FRAME;
+      }
+    }
+    setSpy.mockRestore();
+    expect(silentDraws).toBe(0);
+    expect(delays.filter((d) => d <= 17)).toEqual([]);
+    expect(delays.length).toBe(5);
+    floor.dispose();
+  });
 });
 
 describe('the end of the floor', () => {

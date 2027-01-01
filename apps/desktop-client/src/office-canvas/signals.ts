@@ -34,6 +34,13 @@ const NO_RING: Ring = { width: 0, opacity: 0 };
 /** `ease-in-out` */
 const EASE_IN_OUT = cubicBezier(0.42, 0, 0.58, 1);
 
+/** Euclidean modulo so negative timestamps wrap cleanly into `[0, m)`. */
+const mod = (x: number, m: number) => ((x % m) + m) % m;
+
+/** Matches `normalizeRunners` in `scene/racks.ts` without importing PixiJS-backed scene modules. */
+const busyCount = (runnersBusy: number) =>
+  runnersBusy === Infinity ? Number.MAX_SAFE_INTEGER : Number.isFinite(runnersBusy) ? Math.max(0, Math.floor(runnersBusy)) : 0;
+
 /** How bright a light is when `share` of a blink is over: down to `low` in the middle, and back. */
 const blink = (share: number, low: number) => 1 - (1 - low) * EASE_IN_OUT(1 - Math.abs(2 * share - 1));
 
@@ -56,16 +63,18 @@ export class Signals {
   private beat = -Infinity;
 
   /** What the office is like from `now` on. */
-  show({ people, runnersBusy, reducedMotion }: Pick<FloorModel, 'people' | 'runnersBusy' | 'reducedMotion'>, now: number): void {
+  show({ layout, people, runnersBusy, reducedMotion }: Pick<FloorModel, 'layout' | 'people' | 'runnersBusy' | 'reducedMotion'>, now: number): void {
     this.still = reducedMotion;
     this.working = people.some((p) => p.state === 'working');
-    this.building = runnersBusy > 0;
+    this.building = busyCount(runnersBusy) > 0 && layout.furniture.some((f) => f.kind === 'RACK');
     const stuck = people.filter((p) => p.state === 'error');
-    this.stuck = new Map(stuck.map(({ id }) => [id, reducedMotion ? -Infinity : (this.stuck.get(id) ?? this.nextBeat(now))]));
+    const finiteNow = Number.isFinite(now);
+    this.stuck = new Map(stuck.map(({ id }) => [id, reducedMotion ? -Infinity : (this.stuck.get(id) ?? (finiteNow ? this.nextBeat(now) : -Infinity))]));
   }
 
   /** Works out how everything looks at `now`. Gives when something looks different next: `now` while anything moves, `Infinity` if nothing will. */
   update(now: number): number {
+    if (!Number.isFinite(now)) return Infinity;
     this.now = now;
     this.leds = 1;
     this.ring = this.working ? STILL : NO_RING;
@@ -73,11 +82,11 @@ export class Signals {
 
     let due = Infinity;
     if (this.building) {
-      this.leds = blink((now % LED_MS) / LED_MS, LED_LOW);
+      this.leds = blink(mod(now, LED_MS) / LED_MS, LED_LOW);
       due = now;
     }
     if (this.working) {
-      const since = now % PULSE_MS;
+      const since = mod(now, PULSE_MS);
       const share = EASE_STANDARD(since / PULSE_SEEN_MS);
       this.ring = { width: PULSE.width * share, opacity: PULSE.opacity * (1 - share) };
       due = Math.min(due, since < PULSE_SEEN_MS ? now : now - since + PULSE_MS);
@@ -101,19 +110,5 @@ export class Signals {
     const over = (now - this.beat) % BLINK_MS;
     this.beat = now < this.beat + BLINKS * BLINK_MS ? now + ((BLINK_MS - over) % BLINK_MS) : now;
     return this.beat;
-  }
-}
-
-/** Wakes the floor for its next frame. There is a frame to come, or one timer, or in an idle office neither. */
-export class SignalTicker {
-  private timer: ReturnType<typeof setTimeout> | undefined;
-
-  constructor(private readonly requestFrame: () => void) {}
-
-  /** The next frame is due in `ms`: 0 is as soon as there can be one, `Infinity` never. This replaces what was said before. */
-  next(ms: number): void {
-    clearTimeout(this.timer);
-    if (ms <= 0) this.requestFrame();
-    else if (ms < Infinity) this.timer = setTimeout(this.requestFrame, ms);
   }
 }

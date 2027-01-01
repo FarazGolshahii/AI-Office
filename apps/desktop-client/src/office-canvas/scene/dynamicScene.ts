@@ -141,6 +141,8 @@ export class DynamicScene {
     this.spare.length = 0;
     if (!this.marks.destroyed) this.marks.destroy({ children: true, context: true });
     if (!this.standing.destroyed) this.standing.destroy({ children: true, context: true });
+    this.pulses.seated.destroy();
+    this.pulses.standing.destroy();
   }
 
   private workplace(id: string): Workplace {
@@ -240,8 +242,8 @@ export class DynamicScene {
     if (phase !== 'stopped') {
       // Without a walk to see, the packet itself shows the handoff: it stays beside the colleague and does not burst.
       if (figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null)) dirty = true;
-      if (figure.burst(phase === 'burst' && !fade ? since / BURST_MS : null)) dirty = true;
     }
+    if (figure.burst(phase === 'burst' && !fade ? since / BURST_MS : null)) dirty = true;
     if (route.show(phase === 'out' && !fade ? trip : null, this.mode)) dirty = true;
     return dirty;
   }
@@ -271,6 +273,8 @@ export class DynamicScene {
     const { figure, halo, route } = person.away;
     appear(figure.node, 0);
     appear(halo.node, 0);
+    figure.burst(null);
+    figure.carry(null);
     route.show(null, this.mode);
     this.spare.push(person.away);
     person.away = null;

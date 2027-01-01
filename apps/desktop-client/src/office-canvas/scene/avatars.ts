@@ -203,11 +203,12 @@ export class StandingFigure extends Figure {
 
   /** The packet lands: `share` of the burst is over, 0 … 1. `null` when there is none. */
   burst(share: number | null): boolean {
-    if (share === this.lastBurst) return false;
-    this.lastBurst = share;
-    this.specks.visible = share !== null;
-    if (share === null) return true;
-    const { reach, opacity } = burstAt(share);
+    const active = share !== null && Number.isFinite(share) && share >= 0 && share < 1 ? share : null;
+    if (active === this.lastBurst) return false;
+    this.lastBurst = active;
+    this.specks.visible = active !== null;
+    if (active === null) return true;
+    const { reach, opacity } = burstAt(active);
     const [x, y, w, h] = PACKET;
     this.specks.alpha = opacity;
     this.specks.children.forEach((speck, i) => speck.position.set(x + w / 2 + SPECKS[i].x * reach, y + h / 2 + SPECKS[i].y * reach));
