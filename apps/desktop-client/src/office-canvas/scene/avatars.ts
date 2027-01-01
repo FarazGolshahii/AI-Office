@@ -165,15 +165,24 @@ export class StandingFigure extends Figure {
   }
 
   /** Puts one foot before the other: `walked` tiles are behind them. They stand on a whole number. */
-  step(walked: number): void {
+  step(walked: number): boolean {
     const share = walked % 1;
-    this.prints.show(this.legs, share === 0 ? 'legs' : share < 0.5 ? 'legs-left' : 'legs-right');
+    return this.prints.show(this.legs, share === 0 ? 'legs' : share < 0.5 ? 'legs-left' : 'legs-right');
   }
 
   /** Gives them a packet of this colour, or takes it. */
-  carry(css: string | null): void {
-    this.packet.visible = css !== null;
-    if (css !== null) this.cover.tint = parseColor(css).hex;
+  carry(css: string | null): boolean {
+    const show = css !== null;
+    let changed = this.packet.visible !== show;
+    this.packet.visible = show;
+    if (css !== null) {
+      const tint = parseColor(css).hex;
+      if (this.cover.tint !== tint) {
+        this.cover.tint = tint;
+        changed = true;
+      }
+    }
+    return changed;
   }
 }
 
@@ -188,8 +197,11 @@ export class Halo {
     this.ring = this.node.addChild(prints.sprite(`ring-${pose}`));
   }
 
-  show(state: VisibleState, selected: boolean): void {
-    this.state.tint = parseColor(STATE_COLORS[state].ring).hex;
+  show(state: VisibleState, selected: boolean): boolean {
+    const tint = parseColor((STATE_COLORS[state] ?? STATE_COLORS.idle).ring).hex;
+    const changed = this.state.tint !== tint || this.ring.visible !== selected;
+    this.state.tint = tint;
     this.ring.visible = selected;
+    return changed;
   }
 }

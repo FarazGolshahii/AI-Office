@@ -75,6 +75,23 @@ describe.each(MODES)('a workplace by %s', (mode) => {
     expect(prints.pieces(`papers-${PAPERS_MAX + 1}`)).toEqual([]);
   });
 
+  it('clamps hostile paper counts (-5, NaN, Infinity, 99999, 2.7) cleanly', () => {
+    const cases: [number, number][] = [
+      [-5, 0],
+      [NaN, 0],
+      [-0.5, 0],
+      [0, 0],
+      [2.7, 2],
+      [99999, PAPERS_MAX],
+      [Infinity, PAPERS_MAX],
+    ];
+    const base = shownBy(place(deskOf(0, 'working', 0)).desk.node, shapes).length;
+    for (const [input, expected] of cases) {
+      const shown = shownBy(place(deskOf(0, 'working', input)).desk.node, shapes).length;
+      expect(shown - base, String(input)).toBe(3 * expected);
+    }
+  });
+
   it('looks the same whatever was there before', () => {
     const looks = [null, ...VISIBLE_STATES].flatMap((state) => [0, 2].map((papers) => deskOf(0, state, state ? papers : 0)));
     const fresh = looks.map((desk) => place(desk));

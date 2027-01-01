@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Sprites that keep to their pictures (plan P3.3, P3.4): through new bakes, zooming and changes.
 
+import { Texture } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { SCALE_MAX } from '../camera';
 import { Bake, type Picture } from './bake';
@@ -101,5 +102,17 @@ describe('prints', () => {
     // Touching it now would throw.
     prints.setScale(0.1);
     prints.load(new Map());
+  });
+
+  it('clears to Texture.EMPTY on context loss and restores all tracked sprites on load', () => {
+    const { baked } = bake(...FIRST);
+    const prints = new Prints();
+    prints.load(baked);
+    const sprite = prints.sprite('desk');
+    prints.clear();
+    expect(sprite.texture).toBe(Texture.EMPTY);
+    const rebuilt = bake(...FIRST);
+    prints.load(rebuilt.baked);
+    expect(sprite.texture).toBe(rebuilt.baked.get('desk')![0].full);
   });
 });

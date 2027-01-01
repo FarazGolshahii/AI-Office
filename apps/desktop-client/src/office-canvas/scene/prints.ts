@@ -3,7 +3,7 @@
 // stay: each keeps to its picture through every bake, and through zooming, where small views show
 // the half-size copy. A sprite's position is where the picture's (0, 0) goes.
 
-import { Sprite } from 'pixi.js';
+import { Sprite, Texture } from 'pixi.js';
 import type { Baked } from './bake';
 
 export type Pictures = ReadonlyMap<string, readonly Baked[]>;
@@ -27,12 +27,21 @@ export class Prints {
     return (this.pictures.get(id) ?? []).map((_, i) => this.sprite(id, i));
   }
 
-  /** Lets a sprite show another picture. */
-  show(sprite: Sprite, id: string, piece = 0): void {
+  /** Lets a sprite show another picture. Returns true if its picture changed. */
+  show(sprite: Sprite, id: string, piece = 0): boolean {
     const now = this.shown.get(sprite);
-    if (now?.[0] === id && now[1] === piece) return;
+    if (now?.[0] === id && now[1] === piece) return false;
     this.shown.set(sprite, [id, piece]);
     this.place(sprite, id, piece);
+    return true;
+  }
+
+  /** Drops baked references on context loss while keeping live sprites registered for the next `load`. */
+  clear(): void {
+    this.pictures = new Map();
+    for (const sprite of this.shown.keys()) {
+      if (!sprite.destroyed) sprite.texture = Texture.EMPTY;
+    }
   }
 
   /** New pictures. Everybody who showed one of the old ones changes over at once. */
@@ -53,8 +62,12 @@ export class Prints {
   }
 
   private place(sprite: Sprite, id: string, piece: number): void {
+    if (sprite.destroyed) return;
     const baked = this.pictures.get(id)?.[piece];
-    if (!baked) return;
+    if (!baked) {
+      sprite.texture = Texture.EMPTY;
+      return;
+    }
     const { full, half, scale, bounds } = baked;
     const texture = this.scale * 2 <= scale ? half : full;
     if (sprite.texture === texture) return;

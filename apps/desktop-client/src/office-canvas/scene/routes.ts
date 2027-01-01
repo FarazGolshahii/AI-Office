@@ -24,8 +24,9 @@ export function routePictures(mode: FloorMode): Picture[] {
 }
 
 /** The two arms and the tip of a chevron that points from one place to another and ends there. */
-function chevron(from: FloorPoint, to: FloorPoint): Pt[] {
+function chevron(from: FloorPoint, to: FloorPoint): Pt[] | null {
   const length = Math.hypot(to.x - from.x, to.y - from.y);
+  if (!Number.isFinite(length) || length < 1e-6) return null;
   const [dx, dy] = [(to.x - from.x) / length, (to.y - from.y) / length];
   const arm = (side: number) => project(to.x - BACK * dx - side * dy, to.y - BACK * dy + side * dx);
   return [arm(SIDE), project(to.x, to.y), arm(-SIDE)];
@@ -43,20 +44,32 @@ export class Route {
     this.node.visible = false;
   }
 
-  /** Shows the way to the colleague, or nothing. */
-  show(trip: Trip | null, mode: FloorMode): void {
-    if (trip === this.trip && mode === this.mode) return;
+  /** Shows the way to the colleague, or nothing. Returns true if anything changed. */
+  show(trip: Trip | null, mode: FloorMode): boolean {
+    if (trip === this.trip && mode === this.mode) return false;
     this.trip = trip;
     this.mode = mode;
-    this.node.visible = trip !== null;
-    if (!trip) return;
+    if (!trip || trip.goal < 1 || trip.stops.length < 2) {
+      this.end.clear();
+      this.node.visible = false;
+      return true;
+    }
     const way = trip.stops.slice(0, trip.goal + 1);
+    if (way.length < 2) {
+      this.end.clear();
+      this.node.visible = false;
+      return true;
+    }
+    this.node.visible = true;
     const at = dashes(way.map((s) => project(s.x, s.y)), ON, OFF).map(([start]) => start);
     while (this.dots.length < at.length) this.dots.push(this.node.addChild(this.prints.sprite('dot')));
     this.dots.forEach((dot, i) => {
       dot.visible = i < at.length;
       if (dot.visible) dot.position.set(...at[i]);
     });
-    lines(this.end.clear(), [chevron(way[way.length - 2], way[way.length - 1])], getFloorPalette(mode).path, 2.2, OPACITY);
+    const tip = chevron(way[way.length - 2], way[way.length - 1]);
+    this.end.clear();
+    if (tip) lines(this.end, [tip], getFloorPalette(mode).path, 2.2, OPACITY);
+    return true;
   }
 }

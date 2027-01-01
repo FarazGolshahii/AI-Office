@@ -34,8 +34,9 @@ interface Build {
   scene: Scene;
   pictures: ScenePicture[];
   shadow: Sprite;
-  /** The room, then desks and people. */
-  bakes: Bake[];
+  roomBake: Bake;
+  /** Newly baked desks/people/routes, or null when reusing the cached `movable` bake. */
+  movableBake: { key: string; bake: Bake } | null;
 }
 
 export class StaticScene {
@@ -50,6 +51,8 @@ export class StaticScene {
   private wanted: Scene | null = null;
   private coming: Build | null = null;
   private shown: Build | null = null;
+  /** Desks, people, halos and route dots cached independently of layout (wing growth reuses them). */
+  private movable: { key: string; bake: Bake } | null = null;
   private contexts = 0;
   private readonly board = new BoardWall();
   private racks: RackLeds[] = [];
@@ -75,6 +78,11 @@ export class StaticScene {
   contextLost(): void {
     this.giveUp();
     this.clear();
+    this.prints.clear();
+    this.shown?.roomBake.destroy();
+    this.shown = null;
+    this.movable?.bake.destroy();
+    this.movable = null;
     this.deferred = false;
   }
 
@@ -83,6 +91,11 @@ export class StaticScene {
     this.contexts++;
     this.giveUp();
     this.clear();
+    this.prints.clear();
+    this.shown?.roomBake.destroy();
+    this.shown = null;
+    this.movable?.bake.destroy();
+    this.movable = null;
     this.deferred = false;
     if (this.wanted) this.setScene(this.wanted.layout, this.wanted.mode, this.wanted.density);
   }
@@ -133,15 +146,20 @@ export class StaticScene {
         this.shadowMask = { key: maskKey, shape: slabShadowShape(layout) };
       }
       const shadow = slabShadow(layout, mode, this.shadowMask.shape);
-      const movable = [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)];
-      const bakes = [pictures, movable].map((page) => new Bake(renderer, page, density));
-      this.coming = { scene: this.wanted, pictures, shadow, bakes };
+      const roomBake = new Bake(renderer, pictures, density);
+      const movableKey = `${this.contexts} ${density} ${mode}`;
+      const movableBake =
+        this.movable?.key === movableKey
+          ? null
+          : { key: movableKey, bake: new Bake(renderer, [...deskPictures(mode), ...avatarPictures(mode), ...routePictures(mode)], density) };
+      this.coming = { scene: this.wanted, pictures, shadow, roomBake, movableBake };
       return;
     }
     // One page after the other: `every` stops at the first that is not ready.
     const until = performance.now() + budget;
+    const bakes = this.coming.movableBake ? [this.coming.roomBake, this.coming.movableBake.bake] : [this.coming.roomBake];
     try {
-      if (this.coming.bakes.every((bake) => bake.step(until - performance.now()))) this.show(this.coming);
+      if (bakes.every((bake) => bake.step(until - performance.now()))) this.show(this.coming);
     } catch (error) {
       this.giveUp();
       throw error;
@@ -153,23 +171,29 @@ export class StaticScene {
     this.wanted = null;
     this.shadowMask = null;
     this.clear();
-    this.shown?.bakes.forEach((bake) => bake.destroy());
+    this.prints.clear();
+    this.shown?.roomBake.destroy();
     this.shown = null;
+    this.movable?.bake.destroy();
+    this.movable = null;
     this.board.node.destroy({ context: true });
     this.back.destroy();
   }
 
   /** Swaps every picture, old for new, between two frames. */
   private show(build: Build): void {
-    const old = this.shown;
+    const oldRoom = this.shown?.roomBake;
+    const oldMovable = build.movableBake ? this.movable?.bake : null;
     this.clear();
     this.shown = build;
     this.coming = null;
     this.deferred = false;
     this.builds++;
-    this.prints.load(new Map(build.bakes.flatMap((bake) => [...bake.baked])));
-    // Nobody shows the old pictures any more.
-    old?.bakes.forEach((bake) => bake.destroy());
+    if (build.movableBake) this.movable = build.movableBake;
+    this.prints.load(new Map([...build.roomBake.baked, ...(this.movable?.bake.baked ?? [])]));
+    // Nobody shows the superseded pages any more.
+    oldRoom?.destroy();
+    oldMovable?.destroy();
 
     const { layout } = build.scene;
     this.back.addChild(build.shadow, ...this.prints.pieces('room'), this.board.node);
@@ -182,8 +206,8 @@ export class StaticScene {
         const node = new Container();
         node.addChild(sprite);
         if (lights) node.addChild(lights);
-        const { x, y, w, d } = stands[i];
-        return { node, k: depthKey(x + w / 2, y + d / 2) };
+        const { x, y, w, d, bias } = stands[i];
+        return { node, k: depthKey(x + w / 2, y + d / 2) + (bias ?? 0) };
       });
     });
     this.setRunners(this.runners);
@@ -198,7 +222,8 @@ export class StaticScene {
 
   private giveUp(): void {
     this.coming?.shadow.destroy();
-    this.coming?.bakes.forEach((bake) => bake.destroy());
+    this.coming?.roomBake.destroy();
+    this.coming?.movableBake?.bake.destroy();
     this.coming = null;
   }
 

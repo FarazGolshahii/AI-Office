@@ -177,8 +177,22 @@ describe('the room', () => {
     scene.setScene(floorLayout(8), 'night', 2);
     settle(scene, renderer);
     expect(scene.builds).toBe(2);
-    // Only the night lamp glow blur runs; the slab shadow mask is reused without blurring again.
-    expect(blurCalls - blursAfterFirst).toBe(2); // deskGlow + lampGlow, no 16-px slab blur
+    // Only the night lamp glow blur runs; slab shadow, desk glow and beacon glow masks are reused.
+    expect(blurCalls - blursAfterFirst).toBe(1);
+  });
+
+  it('reuses the cached movable atlas across wing growth in the same theme and density', () => {
+    const { scene, renderer } = open(floorLayout(8), 'day', 1);
+    const movableBefore = scene.prints.sprite('seated-shirt').texture.source;
+    const roomBefore = page(scene);
+    scene.setScene(floorLayout(16), 'day', 1);
+    settle(scene, renderer);
+    expect(scene.builds).toBe(2);
+    expect(page(scene)).not.toBe(roomBefore);
+    expect(roomBefore.destroyed).toBe(true);
+    expect(scene.prints.sprite('seated-shirt').texture.source).toBe(movableBefore);
+    expect(movableBefore.destroyed).toBe(false);
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
   it('hides live board cards and rack LEDs on contextLost and frees coming if a bake step throws', () => {
@@ -205,7 +219,8 @@ describe('the room', () => {
       throw new Error('gpu boom');
     };
     expect(() => scene.step(renderer.pixi, 0)).toThrow('gpu boom');
-    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(2);
+    // Both live pages (room + movable, full + half) remain intact while `coming` is freed.
+    expect(renderer.used.targets.filter((t) => !t.destroyed)).toHaveLength(4);
   });
 
   it('destroys every GraphicsContext across 15 rebuilds and on destroy', () => {
@@ -313,7 +328,7 @@ describe('what stands in the room', () => {
     const glass = [0.5, 1.5, 2.5, 3.3];
     // Racks, your desk and its chair, two shelves, table, sofa, lamp and three plants: their middles.
     const others = [0.675 + 0.6, 1.575 + 0.6, 15.8 + 1.5, 15.8 + 2.55, 0.325 + 9.05, 0.325 + 11.2, 3 + 11.6, 5.7 + 12.05, 7.45 + 12.05, 0.6 + 6.9, 17.5 + 4.6, 17.5 + 12.5];
-    const expected = [...others, ...glass.map((y) => 13 + y), ...glass.map((x) => 14.4 + x + 3.6)];
+    const expected = [...others, ...glass.map((y) => 13 + y + 0.08), ...glass.map((x) => 14.4 + x + 3.6)];
     const sorted = (keys: number[]) => keys.map((k) => +k.toFixed(6)).sort((a, b) => a - b);
     expect(sorted(scene.standing.map((s) => s.k))).toEqual(sorted(expected));
   });
@@ -321,7 +336,7 @@ describe('what stands in the room', () => {
   it('is cut where its places meet: each pane of glass is seen where it stands', () => {
     const { scene } = open();
     const panes = [
-      ...[0.5, 1.5, 2.5, 3.3].map((y) => ({ k: 13 + y, x: project(13, y)[0] })),
+      ...[0.5, 1.5, 2.5, 3.3].map((y) => ({ k: 13 + y + 0.08, x: project(13, y)[0] })),
       ...[0.5, 1.5, 2.5, 3.3].map((x) => ({ k: 14.4 + x + 3.6, x: project(14.4 + x, 3.6)[0] })),
     ];
     for (const { k, x } of panes) {

@@ -423,6 +423,59 @@ describe('people on the floor', () => {
     expect(time - from).toBeLessThan(STOP_FADE_MS + 3 * FRAME);
     expect(upright()).toHaveLength(1);
   });
+
+  it('survives mid-walk contextLost and contextRestored without throwing or sticking on empty textures', async () => {
+    const floor = await open({ clock: () => time });
+    floor.update(done());
+    renderer.run();
+    floor.walk({ ...walk, startedAt: time });
+    renderer.run(10);
+    expect(upright()).toHaveLength(2);
+    renderer.options.onContextLost?.();
+    renderer.requestRender();
+    renderer.run(2);
+    renderer.options.onContextRestored?.();
+    renderer.requestRender();
+    renderer.run();
+    expect(floor.builds).toBe(2);
+    expect(floor.pending).toBe(false);
+    expect(upright()).toHaveLength(1);
+    const allSprites = (node: Container): Sprite[] => [
+      ...((node as Sprite).texture ? [node as Sprite] : []),
+      ...node.children.flatMap((c) => allSprites(c as Container)),
+    ];
+    const stuckEmpty = allSprites(world()).filter((s) => s.visible && s.texture.label === 'EMPTY');
+    expect(stuckEmpty).toEqual([]);
+  });
+
+  it('keeps drawing when setAnimating(true) is active even on a static scene', async () => {
+    const floor = await open({ clock: () => time });
+    floor.update(done());
+    renderer.run();
+    const before = renderer.drawn;
+    floor.setAnimating(true);
+    renderer.wanted = true;
+    renderer.run(5);
+    expect(renderer.drawn - before).toBeGreaterThanOrEqual(1);
+    floor.setAnimating(false);
+  });
+
+  it('waits to start queued walks until a pending wing bake completes', async () => {
+    const floor = await open({ clock: () => time });
+    floor.update(done(8));
+    renderer.run();
+    const grown = done(16);
+    floor.update(grown);
+    expect(floor.pending).toBe(true);
+    // Walk targets a desk in the new wing (E1) while the room is still baking.
+    floor.walk({ ...walk, agentId: 'mia', toAgentId: 'ana', startedAt: time });
+    renderer.run(2);
+    expect(floor.pending).toBe(true);
+    expect(upright()).toHaveLength(1);
+    renderer.run();
+    expect(floor.pending).toBe(false);
+    expect(upright()).toHaveLength(2);
+  });
 });
 
 describe('the end of the floor', () => {

@@ -6,11 +6,11 @@ import { Container, type Graphics, type Sprite } from 'pixi.js';
 import { VISIBLE_STATES, type VisibleState } from '../../design/status';
 import { PAPERS_MAX, type DeskModel } from '../floorModel';
 import { DESK_TOP, MONITOR_TOP } from '../hitTest';
-import { getFloorPalette, getStateColors, type FloorMode, type FloorPalette } from '../palette';
+import { getFloorPalette, getStateColors, STATE_COLORS, type FloorMode, type FloorPalette } from '../palette';
 import { depthKey, ORIGIN, project, rectOutline, type Pt } from '../projection';
 import type { Picture } from './bake';
 import type { Standing } from './depthLayer';
-import { blur, ellipse, softSprite } from './glows';
+import { blur, ellipse, softSprite, type SoftShape } from './glows';
 import { dashes, fill, isoBox, isoDisc, lines, oval, part, pill, wallAlongX } from './isoBox';
 import type { Prints } from './prints';
 
@@ -22,8 +22,21 @@ export const SEAT = { x: 1, y: 1.55 };
 const DIM = 0.72;
 /** How far a glow spreads: the standard deviation of its blur. */
 const GLOW = 9;
-const BEACON = '#F25555';
+const BEACON = STATE_COLORS.error.scr;
 const COFFEE = '#6B4A32';
+
+let deskGlowShape: SoftShape | null = null;
+let beaconGlowShape: SoftShape | null = null;
+
+function shifted(shape: SoftShape, [dx, dy]: Pt): SoftShape {
+  return { ...shape, bounds: { ...shape.bounds, x: shape.bounds.x + dx, y: shape.bounds.y + dy } };
+}
+
+function clampPapers(value: number): number {
+  if (value === Infinity) return PAPERS_MAX;
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(PAPERS_MAX, Math.max(0, Math.floor(value)));
+}
 
 /** Legs and top. */
 export function deskTable(g: Graphics, x: number, y: number, C: Palette, on = true): void {
@@ -46,7 +59,8 @@ export function deskGear(g: Graphics, x: number, y: number, C: Palette, screen: 
 
 /** The light a screen throws on the desk. */
 export function deskGlow(x: number, y: number, css: string, C: Palette): Sprite {
-  return softSprite(blur(ellipse(project(x + 1, y + 0.62, DESK_TOP), [50, 20]), GLOW), css, C.glow);
+  deskGlowShape ??= blur(ellipse([0, 0], [50, 20]), GLOW);
+  return softSprite(shifted(deskGlowShape, project(x + 1, y + 0.62, DESK_TOP)), css, C.glow);
 }
 
 function deskMug(g: Graphics, x: number, y: number, C: Palette): void {
@@ -110,7 +124,15 @@ export function deskPictures(mode: FloorMode): Picture[] {
     ...VISIBLE_STATES.map(desk),
     { id: 'desk-open', parts: [part((g) => deskOpen(g, x, y, C))] },
     ...papers,
-    { id: 'beacon-glow', parts: [() => softSprite(blur(ellipse([bx, by - 3], [22, 14]), GLOW), BEACON, 0.5)] },
+    {
+      id: 'beacon-glow',
+      parts: [
+        () => {
+          beaconGlowShape ??= blur(ellipse([0, 0], [22, 14]), GLOW);
+          return softSprite(shifted(beaconGlowShape, [bx, by - 3]), BEACON, 0.5);
+        },
+      ],
+    },
     { id: 'beacon', parts: [part((g) => oval(g, [bx, by - 3], [5.5, 4.5], BEACON))] },
     { id: 'beacon-shine', parts: [part((g) => oval(g, [bx - 1.5, by - 5], [1.6, 1.1], '#FFFFFF', 0.85))] },
     { id: 'chair-seat', parts: [part((g) => chairSeat(g, x, y, C))] },
@@ -138,14 +160,16 @@ export class Workplace {
   }
 
   show({ x, y, seat, state, papers }: DeskModel): void {
+    const safeState: VisibleState | null = state === null ? null : state in STATE_COLORS ? state : 'idle';
+    const clampedPapers = clampPapers(papers);
     this.desk.node.position.set(...project(x, y));
     this.desk.k = depthKey(x + 1, y + 0.5);
     this.chair.node.position.set(...project(seat.x, seat.y));
     this.chair.k = depthKey(seat.x, seat.y);
-    this.prints.show(this.table, `desk-${state ?? 'open'}`);
-    if (papers > 0) this.prints.show(this.papers, `papers-${papers}`);
-    this.papers.visible = papers > 0;
-    this.beacon.visible = state === 'error';
-    this.chair.node.visible = state !== null;
+    this.prints.show(this.table, `desk-${safeState ?? 'open'}`);
+    if (clampedPapers > 0) this.prints.show(this.papers, `papers-${clampedPapers}`);
+    this.papers.visible = clampedPapers > 0;
+    this.beacon.visible = safeState === 'error';
+    this.chair.node.visible = safeState !== null;
   }
 }

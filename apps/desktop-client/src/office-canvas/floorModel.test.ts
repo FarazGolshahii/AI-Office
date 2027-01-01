@@ -117,4 +117,15 @@ describe('the people', () => {
     expect([model.mode, model.reducedMotion, model.runnersBusy]).toEqual(['night', true, 1]);
     expect(floorModel(officeScene('live'), { ...SETTINGS, selectedId: 'nobody' }).people.some((p) => p.selected)).toBe(false);
   });
+
+  it('falls back unknown engine states to idle and ignores GATE tasks in queue depths', () => {
+    const [task] = Object.values(officeScene('live').tasks);
+    const office = live(
+      { kai: { state: 'FUTURE_UNKNOWN' as AgentState } },
+      { gate: { ...task, id: 'gate-1', kind: 'GATE', status: 'READY', assigned_agent_id: 'lena' } },
+    );
+    expect(personOf(office, 'kai')?.state).toBe('idle');
+    expect(deskOf(office, 'kai').state).toBe('idle');
+    expect(deskOf(office, 'lena').papers).toBe(0);
+  });
 });

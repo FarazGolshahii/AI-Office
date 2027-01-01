@@ -61,6 +61,7 @@ class Floor implements FloorView {
   private news = false;
   /** Whether the next frame has something new to show, whatever the time is. */
   private changed = false;
+  private animating = false;
   private walking = false;
   private readonly clock: () => number;
   private time = 0;
@@ -85,14 +86,21 @@ class Floor implements FloorView {
       },
       onContextLost: () => {
         this.scene.contextLost();
+        this.people.furnish([]);
+        this.people.setVisible(false);
+        this.news = true;
         changed();
       },
       onContextRestored: () => {
         this.scene.contextRestored();
+        this.people.furnish([]);
+        this.people.setVisible(false);
+        this.news = true;
         changed();
       },
       onFailed: () => {
         this.scene.destroy();
+        this.people.destroy();
         changed();
       },
     });
@@ -115,12 +123,16 @@ class Floor implements FloorView {
 
   update(model: FloorModel): void {
     if (this.state === 'disposed') return;
+    const prev = this.model;
     this.model = model;
-    this.news = true;
-    this.setScene();
-    this.scene.setBoard(model.board);
-    this.scene.setRunners(model.runnersBusy);
-    this.redraw();
+    const sceneChanged = this.setScene();
+    const boardChanged = this.scene.setBoard(model.board);
+    const racksChanged = this.scene.setRunners(model.runnersBusy);
+    const dynamicChanged = sceneChanged || !sameDynamic(prev, model);
+    if (dynamicChanged) this.news = true;
+    if (sceneChanged || boardChanged || racksChanged || dynamicChanged || this.scene.pending) {
+      this.redraw();
+    }
   }
 
   walk(walk: WalkInfo): void {
@@ -145,13 +157,14 @@ class Floor implements FloorView {
 
   setAnimating(on: boolean): void {
     if (this.state === 'disposed') return;
+    this.animating = on;
     this.renderer.setAnimating(on);
   }
 
   dispose(): void {
     if (this.state === 'disposed') return;
-    // Everything on the stage goes with it. The baked pages are not on it.
     this.scene.destroy();
+    this.people.destroy();
     this.renderer.dispose();
   }
 
@@ -166,7 +179,7 @@ class Floor implements FloorView {
 
   /** Works out what the floor looks like now. False if that is what it looked like before. */
   private frame(now: number): boolean {
-    let changed = this.camera.tick(now) || this.changed;
+    let changed = this.camera.tick(now) || this.changed || this.animating;
     this.changed = false;
     const { pixi } = this.renderer;
     if (pixi) this.scene.step(pixi, BAKE_MS);
@@ -174,17 +187,17 @@ class Floor implements FloorView {
       this.arrange();
       changed = true;
     }
-    const before = this.time;
     const time = this.tell();
     if (this.news && this.model && !this.scene.pending) {
       // Not before their room is there: a new wing comes with its desks.
       this.news = false;
       this.people.show(this.model, time);
+      changed = true;
     }
-    const walked = this.walking;
-    this.walking = this.people.update(time);
-    // The same office at the same moment is the same picture. Whoever has just come home was on their way before.
-    changed ||= (walked || this.walking) && time !== before;
+    const waitingForRoom = this.news && this.scene.pending;
+    const { going, dirty } = this.people.update(time, !waitingForRoom);
+    this.walking = going;
+    changed ||= dirty;
     this.scene.prints.setScale(this.camera.scale * this.density);
     this.world.position.set(this.camera.x, this.camera.y);
     this.world.scale.set(this.camera.scale);
@@ -208,6 +221,39 @@ class Floor implements FloorView {
   private arrange(): void {
     this.arranged = this.scene.builds;
     this.people.furnish(this.scene.standing);
+    this.people.setVisible(true);
     if (this.model) this.camera.setFloor(floorBounds(this.model.layout.tiles_w, this.model.layout.tiles_h));
   }
+}
+
+/** Structural equality for desks, people and floor settings that affect `DynamicScene`. */
+function sameDynamic(a: FloorModel | null, b: FloorModel): boolean {
+  if (!a || a.mode !== b.mode || a.reducedMotion !== b.reducedMotion) return false;
+  if (a.desks.length !== b.desks.length || a.people.length !== b.people.length) return false;
+  for (let i = 0; i < a.desks.length; i++) {
+    const [d1, d2] = [a.desks[i], b.desks[i]];
+    if (d1.id !== d2.id || d1.x !== d2.x || d1.y !== d2.y || d1.seat.x !== d2.seat.x || d1.seat.y !== d2.seat.y || d1.state !== d2.state || d1.papers !== d2.papers) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.people.length; i++) {
+    const [p1, p2] = [a.people[i], b.people[i]];
+    if (
+      p1.id !== p2.id ||
+      p1.state !== p2.state ||
+      p1.desk !== p2.desk ||
+      p1.at.x !== p2.at.x ||
+      p1.at.y !== p2.at.y ||
+      p1.selected !== p2.selected ||
+      p1.look.shirt !== p2.look.shirt ||
+      p1.look.hi !== p2.look.hi ||
+      p1.look.lo !== p2.look.lo ||
+      p1.look.skin !== p2.look.skin ||
+      p1.look.hair !== p2.look.hair ||
+      p1.look.style !== p2.look.style
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

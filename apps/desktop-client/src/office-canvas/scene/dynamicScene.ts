@@ -38,6 +38,13 @@ interface Person {
   away: Traveller | null;
 }
 
+export interface DynamicUpdate {
+  /** True while at least one walk is active or queued. */
+  readonly going: boolean;
+  /** True if any visible transform, opacity, pose, packet, route, or depth order changed. */
+  readonly dirty: boolean;
+}
+
 export class DynamicScene {
   /** What lies on the floor: routes, halos and the ring around the selected person. */
   readonly marks = new Container();
@@ -58,6 +65,12 @@ export class DynamicScene {
     this.standing = this.layer.node;
   }
 
+  /** Shows or hides all dynamic layers (e.g. while recovering from context loss). */
+  setVisible(visible: boolean): void {
+    this.marks.visible = visible;
+    this.standing.visible = visible;
+  }
+
   /** The room was built: its furniture takes the place of the old one's. */
   furnish(furniture: readonly Standing[]): void {
     for (const thing of this.furniture) this.layer.remove(thing);
@@ -68,14 +81,16 @@ export class DynamicScene {
   /** Shows these desks and people from now on. */
   show({ layout, mode, reducedMotion, desks, people }: FloorModel, now: number): void {
     this.mode = mode;
+    const deskIds = new Set(desks.map((d) => d.id));
     for (const desk of desks) this.workplace(desk.id).show(desk);
     const places = new Map<string, FloorPoint>();
     for (const person of people) {
+      if (person.desk !== null && !deskIds.has(person.desk)) continue;
       this.seat(person);
       places.set(person.id, person.at);
     }
     for (const [id, person] of this.people) if (!places.has(id)) this.dismiss(person);
-    for (const [id, place] of this.workplaces) if (!desks.some((desk) => desk.id === id)) this.clear(id, place);
+    for (const [id, place] of this.workplaces) if (!deskIds.has(id)) this.clear(id, place);
 
     this.walks.setReducedMotion(reducedMotion, now);
     this.walks.setFloor(layout, places, now);
@@ -92,17 +107,31 @@ export class DynamicScene {
     this.walks.reset(now);
   }
 
-  /** Puts everyone where they are at `now`, on the office's clock. True while somebody is on their way. */
-  update(now: number): boolean {
-    const going = this.walks.update(now);
+  /** Puts everyone where they are at `now`, on the office's clock. */
+  update(now: number, startNew = true): DynamicUpdate {
+    const going = this.walks.update(now, startNew);
     let routes = false;
+    let dirty = false;
     for (const person of this.people.values()) {
-      this.follow(person, this.walks.walker(person.model.id));
+      if (this.follow(person, this.walks.walker(person.model.id))) dirty = true;
       routes ||= person.away !== null && person.away.route.node.visible;
     }
-    this.routes.visible = routes;
-    this.layer.sort();
-    return going;
+    if (this.routes.visible !== routes) {
+      this.routes.visible = routes;
+      dirty = true;
+    }
+    if (this.layer.sort()) dirty = true;
+    return { going, dirty };
+  }
+
+  /** Explicitly destroys all dynamic nodes and owned GraphicsContexts (e.g. `Route.end`). */
+  destroy(): void {
+    this.furniture = [];
+    this.workplaces.clear();
+    this.people.clear();
+    this.spare.length = 0;
+    if (!this.marks.destroyed) this.marks.destroy({ children: true, context: true });
+    if (!this.standing.destroyed) this.standing.destroy({ children: true, context: true });
   }
 
   private workplace(id: string): Workplace {
@@ -118,6 +147,8 @@ export class DynamicScene {
 
   private clear(id: string, place: Workplace): void {
     this.workplaces.delete(id);
+    // Detach any remaining figures before destroying the chair container so no live Person is destroyed.
+    place.seat.removeChildren();
     for (const thing of [place.desk, place.chair]) {
       this.layer.remove(thing);
       thing.node.destroy({ children: true });
@@ -175,24 +206,32 @@ export class DynamicScene {
   }
 
   /** Draws somebody where the walk has them: at their own place, on their way, or fading from one to the other. */
-  private follow(person: Person, walker: Walker | undefined): void {
+  private follow(person: Person, walker: Walker | undefined): boolean {
     const share = walker?.away ?? 0;
-    appear(person.figure.node, 1 - share);
-    appear(person.halo.node, 1 - share);
+    let dirty = appear(person.figure.node, 1 - share);
+    if (appear(person.halo.node, 1 - share)) dirty = true;
     if (!walker || share === 0) {
-      this.comeBack(person);
-      return;
+      if (this.comeBack(person)) dirty = true;
+      return dirty;
     }
-    const { figure, halo, standing, route } = (person.away ??= this.setOut(person.model));
-    stand(standing, walker.x, walker.y);
-    halo.node.position.copyFrom(figure.node.position);
-    appear(figure.node, share);
-    appear(halo.node, share);
+    if (!person.away) {
+      person.away = this.setOut(person.model);
+      dirty = true;
+    }
+    const { figure, halo, standing, route } = person.away;
+    if (stand(standing, walker.x, walker.y)) dirty = true;
+    if (halo.node.position.x !== figure.node.position.x || halo.node.position.y !== figure.node.position.y) {
+      halo.node.position.copyFrom(figure.node.position);
+      dirty = true;
+    }
+    if (appear(figure.node, share)) dirty = true;
+    if (appear(halo.node, share)) dirty = true;
     const { walk, phase, trip, fade, walked } = walker;
-    figure.step(fade ? 0 : walked);
+    if (figure.step(fade ? 0 : walked)) dirty = true;
     // The packet stays beside the colleague. Without a walk to see, it is what shows the handoff.
-    if (phase !== 'stopped') figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null);
-    route.show(phase === 'out' && !fade ? trip : null, this.mode);
+    if (phase !== 'stopped' && figure.carry(phase === 'out' || (fade && phase !== 'home') ? packetColour(walk) : null)) dirty = true;
+    if (route.show(phase === 'out' && !fade ? trip : null, this.mode)) dirty = true;
+    return dirty;
   }
 
   private setOut({ look, state, selected }: PersonModel): Traveller {
@@ -207,26 +246,33 @@ export class DynamicScene {
     return traveller;
   }
 
-  private comeBack(person: Person): void {
-    if (!person.away) return;
+  private comeBack(person: Person): boolean {
+    if (!person.away) return false;
     const { figure, halo, route } = person.away;
     appear(figure.node, 0);
     appear(halo.node, 0);
     route.show(null, this.mode);
     this.spare.push(person.away);
     person.away = null;
+    return true;
   }
 }
 
-/** Moves something that stands to a point of the floor. */
-function stand(thing: Standing, x: number, y: number): void {
+/** Moves something that stands to a point of the floor. Returns true if it changed. */
+function stand(thing: Standing, x: number, y: number): boolean {
   const [px, py] = project(x, y);
+  const k = depthKey(x, y);
+  if (thing.node.position.x === px && thing.node.position.y === py && thing.k === k) return false;
   thing.node.position.set(px, py);
-  thing.k = depthKey(x, y);
+  thing.k = k;
+  return true;
 }
 
-/** Shows as much of something as there is, 0 … 1. */
-function appear(node: Container, share: number): void {
+/** Shows as much of something as there is, 0 … 1. Returns true if it changed. */
+function appear(node: Container, share: number): boolean {
+  const visible = share > 0;
+  if (node.alpha === share && node.visible === visible) return false;
   node.alpha = share;
-  node.visible = share > 0;
+  node.visible = visible;
+  return true;
 }

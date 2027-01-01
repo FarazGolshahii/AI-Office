@@ -2,7 +2,7 @@
 // Desks, people and walks together (plan P3.4, P3.7): the whole floor of each of the artboard's
 // scenes, and that nothing of an earlier moment is left on it.
 
-import { Sprite, type Container } from 'pixi.js';
+import { Graphics, Sprite, type Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
@@ -65,7 +65,7 @@ const walk = (agentId: string, toAgentId: string | null, startedAt = 0, over: Pa
 function run(scene: DynamicScene, from: number, see: (now: number) => void = () => {}): number {
   for (let now = from; ; now += 16) {
     if (now > from + 120_000) throw new Error('somebody never came home');
-    const going = scene.update(now);
+    const { going } = scene.update(now);
     see(now);
     if (!going) return now;
   }
@@ -83,7 +83,7 @@ describe.each(MODES)('the floor by %s', (mode) => {
       scene.show(drawnModel(name, mode, {}, selected || null), 0);
       for (const w of walks) scene.walk(w);
       scene.update(0);
-      expect(scene.update(FIRST_LEG / 4)).toBe(walks.length > 0);
+      expect(scene.update(FIRST_LEG / 4).going).toBe(walks.length > 0);
       const { marks, standing } = shown(scene, mode);
 
       // In the drawing Mia is almost there. We have her where our own way takes her: she has just got up.
@@ -260,7 +260,7 @@ describe('walks', () => {
     scene.walk(walk('theo', 'kai'));
     scene.walk(walk('ravi', 'kai'));
     scene.show(drawnModel('live'), 0);
-    expect(scene.update(0)).toBe(false);
+    expect(scene.update(0).going).toBe(false);
 
     scene.walk(walk('kai', 'nora'));
     run(scene, 0, () => {});
@@ -269,10 +269,10 @@ describe('walks', () => {
     scene.update(5400);
     const model = drawnModel('live');
     scene.show({ ...model, people: model.people.map((p) => (p.id === 'kai' ? { ...p, state: 'paused' } : p)) }, 5400);
-    expect(scene.update(5400 + STOP_FADE_MS / 2)).toBe(true);
+    expect(scene.update(5400 + STOP_FADE_MS / 2).going).toBe(true);
     // Half of him is still on the way, half is back in his chair.
     expect(halos(scene).filter((h) => h.share !== 1).map((h) => +h.share.toFixed(6))).toEqual([0.5, 0.5]);
-    expect(scene.update(5400 + STOP_FADE_MS)).toBe(false);
+    expect(scene.update(5400 + STOP_FADE_MS).going).toBe(false);
     expect(halos(scene).every((h) => h.share === 1)).toBe(true);
   });
 
@@ -316,7 +316,58 @@ describe('walks', () => {
     scene.update(500);
     expect(halos(scene).filter((h) => h.x === project(4, 10.15)[0] && h.y === project(4, 10.15)[1])).toEqual([]);
     scene.stopWalks(10);
-    expect(scene.update(10 + STOP_FADE_MS)).toBe(false);
+    expect(scene.update(10 + STOP_FADE_MS).going).toBe(false);
     expect(shown(scene)).toEqual(shown(open(left)));
+  });
+
+  it('reports dirty=false while a walker stands still in burst/pause dwell, then finishes cleanly', () => {
+    const scene = open(drawnModel('done'));
+    scene.walk(walk('mia', 'ravi', 0));
+    scene.update(0);
+    let dwellFrames = 0;
+    let dwellDirty = 0;
+    let arrived = false;
+    for (let now = 16; now <= 5000; now += 16) {
+      const { going, dirty } = scene.update(now);
+      if (now > FIRST_LEG + 32 && now < FIRST_LEG + BURST_MS + PAUSE_MS - 32) {
+        dwellFrames++;
+        if (dirty) dwellDirty++;
+      }
+      if (!going) {
+        arrived = true;
+        break;
+      }
+    }
+    expect(arrived).toBe(true);
+    expect(dwellFrames).toBeGreaterThan(30);
+    expect(dwellDirty).toBe(0);
+  });
+
+  it('does not destroy a live person when their desk id is missing from desks', () => {
+    const base = drawnModel('done');
+    const scene = open(base);
+    scene.show({ ...base, people: base.people.map((p) => (p.id === 'kai' ? { ...p, desk: 'NO_SUCH_DESK' } : p)) }, 0);
+    scene.update(0);
+    // Recovering with a valid model must work without touching any destroyed figure.
+    scene.show(base, 16);
+    scene.update(16);
+    expect(difference(shown(scene).standing, shown(open(base)).standing)).toEqual(NONE);
+  });
+
+  it('destroys Route GraphicsContexts explicitly in destroy()', () => {
+    const scene = open(drawnModel('live'));
+    scene.walk(walk('mia', 'ravi', 0));
+    scene.update(0);
+    scene.update(FIRST_LEG / 4);
+    const contexts: Graphics['context'][] = [];
+    const collect = (node: Container) => {
+      if (node instanceof Graphics) contexts.push(node.context);
+      for (const child of node.children) collect(child);
+    };
+    collect(scene.marks);
+    collect(scene.standing);
+    expect(contexts.length).toBeGreaterThan(0);
+    scene.destroy();
+    expect(contexts.filter((ctx) => !ctx.destroyed)).toEqual([]);
   });
 });

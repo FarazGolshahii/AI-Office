@@ -88,4 +88,21 @@ describe.each(MODES)('a route by %s', (mode) => {
     expect(after).toEqual(drawn([10, 10.15], [9.5, 11.5]).filter((s) => s.kind === 'line'));
     expect(after[0].colour).not.toBe(before[0].colour);
   });
+
+  it('handles degenerate trips without throwing or emitting NaN vertices', () => {
+    const route = new Route(prints);
+    route.show({ stops: [{ tile: 0, x: 5, y: 5, arrive: 0, leave: 0 }], goal: 0 }, mode);
+    expect(route.node.visible).toBe(false);
+    route.show(
+      {
+        stops: [
+          { tile: -1, x: 5, y: 5, arrive: 0, leave: 0 },
+          { tile: 0, x: 5, y: 5, arrive: 100, leave: 500 },
+        ],
+        goal: 1,
+      },
+      mode,
+    );
+    expect(shown(route).filter((s) => s.kind === 'line')).toEqual([]);
+  });
 });

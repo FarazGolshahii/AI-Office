@@ -45,7 +45,9 @@ function order(a: Thing, b: Thing): -1 | 0 | 1 | null {
 
 /** Everything that stands in an office, with people at all of its desks or at none. */
 function standing(layout: FloorLayout, busy: boolean): Thing[] {
-  const furniture = scenePictures(layout, 'day').flatMap(({ id, stands }) => stands.map(({ x, y, w, d }): Thing => ({ name: id, x0: x, y0: y, x1: x + w, y1: y + d, k: depthKey(x + w / 2, y + d / 2) })));
+  const furniture = scenePictures(layout, 'day').flatMap(({ id, stands }) =>
+    stands.map(({ x, y, w, d, bias }): Thing => ({ name: id, x0: x, y0: y, x1: x + w, y1: y + d, k: depthKey(x + w / 2, y + d / 2) + (bias ?? 0) })),
+  );
   const desks = layout.desk_slots.flatMap(({ id, x, y, seat }): Thing[] => {
     const place = new Workplace(new Prints());
     place.show({ id, x, y, seat, state: busy ? 'idle' : null, papers: 0 });

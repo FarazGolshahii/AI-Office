@@ -133,15 +133,20 @@ export class WalkController {
   reset(now: number): void {
     if (!Number.isFinite(now)) return;
     this.queue = [];
-    for (const id of [...this.active.keys()]) this.stop(id, now);
+    for (const id of [...this.active.keys()]) this.stop(id, now, true);
   }
 
   /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
-  update(now: number): boolean {
+  update(now: number, startNew = true): boolean {
     if (!Number.isFinite(now)) return this.active.size > 0 || this.queue.length > 0;
-    for (const [id, w] of this.active) if (!advance(w, now)) this.active.delete(id);
+    for (const [id, w] of this.active) {
+      if (!advance(w, now)) {
+        this.active.delete(id);
+        this.table.release(id);
+      }
+    }
     if (!this.active.size) this.table.clear();
-    this.startNext(now);
+    if (startNew) this.startNext(now);
     return this.active.size > 0 || this.queue.length > 0;
   }
 
@@ -208,13 +213,26 @@ export class WalkController {
   }
 
   /** Ends a walk where it is. The fade never outlives the reservation on the tile under the walker. */
-  private stop(agentId: string, now: number): void {
+  private stop(agentId: string, now: number, rebaseClock = false): void {
     const w = this.active.get(agentId);
-    // Whoever is fading goes on, unless the clock was set back since: they would wait until it is there again.
-    if (!w || (w.stop && w.stop.at <= now)) return;
-    const away = advance(w, now) && w.away > 0;
+    if (!w || (w.stop && (!rebaseClock || w.stop.at <= now))) return;
+    const clockBack = rebaseClock && now < w.lastNow;
+    const away = advance(w, clockBack ? w.lastNow : now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.
-    if (away && w.fade && w.phase === 'home') return;
+    if (!clockBack && away && w.fade && w.phase === 'home') return;
+    if (clockBack) {
+      // System clock jumped backwards: evaluate progress above, then rebase onto `now` and drop stale future holds.
+      w.lastNow = now;
+      this.table.release(agentId);
+      if (away) {
+        w.stop = { at: now, away: w.away, duration: STOP_FADE_MS };
+        w.phase = 'stopped';
+        w.since = 0;
+      } else {
+        this.active.delete(agentId);
+      }
+      return;
+    }
     const t = w.lastNow;
     const heldUntil = away ? occupiedHoldEnd(w) : t;
     const duration = Math.min(STOP_FADE_MS, Math.max(0, heldUntil - t));

@@ -71,13 +71,13 @@ export function floorModel(d: OfficeData, { mode, selectedId, reducedMotion }: F
     runnersBusy: d.sandbox.runners_busy,
     desks: layout.desk_slots.map(({ id, x, y, seat, agent_id }): DeskModel => {
       const owner = agent_id ? owners.get(agent_id) : undefined;
-      return { id, x, y, seat, state: owner ? visibleState(owner) : null, papers: owner ? Math.min(PAPERS_MAX, queues.get(owner.id) ?? 0) : 0 };
+      return { id, x, y, seat, state: owner ? safeVisibleState(owner) : null, papers: owner ? Math.min(PAPERS_MAX, queues.get(owner.id) ?? 0) : 0 };
     }),
     people: staff.flatMap((a): PersonModel[] => {
       const slot = slots.get(a.id);
       // Whoever has no desk yet gets one with the next floor plan.
       if (!slot && !isScrumMaster(a)) return [];
-      return [{ id: a.id, state: visibleState(a), look: lookOf(a), desk: slot?.id ?? null, at: slot?.seat ?? layout.board_station, selected: a.id === selectedId }];
+      return [{ id: a.id, state: safeVisibleState(a), look: lookOf(a), desk: slot?.id ?? null, at: slot?.seat ?? layout.board_station, selected: a.id === selectedId }];
     }),
   };
 }
@@ -89,14 +89,18 @@ export function boardCounts(d: OfficeData): BoardCounts {
   return counts;
 }
 
-/** The tasks waiting for each agent: theirs, not done, and not the one they are at. */
+/** The tasks waiting for each agent: work tasks that are theirs, not done, and not the one they are at. */
 function queueDepths(d: OfficeData): Map<string, number> {
   const depths = new Map<string, number>();
-  for (const { id, status, assigned_agent_id: owner } of Object.values(d.tasks)) {
+  for (const { id, status, assigned_agent_id: owner } of workTasks(d)) {
     if (!owner || status === 'DONE' || d.agents[owner]?.current_task_id === id) continue;
     depths.set(owner, (depths.get(owner) ?? 0) + 1);
   }
   return depths;
+}
+
+function safeVisibleState(a: Pick<Agent, 'state'>): VisibleState {
+  return visibleState(a) ?? 'idle';
 }
 
 function lookOf(a: Pick<Agent, 'name' | 'avatar_sprite' | 'avatar_tint'>): Look {

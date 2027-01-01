@@ -21,6 +21,8 @@ export interface Footprint {
   y: number;
   w: number;
   d: number;
+  /** Small depth-key bias when a thin pane's screen silhouette meets carried-packet overhang. */
+  readonly bias?: number;
 }
 
 export interface ScenePicture extends Picture {
@@ -250,7 +252,7 @@ const FURNITURE: Partial<Record<FurnitureKind, (f: Furniture, C: Palette, night:
     };
     const stands = Array.from({ length: Math.ceil(length) }, (_, i): Footprint => {
       const size = Math.min(1, length - i);
-      return alongX ? { x: x + i, y, w: size, d: 0 } : { x, y: y + i, w: 0, d: size };
+      return alongX ? { x: x + i, y, w: size, d: 0 } : { x, y: y + i, w: 0, d: size, bias: 0.08 };
     });
     // Along y, the far end is the right one.
     return [{ id: f.id, stands: alongX ? stands : stands.reverse(), parts: [part(draw)] }];
