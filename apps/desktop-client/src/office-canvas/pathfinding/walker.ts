@@ -38,11 +38,11 @@ export interface Walker {
   away: number;
   /** Stops behind them plus the share of the step they are on. */
   walked: number;
+  /** A visit without walking: with reduced motion, or for somebody who is walled in. */
+  readonly fade: boolean;
 }
 
 interface Active extends Walker {
-  /** A visit without walking. */
-  readonly fade: boolean;
   /** The target colleague's seat when this walk began, or null for escalations / raw coordinates. */
   readonly target: FloorPoint | null;
   /** Highest timestamp seen by this walker so backwards clock ticks never desync phase and position. */
@@ -133,15 +133,20 @@ export class WalkController {
   reset(now: number): void {
     if (!Number.isFinite(now)) return;
     this.queue = [];
-    for (const id of [...this.active.keys()]) this.stop(id, now);
+    for (const id of [...this.active.keys()]) this.stop(id, now, true);
   }
 
   /** Moves everyone to where they are at `now` and lets the next person start. True while there is more to come. */
-  update(now: number): boolean {
+  update(now: number, startNew = true): boolean {
     if (!Number.isFinite(now)) return this.active.size > 0 || this.queue.length > 0;
-    for (const [id, w] of this.active) if (!advance(w, now)) this.active.delete(id);
+    for (const [id, w] of this.active) {
+      if (!advance(w, now)) {
+        this.active.delete(id);
+        this.table.release(id);
+      }
+    }
     if (!this.active.size) this.table.clear();
-    this.startNext(now);
+    if (startNew) this.startNext(now);
     return this.active.size > 0 || this.queue.length > 0;
   }
 
@@ -208,12 +213,26 @@ export class WalkController {
   }
 
   /** Ends a walk where it is. The fade never outlives the reservation on the tile under the walker. */
-  private stop(agentId: string, now: number): void {
+  private stop(agentId: string, now: number, rebaseClock = false): void {
     const w = this.active.get(agentId);
-    if (!w || w.stop) return;
-    const away = advance(w, now) && w.away > 0;
+    if (!w || (w.stop && (!rebaseClock || w.stop.at <= now))) return;
+    const clockBack = rebaseClock && now < w.lastNow;
+    const away = advance(w, clockBack ? w.lastNow : now) && w.away > 0;
     // Whoever is fading home already is there sooner than a stop would take them.
-    if (away && w.fade && w.phase === 'home') return;
+    if (!clockBack && away && w.fade && w.phase === 'home') return;
+    if (clockBack) {
+      // System clock jumped backwards: evaluate progress above, then rebase onto `now` and drop stale future holds.
+      w.lastNow = now;
+      this.table.release(agentId);
+      if (away) {
+        w.stop = { at: now, away: w.away, duration: STOP_FADE_MS };
+        w.phase = 'stopped';
+        w.since = 0;
+      } else {
+        this.active.delete(agentId);
+      }
+      return;
+    }
     const t = w.lastNow;
     const heldUntil = away ? occupiedHoldEnd(w) : t;
     const duration = Math.min(STOP_FADE_MS, Math.max(0, heldUntil - t));

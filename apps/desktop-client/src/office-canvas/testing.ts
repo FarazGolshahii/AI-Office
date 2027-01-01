@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { VisibleState } from '../design/status';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 
@@ -42,13 +43,27 @@ export interface ArtboardParts {
   wl: ArtboardShape[];
   /** What stands on the floor, with its painter's key, in the order the script makes it. */
   objs: { k: number; sh: ArtboardShape[] }[];
+  /** Who is in which state, how many papers lie on their desks, and the cards on the board. */
+  st: Record<string, VisibleState>;
+  queue: Record<string, number>;
+  BOARD: number[];
+}
+
+/** How somebody in the drawing looks. */
+export interface ArtboardLook {
+  shirt: string;
+  hi: string;
+  lo: string;
+  skin: string;
+  hair: string;
+  style: string;
 }
 
 /** The tables and constants inside the artboard's script. */
 export interface ArtboardTables {
   C: Record<string, string | number | string[]>;
   ST: Record<string, { ring: string; scr: string; glyph: string; gc: string; label: string }>;
-  PPL: Record<string, { name: string; shirt: string; hi: string; lo: string; skin: string; hair: string; style: string }>;
+  PPL: Record<string, ArtboardLook & { name: string }>;
   P: (x: number, y: number, z?: number) => [number, number];
   FW: number;
   FD: number;
@@ -66,14 +81,15 @@ interface Component {
 function loadComponent(): new () => Component {
   const script = /<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/.exec(repoFile('design/Office-Iso.dc.html'))?.[1];
   // The tables and lists are locals of `renderVals`; this hands them out just before it starts
-  // drawing, and just before it sorts what it has drawn.
+  // drawing, and just before it sorts what it has drawn. People may be given other looks first.
   let code = script ?? '';
-  for (const [at, wanted, names] of [
-    ['const base = [], dec = []', 'tables', 'C, ST, PPL, P, FW, FD, HW'],
-    ['objs.sort(', 'parts', 'base, dec, wl, objs'],
+  for (const [at, first] of [
+    ['const live = {', 'for (const id in this.props.looks) Object.assign(PPL[id], this.props.looks[id]);'],
+    ['const base = [], dec = []', 'if (this.props.tables) return { C, ST, PPL, P, FW, FD, HW };'],
+    ['objs.sort(', 'if (this.props.parts) return { base, dec, wl, objs, st, queue, BOARD };'],
   ]) {
     if (code.split(at).length !== 2) throw new Error('Office-Iso.dc.html no longer has the script these tests read');
-    code = code.replace(at, `if (this.props.${wanted}) return { ${names} }; ${at}`);
+    code = code.replace(at, `${first} ${at}`);
   }
   return new Function('DCLogic', `${code}; return Component;`)(class {}) as new () => Component;
 }
@@ -91,8 +107,32 @@ export function artboard(scene: ArtboardScene, theme: ArtboardTheme, selected = 
   return run({ scene, theme, selected }) as Artboard;
 }
 
-export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme): ArtboardParts {
-  return run({ scene, theme, parts: true }) as ArtboardParts;
+/** What it paints, sorted, with one person selected and people in looks of their own. */
+export function artboardParts(scene: ArtboardScene, theme: ArtboardTheme, selected = '', looks: Readonly<Record<string, ArtboardLook>> = {}): ArtboardParts {
+  return run({ scene, theme, selected, looks, parts: true }) as ArtboardParts;
+}
+
+/** This many of `objs` are the room's own. After them come the desks, each with its chair, then whoever is on their feet. */
+export const ROOM_THINGS = 14;
+/** Where the drawing has Mia in "live" and "tap", with a packet for Ravi. */
+export const WALKING_MIA = { x: 9.2, y: 11.05 };
+
+/** `dec` and `objs` taken apart: what belongs to the walking Mia, and the rest. */
+export function artboardWalk({ dec, objs }: ArtboardParts, selected = '') {
+  const isMia = ({ k }: { k: number }) => k === WALKING_MIA.x + WALKING_MIA.y;
+  const walks = objs.some(isMia);
+  // Six shapes of the room, a route and its chevron, then the halos: two shapes for each person and
+  // one more for whoever is selected. Mia comes last but one.
+  const from = walks ? 8 : 6;
+  const sam = dec.length - (selected === 'sam' ? 3 : 2);
+  const mia = walks ? sam - (selected === 'mia' ? 3 : 2) : sam;
+  return {
+    room: dec.slice(0, 6),
+    route: dec.slice(6, from),
+    halos: [...dec.slice(from, mia), ...dec.slice(sam)],
+    standing: objs.filter((o) => !isMia(o)),
+    mia: { halo: dec.slice(mia, sam), figure: objs.filter(isMia).flatMap((o) => o.sh) },
+  };
 }
 
 export function artboardTables(theme: ArtboardTheme): ArtboardTables {

@@ -3,8 +3,11 @@
 // port is compared with crates/office-engine/src/floor.rs itself.
 
 import { describe, expect, it } from 'vitest';
-import { BASE_COLUMNS, BOARD_STATION, CEO_DESK, floorLayout, floorLayoutFor, ROWS, WINDOWS, WING_CAPACITY, WING_START_X, WING_WIDTH } from './fixtures';
-import { repoFile } from './testing';
+import { AGENT_STATE_TO_VISIBLE } from '../design/status';
+import { agentsInOrder } from '../stores/selectors';
+import { BASE_COLUMNS, BOARD_STATION, CEO_DESK, floorLayout, floorLayoutFor, OFFICE_SCENES, officeScene, ROWS, WINDOWS, WING_CAPACITY, WING_START_X, WING_WIDTH } from './fixtures';
+import { floorModel } from './floorModel';
+import { artboardParts, repoFile } from './testing';
 
 /** The generator without its own unit tests. */
 const [rust] = repoFile('crates/office-engine/src/floor.rs').split('#[cfg(test)]');
@@ -86,5 +89,39 @@ describe('the floor generator and its port', () => {
     expect(l.hotspots.some((h) => h.id === 'hire-E3')).toBe(true);
     // Somebody in the second wing keeps it open, however few they are.
     expect(floorLayoutFor({ A1: 'a', E11: 'b' }).wings).toBe(2);
+  });
+});
+
+describe('the scenes', () => {
+  it('have the golden project’s team, as the engine’s templates dress it', () => {
+    const { team } = JSON.parse(repoFile('crates/office-testkit/fixtures/saas_mvp/scenario.json')) as { team: Record<'id' | 'name' | 'title' | 'role' | 'tint' | 'desk', string>[] };
+    const golden = team.map(({ id, name, title, role, tint, desk }) => {
+      const sprite = /"sprite_id": "(\w+)"/.exec(repoFile(`crates/office-engine/templates/roles/${role}.json`))?.[1];
+      return { id, name, title, role, avatar_tint: tint, desk_slot: desk, avatar_sprite: sprite };
+    });
+    expect(Object.values(officeScene('live').agents)).toMatchObject(golden);
+    expect(golden).toHaveLength(9);
+  });
+
+  it.each(OFFICE_SCENES)('are the artboard’s: who is there and in which state, papers, cards and builds in “%s”', (scene) => {
+    const drawn = artboardParts(scene, 'day');
+    const office = officeScene(scene);
+    expect(Object.fromEntries(Object.values(office.agents).map((a) => [a.id, AGENT_STATE_TO_VISIBLE[a.state]]))).toEqual(drawn.st);
+    const { board, desks } = floorModel(office, { mode: 'day', selectedId: null, reducedMotion: false });
+    expect(Object.values(board)).toEqual(drawn.BOARD);
+    const papers = desks.flatMap(({ id, papers }) => (papers ? [[office.layout.desk_slots.find((s) => s.id === id)?.agent_id, papers]] : []));
+    expect(Object.fromEntries(papers)).toEqual(drawn.queue);
+    expect([office.sandbox.runners_busy, office.walks.length]).toEqual(scene === 'live' || scene === 'tap' ? [1, 1] : [0, 0]);
+  });
+
+  it('fill as many desks as they are asked to, all with different people', () => {
+    for (const desks of [8, 16, 24, 32]) {
+      const { agents, layout } = officeScene('live', desks);
+      const people = agentsInOrder(officeScene('live', desks));
+      expect(new Set(people.map((a) => a.name)).size).toBe(desks + 1);
+      expect(layout.desk_slots.filter((s) => s.agent_id && agents[s.agent_id].desk_slot === s.id)).toHaveLength(desks);
+      expect(layout.wings).toBe((desks - 8) / 8);
+      expect(new Set(people.map((a) => AGENT_STATE_TO_VISIBLE[a.state])).size).toBe(5);
+    }
   });
 });
