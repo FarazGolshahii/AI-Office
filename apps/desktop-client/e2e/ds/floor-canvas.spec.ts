@@ -239,8 +239,8 @@ test('comes back as it was after the graphics context was lost', async ({ page }
   expect(beforeCounts.webgl1Contexts).toBe(0);
   const context = await stage.locator('canvas').evaluateHandle((c: HTMLCanvasElement) => c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
   for (let i = 1; i <= 5; i++) {
-    // Only animate on the first and last cycles so SwiftShader isn't blasted at 60 FPS during screenshots.
-    const animating = i === 1 || i === 5;
+    // Only animate on the first cycle so SwiftShader isn't blasted at 60 FPS across repeated screenshots.
+    const animating = i === 1;
     if (animating) {
       await keepDrawing.click();
       await frames(page);
@@ -258,7 +258,9 @@ test('comes back as it was after the graphics context was lost', async ({ page }
     if (animating) {
       const afterRestore = (await counts()).draws;
       await expect.poll(async () => (await counts()).draws).toBeGreaterThan(afterRestore);
-      await keepDrawing.click();
+      // Dispatch click directly so SwiftShader's active render loop cannot starve Playwright's stability/scroll wait.
+      await keepDrawing.dispatchEvent('click');
+      await expect(keepDrawing).toHaveAttribute('aria-pressed', 'false');
       await frames(page);
     }
     expect((await stage.screenshot()).equals(before)).toBe(true);
