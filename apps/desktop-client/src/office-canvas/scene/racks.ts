@@ -63,7 +63,7 @@ export class RackLeds {
     return true;
   }
 
-  /** How bright the blinking lights are right now, 0 … 1. */
+  /** How bright the amber lights are right now, 0 … 1. */
   setBrightness(level: number): void {
     this.blinking.alpha = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 1;
   }

@@ -54,7 +54,7 @@ export interface OfficeRenderer {
   readonly stage: Container;
   /** PixiJS's own renderer, to bake textures with. Null unless the state is `ready`. */
   readonly pixi: Renderer | null;
-  /** Asks for one frame. Calls before the next frame count as one. */
+  /** Asks for one frame. Calls before the next frame count as one, and one during a frame asks for another. */
   requestRender(): void;
   /** Asks for frame after frame until it is switched off. */
   setAnimating(on: boolean): void;
@@ -95,6 +95,7 @@ class PixiHost implements OfficeRenderer {
   }
 
   requestRender(): void {
+    if (this.state === 'failed' || this.state === 'disposed') return;
     this.requested = true;
     this.wake();
   }
@@ -297,6 +298,7 @@ class PixiHost implements OfficeRenderer {
     if (this.state !== 'ready') return;
     this.state = 'lost';
     this.app.ticker.stop();
+    this.requested = false;
     this.attempt(() => this.options.onContextLost?.());
   };
 
@@ -322,6 +324,8 @@ class PixiHost implements OfficeRenderer {
     if (this.state === 'disposed' || this.state === 'failed') return;
     console.error('[office] the floor cannot be drawn', error);
     this.state = 'failed';
+    this.requested = false;
+    this.animating = false;
     if (this.up) this.app.ticker?.stop();
     this.detach();
     this.options.onFailed?.(error);

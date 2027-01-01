@@ -150,11 +150,14 @@ export class Workplace {
   private readonly papers: Sprite;
   /** Over a desk that needs you. */
   private readonly beacon = new Container();
+  /** What blinks of it: everything but its shine. */
+  private readonly light = this.beacon.addChild(new Container());
 
   constructor(private readonly prints: Prints) {
     this.table = prints.sprite('desk-open');
     this.papers = prints.sprite('papers-1');
-    this.beacon.addChild(prints.sprite('beacon-glow'), prints.sprite('beacon'), prints.sprite('beacon-shine'));
+    this.light.addChild(prints.sprite('beacon-glow'), prints.sprite('beacon'));
+    this.beacon.addChild(prints.sprite('beacon-shine'));
     this.desk.node.addChild(this.table, this.papers, this.beacon);
     this.chair.node.addChild(prints.sprite('chair-seat'), this.seat, prints.sprite('chair-back'));
   }
@@ -171,5 +174,10 @@ export class Workplace {
     this.papers.visible = clampedPapers > 0;
     this.beacon.visible = safeState === 'error';
     this.chair.node.visible = safeState !== null;
+  }
+
+  /** How bright the beacon is right now, 0 … 1. */
+  setBeacon(level: number): void {
+    this.light.alpha = level;
   }
 }

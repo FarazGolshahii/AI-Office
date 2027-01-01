@@ -24,7 +24,11 @@ export async function openFloor(page: Page, theme: 'day' | 'night' = 'day'): Pro
 
 /** Presses one of the page's buttons and waits until the floor shows what it asks for. */
 export async function choose(page: Page, group: string, button: string): Promise<void> {
-  await page.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true }).click();
+  const control = page.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true });
+  await expect(control).toBeVisible();
+  await expect(control).toBeEnabled();
+  // Dispatch click directly so an active SwiftShader render loop cannot starve Playwright's compositor-stability wait.
+  await control.dispatchEvent('click');
   await settled(page);
 }
 

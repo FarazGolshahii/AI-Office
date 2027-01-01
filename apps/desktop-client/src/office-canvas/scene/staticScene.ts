@@ -117,7 +117,7 @@ export class StaticScene {
     return this.racks.some((rack) => rack.blinks);
   }
 
-  /** How bright the blinking lights are right now, 0 … 1. */
+  /** How bright the lights of running builds are right now, 0 … 1. */
   setBrightness(level: number): void {
     for (const rack of this.racks) rack.setBrightness(level);
   }
@@ -176,8 +176,8 @@ export class StaticScene {
     this.shown = null;
     this.movable?.bake.destroy();
     this.movable = null;
-    this.board.node.destroy({ context: true });
-    this.back.destroy();
+    if (!this.board.node.destroyed) this.board.node.destroy({ context: true });
+    if (!this.back.destroyed) this.back.destroy();
   }
 
   /** Swaps every picture, old for new, between two frames. */

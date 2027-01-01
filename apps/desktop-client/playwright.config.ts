@@ -18,7 +18,8 @@ export default defineConfig({
   // One file per office: its tests share the daemon its `beforeAll` starts.
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  workers: process.env.CI ? 2 : undefined,
+  // Run DS/WebGL tests serially on 4-vCPU Windows CI runners so two SwiftShader canvases cannot starve each other.
+  workers: process.env.CI ? 1 : undefined,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'e2e/.report' }]],
   // A cold Vite server compiles each screen on its first visit.
   timeout: 90_000,

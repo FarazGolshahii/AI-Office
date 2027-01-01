@@ -2,7 +2,7 @@
 // Desks, people and walks together (plan P3.4, P3.7): the whole floor of each of the artboard's
 // scenes, and that nothing of an earlier moment is left on it.
 
-import { Graphics, Sprite, type Container } from 'pixi.js';
+import { Graphics, Mesh, Sprite, Texture, type Container, type MeshGeometry } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import type { WalkInfo } from '../../data/state';
 import { VISIBLE_STATES } from '../../design/status';
@@ -11,6 +11,7 @@ import { floorModel, PAPERS_MAX, type FloorModel, type Look, type PersonModel } 
 import { getFloorPalette, parseColor, type FloorMode, type HairStyle } from '../palette';
 import { BURST_MS, PAUSE_MS, STOP_FADE_MS, VISIT_FADE_MS, WALK_MS_PER_TILE } from '../pathfinding/walker';
 import { depthKey, project, TH } from '../projection';
+import { BLINK_MS, Signals } from '../signals';
 import { artboardParts, artboardTables, artboardWalk, random, ROOM_THINGS, WALKING_MIA, type ArtboardShape } from '../testing';
 import { avatarPictures } from './avatars';
 import { deskPictures } from './desks';
@@ -38,8 +39,8 @@ function drawnModel(name: OfficeScene, mode: FloorMode = 'day', over: Partial<Fl
 /** What lies on the floor and what stands on it. */
 const shown = (scene: DynamicScene, mode: FloorMode = 'day') => ({ marks: shownBy(scene.marks, SHAPES[mode]), standing: shownBy(scene.standing, SHAPES[mode]) });
 
-function open(model: FloorModel, now = 0): DynamicScene {
-  const scene = new DynamicScene(PRINTS[model.mode]);
+function open(model: FloorModel, now = 0, signals = new Signals()): DynamicScene {
+  const scene = new DynamicScene(PRINTS[model.mode], signals);
   scene.show(model, now);
   scene.update(now);
   return scene;
@@ -65,9 +66,9 @@ const walk = (agentId: string, toAgentId: string | null, startedAt = 0, over: Pa
 function run(scene: DynamicScene, from: number, see: (now: number) => void = () => {}): number {
   for (let now = from; ; now += 16) {
     if (now > from + 120_000) throw new Error('somebody never came home');
-    const { going } = scene.update(now);
+    const { due } = scene.update(now);
     see(now);
-    if (!going) return now;
+    if (due === Infinity) return now;
   }
 }
 
@@ -79,11 +80,11 @@ describe.each(MODES)('the floor by %s', (mode) => {
       const parts = artboardParts(name, mode, selected);
       const drawn = artboardWalk(parts, selected);
       const { walks } = officeScene(name);
-      const scene = new DynamicScene(PRINTS[mode]);
+      const scene = new DynamicScene(PRINTS[mode], new Signals());
       scene.show(drawnModel(name, mode, {}, selected || null), 0);
       for (const w of walks) scene.walk(w);
       scene.update(0);
-      expect(scene.update(FIRST_LEG / 4).going).toBe(walks.length > 0);
+      expect(scene.update(FIRST_LEG / 4).due).toBe(walks.length > 0 ? FIRST_LEG / 4 : Infinity);
       const { marks, standing } = shown(scene, mode);
 
       // In the drawing Mia is almost there. We have her where our own way takes her: she has just got up.
@@ -260,7 +261,7 @@ describe('walks', () => {
     scene.walk(walk('theo', 'kai'));
     scene.walk(walk('ravi', 'kai'));
     scene.show(drawnModel('live'), 0);
-    expect(scene.update(0).going).toBe(false);
+    expect(scene.update(0).due).toBe(Infinity);
 
     scene.walk(walk('kai', 'nora'));
     run(scene, 0, () => {});
@@ -269,10 +270,10 @@ describe('walks', () => {
     scene.update(5400);
     const model = drawnModel('live');
     scene.show({ ...model, people: model.people.map((p) => (p.id === 'kai' ? { ...p, state: 'paused' } : p)) }, 5400);
-    expect(scene.update(5400 + STOP_FADE_MS / 2).going).toBe(true);
+    expect(scene.update(5400 + STOP_FADE_MS / 2).due).toBe(5400 + STOP_FADE_MS / 2);
     // Half of him is still on the way, half is back in his chair.
     expect(halos(scene).filter((h) => h.share !== 1).map((h) => +h.share.toFixed(6))).toEqual([0.5, 0.5]);
-    expect(scene.update(5400 + STOP_FADE_MS).going).toBe(false);
+    expect(scene.update(5400 + STOP_FADE_MS).due).toBe(Infinity);
     expect(halos(scene).every((h) => h.share === 1)).toBe(true);
   });
 
@@ -316,11 +317,11 @@ describe('walks', () => {
     scene.update(500);
     expect(halos(scene).filter((h) => h.x === project(4, 10.15)[0] && h.y === project(4, 10.15)[1])).toEqual([]);
     scene.stopWalks(10);
-    expect(scene.update(10 + STOP_FADE_MS).going).toBe(false);
+    expect(scene.update(10 + STOP_FADE_MS).due).toBe(Infinity);
     expect(shown(scene)).toEqual(shown(open(left)));
   });
 
-  it('reports dirty=false while a walker stands still in burst/pause dwell, then finishes cleanly', () => {
+  it('reports dirty=false while a walker stands still in pause dwell, then finishes cleanly', () => {
     const scene = open(drawnModel('done'));
     scene.walk(walk('mia', 'ravi', 0));
     scene.update(0);
@@ -328,18 +329,18 @@ describe('walks', () => {
     let dwellDirty = 0;
     let arrived = false;
     for (let now = 16; now <= 5000; now += 16) {
-      const { going, dirty } = scene.update(now);
-      if (now > FIRST_LEG + 32 && now < FIRST_LEG + BURST_MS + PAUSE_MS - 32) {
+      const { due, dirty } = scene.update(now);
+      if (now > FIRST_LEG + BURST_MS + 32 && now < FIRST_LEG + BURST_MS + PAUSE_MS - 32) {
         dwellFrames++;
         if (dirty) dwellDirty++;
       }
-      if (!going) {
+      if (due === Infinity) {
         arrived = true;
         break;
       }
     }
     expect(arrived).toBe(true);
-    expect(dwellFrames).toBeGreaterThan(30);
+    expect(dwellFrames).toBeGreaterThan(15);
     expect(dwellDirty).toBe(0);
   });
 
@@ -360,14 +361,156 @@ describe('walks', () => {
     scene.update(0);
     scene.update(FIRST_LEG / 4);
     const contexts: Graphics['context'][] = [];
+    const geoms = new Set<MeshGeometry>();
     const collect = (node: Container) => {
       if (node instanceof Graphics) contexts.push(node.context);
+      if (node instanceof Mesh) geoms.add(node.geometry as MeshGeometry);
       for (const child of node.children) collect(child);
     };
     collect(scene.marks);
     collect(scene.standing);
     expect(contexts.length).toBeGreaterThan(0);
+    expect(geoms.size).toBe(2);
+    const geomBuffers = [...geoms].flatMap((g) => g.buffers);
     scene.destroy();
     expect(contexts.filter((ctx) => !ctx.destroyed)).toEqual([]);
+    expect([...geoms].filter((g) => g.buffers !== null)).toEqual([]);
+    expect(geomBuffers.filter((b) => !b.destroyed)).toEqual([]);
+    expect(Texture.WHITE.destroyed).toBe(false);
+  });
+
+  it('clears handoff burst specks immediately when interrupted, stopped or switched to reduced motion', () => {
+    const blue = (scene: DynamicScene) => shown(scene).standing.filter((s) => s.colour === 0xa9bcf4 || s.colour === 0x7d97ea);
+    for (const trigger of ['interrupt', 'stopWalks', 'reducedMotion'] as const) {
+      const base = drawnModel('live');
+      const signals = new Signals();
+      signals.show(base, 0);
+      const scene = open(base, 0, signals);
+      const before = blue(scene).length;
+      scene.walk(walk('mia', 'ravi', 0, { handoffType: 'QA_REJECT' }));
+      for (let t = 0; t <= FIRST_LEG + 168; t += 16) {
+        signals.update(t);
+        scene.update(t);
+      }
+      expect(blue(scene).slice(before)).toHaveLength(4);
+      const now = FIRST_LEG + 168;
+      if (trigger === 'interrupt') {
+        const paused = { ...base, people: base.people.map((p) => (p.id === 'mia' ? { ...p, state: 'paused' as const } : p)) };
+        signals.show(paused, now);
+        scene.show(paused, now);
+      } else if (trigger === 'stopWalks') {
+        scene.stopWalks(now);
+      } else {
+        const rm = { ...base, reducedMotion: true };
+        signals.show(rm, now);
+        scene.show(rm, now);
+      }
+      signals.update(now + 48);
+      scene.update(now + 48);
+      expect(blue(scene).slice(before), trigger).toHaveLength(0);
+      scene.destroy();
+    }
+  });
+
+  // Plan P3.9: "Handoff burst: 4 blue specks over 400 ms on arrival."
+  it('end with four specks around the packet for 400 ms, and the ones that are fades with none', () => {
+    const blue = (scene: DynamicScene) => shown(scene).standing.filter((s) => s.colour === 0xa9bcf4 || s.colour === 0x7d97ea);
+    for (const reducedMotion of [false, true]) {
+      const scene = open(drawnModel('live', 'day', { reducedMotion }));
+      const before = blue(scene).length;
+      scene.walk(walk('mia', 'ravi', 0, { handoffType: 'QA_REJECT' }));
+      const seen: number[] = [];
+      /** How far apart they are, and how much of them is there. */
+      const flight: [apart: number, left: number][] = [];
+      run(scene, 0, (now) => {
+        const specks = blue(scene).slice(before);
+        if (!specks.length) return;
+        if (specks.length !== 4) throw new Error(`${specks.length} specks`);
+        seen.push(now);
+        flight.push([Math.max(...specks.map((s) => s.at[0])) - Math.min(...specks.map((s) => s.at[0])), specks[0].opacity]);
+      });
+      expect(flight.every(([apart, left], i) => !i || (apart > flight[i - 1][0] && left < flight[i - 1][1]))).toBe(true);
+      if (reducedMotion) expect(seen).toEqual([]);
+      else {
+        expect(seen[0]).toBeGreaterThanOrEqual(FIRST_LEG);
+        expect(seen[0]).toBeLessThan(FIRST_LEG + 16);
+        expect(seen[seen.length - 1]).toBeLessThan(FIRST_LEG + BURST_MS);
+        expect(seen).toHaveLength(BURST_MS / 16);
+      }
+    }
+  });
+});
+
+// Plan P3.9. How the signals themselves go is in `signals.test.ts`.
+describe('signals', () => {
+  const rings = (scene: DynamicScene) => shown(scene).marks.filter((s) => s.kind === 'ring');
+  /** The lamp of each beacon, from far to near: where it is and how bright. */
+  const lamps = (scene: DynamicScene) => shown(scene).standing.filter((s) => s.kind === 'ellipse' && s.at[2] === 5.5 && s.at[3] === 4.5).map((s) => ({ x: s.at[0], level: +s.opacity.toFixed(6) }));
+
+  /** An office with its signals, shown at `now`. */
+  function office(model: FloorModel, now: number) {
+    const signals = new Signals();
+    signals.show(model, now);
+    signals.update(now);
+    const scene = open(model, now, signals);
+    const at = (time: number) => {
+      signals.update(time);
+      scene.update(time);
+    };
+    return { scene, signals, at };
+  }
+
+  it('are a pulse around everybody who works, and it goes with them when they walk', () => {
+    const model = drawnModel('live');
+    const { scene, signals, at } = office(model, 400);
+    const working = model.people.filter((p) => p.state === 'working');
+    expect(working.map((p) => p.id)).toEqual(['omar', 'kai', 'mia', 'sam']);
+    const drawn = rings(scene);
+    expect(drawn.map((s) => s.at.slice(0, 2))).toEqual(working.map((p) => [...project(p.at.x, p.at.y)]));
+    expect(new Set(drawn.map((s) => s.opacity))).toEqual(new Set([signals.ring.opacity]));
+    // Sam stands, and so has a smaller halo.
+    expect(drawn.map((s) => +(s.at[4] - s.at[2]).toFixed(4))).toEqual(Array(4).fill(+signals.ring.width.toFixed(4)));
+    expect(drawn[3].at[2]).toBeLessThan(drawn[0].at[2]);
+
+    scene.walk(walk('mia', 'ravi', 400));
+    at(400);
+    at(500);
+    const under = rings(scene).filter((s) => !model.people.some((p) => project(p.at.x, p.at.y).every((v, i) => v === s.at[i])));
+    expect(under).toHaveLength(1);
+    expect(rings(scene)).toHaveLength(4);
+    expect(under[0].opacity).toBe(signals.ring.opacity);
+  });
+
+  it('are a beacon that blinks over the desk of whoever is stuck, all but its shine, and nothing else', () => {
+    const live = drawnModel('live');
+    const model = { ...live, people: live.people.map((p) => (p.state === 'working' ? { ...p, state: 'idle' as const } : p)) };
+    const { scene, at } = office(model, 0);
+    const full = shown(scene).standing;
+    expect(lamps(scene).map((l) => l.level)).toEqual([1]);
+    at(BLINK_MS / 2);
+    const dark = shown(scene).standing;
+    expect(lamps(scene).map((l) => l.level)).toEqual([0.35]);
+    // The lamp and its glow.
+    expect(dark.filter((s, i) => s.opacity !== full[i].opacity).map((s, i) => [s.kind, i])).toEqual([
+      ['soft', 0],
+      ['ellipse', 1],
+    ]);
+    at(BLINK_MS);
+    expect(shown(scene).standing).toEqual(full);
+  });
+
+  it('blink where somebody has just got stuck, and go with them to another desk', () => {
+    const live = drawnModel('live');
+    const { scene, signals } = office(live, 0);
+    // Ravi has been stuck for a while. Now Kai is stuck, too, and they change places.
+    const [kai, ravi] = ['kai', 'ravi'].map((id) => live.people.find((p) => p.id === id)!);
+    const [kaiNow, raviNow] = [{ ...kai, state: 'error' as const, desk: ravi.desk, at: ravi.at }, { ...ravi, desk: kai.desk, at: kai.at }];
+    const model = { ...live, people: live.people.map((p) => (p === kai ? kaiNow : p === ravi ? raviNow : p)), desks: live.desks.map((d) => (d.id === kai.desk ? { ...d, state: 'error' as const } : d)) };
+    signals.show(model, 60_000);
+    signals.update(60_000 + BLINK_MS / 2);
+    scene.show(model, 60_000);
+    scene.update(60_000 + BLINK_MS / 2);
+    const [left, right] = lamps(scene).sort((a, b) => a.x - b.x);
+    expect([left.level, right.level]).toEqual([1, 0.35]);
   });
 });

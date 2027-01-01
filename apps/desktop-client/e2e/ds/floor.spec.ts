@@ -4,6 +4,7 @@
 import type { Page } from '@playwright/test';
 import { OFFICE_SCENES, type OfficeScene } from '../../src/office-canvas/fixtures';
 import { BURST_MS, VISIT_FADE_MS } from '../../src/office-canvas/pathfinding/walker';
+import { PULSE_MS } from '../../src/office-canvas/signals';
 import { checkA11y } from '../support/axe';
 import { differenceFrom, drawnOffice } from '../support/drawing';
 import { choose, openFloor, settled, SOFTWARE_GRAPHICS } from '../support/floor';
@@ -11,6 +12,8 @@ import { expect, test } from '../support/test';
 
 test.use({ launchOptions: SOFTWARE_GRAPHICS });
 
+/** Every so many ms all pulses and rack lights begin afresh together: then no ring is to be seen and every light is full on. */
+const ROUND = 11_200;
 /** In "live" and "tap" Mia has been on her way for this long, in ms: she takes her first step. */
 const WALKED = 108;
 /** Who is selected in which scene. */
@@ -20,14 +23,16 @@ const nameOf = (id: string) => (id ? id[0].toUpperCase() + id.slice(1) : 'Nobody
 /** What the office's clock says. It stands still. */
 let now: number;
 // Set before the page is open: one that gets this clock later sees the times of its frames run back.
-test.beforeEach(({ page }) => page.clock.setFixedTime((now = Date.UTC(2026, 0, 5, 9))));
+test.beforeEach(({ page }) => page.clock.setFixedTime((now = ROUND * Math.ceil(Date.UTC(2026, 0, 5, 9) / ROUND))));
 
-/** Shows a scene `walked` ms after it began. */
+/** Shows a scene `walked` ms after its walks began, with all its signals at rest. */
 async function show(page: Page, scene: OfficeScene, walked = WALKED): Promise<void> {
-  await page.clock.setFixedTime((now += 60_000));
   await choose(page, 'Selected', nameOf(SELECTED[scene]));
   await choose(page, 'Scene', nameOf(scene));
-  await page.clock.setFixedTime((now += walked));
+  // Whoever is stuck has blinked by the time the walks begin again.
+  await page.clock.setFixedTime((now += ROUND) - walked);
+  await choose(page, 'Scene', nameOf(scene));
+  await page.clock.setFixedTime(now);
   await settled(page);
 }
 
@@ -56,6 +61,18 @@ for (const theme of ['day', 'night'] as const) {
     });
   }
 
+  // Plan P3.9: rings of the pulse, a beacon in the middle of a blink, rack lights that fade and the
+  // four specks of Mia's bug report, which has just landed.
+  test(`the signals of the office, ${theme}`, async ({ page }) => {
+    const stage = await openFloor(page, theme);
+    const landed = 500;
+    await page.clock.setFixedTime((now += PULSE_MS + 200 - landed));
+    await choose(page, 'Scene', 'Live');
+    await page.clock.setFixedTime((now += landed));
+    await settled(page);
+    await expect(stage).toHaveScreenshot(`office-signals-${theme}.png`);
+  });
+
   test(`the office with three wings, ${theme}`, async ({ page }) => {
     const stage = await openFloor(page, theme);
     await choose(page, 'People', '32');
@@ -64,8 +81,9 @@ for (const theme of ['day', 'night'] as const) {
   });
 }
 
-// Plan P3.7: "Reduced-motion floor snapshot passes Playwright visual check."
-test('with reduced motion Mia is beside Ravi at once, with her bug report', async ({ page }) => {
+// Plan P3.7: "Reduced-motion floor snapshot passes Playwright visual check." Plan P3.9: "disables
+// pulses/blinks and holds steady visual indicators".
+test('with reduced motion Mia is beside Ravi at once, with her bug report, and every signal stands still', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const stage = await openFloor(page);
   await show(page, 'live', VISIT_FADE_MS + BURST_MS / 2);
